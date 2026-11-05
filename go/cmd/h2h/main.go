@@ -23,7 +23,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: h2h gen|run|report|ecm|velcheck [flags]")
+		fmt.Fprintln(os.Stderr, "usage: h2h gen|run|split|report|ecm|velcheck [flags]")
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
@@ -65,6 +65,8 @@ func main() {
 		}
 	case "ecmsize":
 		err = cmdECMSize(*tracePath, *budget, *ecmD, *ecmEps)
+	case "split":
+		err = cmdSplit(*tracePath)
 	case "falsedeny":
 		err = cmdFalseDeny(*tracePath, *answers)
 	case "report":

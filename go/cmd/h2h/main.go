@@ -67,6 +67,8 @@ func main() {
 		err = cmdECMSize(*tracePath, *budget, *ecmD, *ecmEps)
 	case "split":
 		err = cmdSplit(*tracePath)
+	case "accsum":
+		err = cmdAccSum(*tracePath, *answers)
 	case "falsedeny":
 		err = cmdFalseDeny(*tracePath, *answers)
 	case "report":

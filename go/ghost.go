@@ -59,7 +59,7 @@ const (
 	ghSubMask   = 1<<ghSubBits - 1
 	ghSubMax    = ghEntryBits / ghSubBits // (floors that fit in entry 0, before H6)
 
-	ghTop       = 1 << 63            // word 0: a Bloom bucket (summary in lane 0), or frozen (lane 0 empty); other words: frozen
+	ghTop       = 1 << 63            // word 0: a Bloom bucket (summary in lane 0), or frozen (lane 0 empty); other words: frozen, or a Bloom bucket's
 	ghBloomK    = 4                  // positions per fingerprint
 	ghBloomBits = (ghWords - 1) * 63 // words 1-7, bits 0-62 (bit 63 stays the freeze bit)
 	ghLane0     = ghEntryMask        // word 0's first lane
@@ -98,6 +98,30 @@ func newGhost(bytes, horizon uint64, choices, sub int) *ghost {
 func ghEntry(fp, cnt, sl uint64) uint64 { return fp<<(ghCntBits+ghSlBits) | cnt<<ghSlBits | sl&3 }
 func ghFP(e uint64) uint64              { return e >> (ghCntBits + ghSlBits) }
 func ghCnt(e uint64) uint64             { return e >> ghSlBits & ghCntMax }
+
+// A Bloom bucket's word 0: bit 63, the summary's count and slice (mod 4)
+// in lane 0, and the summary's slice again, mod 2^42, in bits 21-62. The
+// long slice is what reads and writes decode: with a 2-bit slice the word
+// held only four values for a saturated count, so an add descheduled
+// between its epoch check and its CAS found the same word again four
+// slices later and wrote back an old slice over a new one (ABA); the long
+// one doesn't repeat within 2^42 slices.
+const (
+	ghSumShift = ghEntryBits
+	ghSumMask  = 1<<42 - 1
+)
+
+// ghSum is a Bloom bucket's word 0 for a summary of count c, newest slice sl.
+func ghSum(c, sl uint64) uint64 {
+	return ghTop | (sl&ghSumMask)<<ghSumShift | ghEntry(0, c, sl)
+}
+
+// sumSlice decodes a Bloom bucket's summary slice from word 0 w0 against
+// epoch ep (newest slice + 1).
+func sumSlice(w0, ep uint64) uint64 {
+	cur := ep - 1
+	return cur - (cur-w0>>ghSumShift)&ghSumMask
+}
 
 // ghFrozen: word 0 w0 is frozen (a conversion or a sweep is rewriting the
 // bucket); ghBloom: it is a Bloom bucket's.
@@ -320,17 +344,17 @@ func (g *ghost) bloomAdd(base int, fp, n, sl, ep uint64) bool {
 				break
 			}
 		}
-		e := w0 & ghLane0
+		e, ss := w0&ghLane0, sumSlice(w0, ep)
 		c, esl := uint64(0), stamp(sl, ep)
-		if g.real(e, ep)+2 >= ep-1 { // the summary is live
-			c, esl = ghCnt(e), max(esl, g.real(e, ep))
+		if ss+2 >= ep-1 { // the summary is live
+			c, esl = ghCnt(e), max(esl, ss)
 		}
 		if member {
 			c = min(ghCntMax, c+n)
 		} else {
 			c = max(c, n)
 		}
-		nw := ghTop | ghEntry(0, c, esl)
+		nw := ghSum(c, esl)
 		if nw != w0 && !(g.epoch.Load() == ep && atomic.CompareAndSwapUint64(&g.words[base], w0, nw)) {
 			continue // as add's writes: committed only at the epoch its slices were decoded against
 		}
@@ -407,10 +431,14 @@ func (g *ghost) convert(base int, fp, n, sl, now uint64) bool {
 			nl[1+p/63] |= 1 << (p % 63)
 		}
 	}
+	// Every word of a Bloom bucket keeps bit 63: an add that scanned the
+	// bucket as an entry bucket and loads one of its words after the
+	// conversion sees no entry word there (as a frozen one) and looks
+	// again, instead of writing an entry into the filter's bits.
 	for wi := 1; wi < ghWords; wi++ {
-		atomic.StoreUint64(&g.words[base+wi], nl[wi])
+		atomic.StoreUint64(&g.words[base+wi], nl[wi]|ghTop)
 	}
-	atomic.StoreUint64(&g.words[base], ghTop|ghEntry(0, c, esl))
+	atomic.StoreUint64(&g.words[base], ghSum(c, esl))
 	g.floored.Add(uint64(members))
 	return true
 }
@@ -429,7 +457,7 @@ func (g *ghost) advance(ns uint64) {
 		for i := 0; i < len(g.words); i++ {
 			if i%ghWords == 0 {
 				if w0 := atomic.LoadUint64(&g.words[i]); ghBloom(w0) {
-					if g.real(w0&ghLane0, ep)+2 < ns && atomic.CompareAndSwapUint64(&g.words[i], w0, ghTop) {
+					if sumSlice(w0, ep)+2 < ns && atomic.CompareAndSwapUint64(&g.words[i], w0, ghTop) {
 						for wi := 1; wi < ghWords; wi++ {
 							atomic.StoreUint64(&g.words[i+wi], 0)
 						}
@@ -487,7 +515,7 @@ func (g *ghost) floors(id, window, now uint64) (upper int, sat bool) {
 				retry = true
 				break
 			}
-			if !ghBloom(w0) || !g.live(g.real(w0&ghLane0, ep), window, now) {
+			if !ghBloom(w0) || !g.live(sumSlice(w0, ep), window, now) {
 				continue
 			}
 			member := true
@@ -584,7 +612,7 @@ func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 	// hold three each (TestGhostScanLayout).
 	for bi := range nb {
 		if w0 := line[bi][0]; ghBloom(w0) {
-			if e := w0 & ghLane0; g.live(g.real(e, ep), window, now) && ghBloomHas(&line[bi], fp) {
+			if e := w0 & ghLane0; g.live(sumSlice(w0, ep), window, now) && ghBloomHas(&line[bi], fp) {
 				c := int(ghCnt(e))
 				r.Upper += c
 				r.Saturated = r.Saturated || c == ghCntMax
@@ -648,7 +676,7 @@ func (g *ghost) anonLive(id, window, now uint64) bool {
 		return false
 	}
 	for bi := range nb {
-		if w0 := line[bi][0]; ghBloom(w0) && g.live(g.real(w0&ghLane0, ep), window, now) && ghBloomHas(&line[bi], fp) {
+		if w0 := line[bi][0]; ghBloom(w0) && g.live(sumSlice(w0, ep), window, now) && ghBloomHas(&line[bi], fp) {
 			return true
 		}
 	}

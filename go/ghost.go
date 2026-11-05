@@ -107,6 +107,42 @@ func (g *ghost) slot(id uint64) (base [2]int, nb int, fp uint64) {
 	return base, nb, fp
 }
 
+// SWAR match of a word's three entries against a fingerprint. ghLanes has
+// bit 0 of each lane; ghFPMask is the three fingerprint fields (bits 7-20,
+// 28-41, 49-62); ghFPLow is 0x3FFF in each field; ghCarry is the bit above
+// each field (21, 42, 63), which the mask clears.
+const (
+	ghLanes  = 1 | 1<<ghEntryBits | 1<<(2*ghEntryBits)
+	ghFPLow  = (1<<ghFPBits - 1) << (ghCntBits + ghSlBits) * ghLanes
+	ghFPMask = ghFPLow
+	ghCarry  = 1 << ghEntryBits * ghLanes
+)
+
+// ghMatch returns one bit per lane of w (bit 21k+21 for lane k) whose
+// fingerprint field equals the one replicated in fpRep. x keeps each lane's
+// fingerprint XOR the key's, 0 where they match; 0x3FFF added to a 14-bit
+// field carries into the masked bit above it iff the field is not 0, and
+// with 0x3FFF + 0x3FFF < 2^15 no carry reaches the next lane: exact. An
+// empty entry never matches (fingerprints are never 0).
+func ghMatch(w, fpRep uint64) uint64 {
+	x := (w ^ fpRep) & ghFPMask
+	return ^(x + ghFPLow) & ghCarry
+}
+
+// addMatches adds to r the live entries of word w in lanes m (ghMatch's
+// bits), against epoch ep.
+func (g *ghost) addMatches(r *Result, w, m, ep, window, now uint64) {
+	for ; m != 0; m &= m - 1 {
+		sh := uint(bits.TrailingZeros64(m)) - ghEntryBits // the lane's first bit
+		if e := w >> sh & ghEntryMask; g.live(g.real(e, ep), window, now) {
+			c := int(ghCnt(e))
+			r.Upper += c
+			r.Count += c
+			r.Saturated = r.Saturated || c == ghCntMax
+		}
+	}
+}
+
 // real decodes an entry's slice against epoch ep (newest slice + 1).
 func (g *ghost) real(e, ep uint64) uint64 {
 	cur := ep - 1
@@ -374,6 +410,7 @@ func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 	// Entries 1 and 2 share word 0 with the floors; words 1-7 hold three
 	// each (TestGhostScanLayout).
 	hasFloor := g.floored.Load() > 0
+	fpRep := fp * ghLanes << (ghCntBits + ghSlBits) // fp in each lane's fingerprint field
 	for bi := range nb {
 		if hasFloor {
 			if e := line[bi][0] >> g.floorShift(fp) & ghSubMask; e != 0 && g.live(g.real(e, ep), window, now) {
@@ -382,42 +419,18 @@ func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 				r.Saturated = r.Saturated || c == ghCntMax
 			}
 		}
-		if w0 := line[bi][0]; w0>>ghEntryBits != 0 {
-			if e := (w0 >> ghEntryBits) & ghEntryMask; e != 0 && ghFP(e) == fp && g.live(g.real(e, ep), window, now) {
-				c := int(ghCnt(e))
-				r.Upper += c
-				r.Count += c
-				r.Saturated = r.Saturated || c == ghCntMax
-			}
-			if e := (w0 >> (2 * ghEntryBits)) & ghEntryMask; e != 0 && ghFP(e) == fp && g.live(g.real(e, ep), window, now) {
-				c := int(ghCnt(e))
-				r.Upper += c
-				r.Count += c
-				r.Saturated = r.Saturated || c == ghCntMax
-			}
+		// Entries match by SWAR (ghMatch): word 0's lanes 1 and 2, then
+		// lanes 0-2 of words 1-7; only matching lanes are decoded.
+		if m := ghMatch(line[bi][0], fpRep) &^ (1 << ghEntryBits); m != 0 {
+			g.addMatches(&r, line[bi][0], m, ep, window, now)
 		}
 		for w := 1; w < ghWords; w++ {
 			lw := line[bi][w]
 			if lw == 0 {
 				continue
 			}
-			if e := lw & ghEntryMask; e != 0 && ghFP(e) == fp && g.live(g.real(e, ep), window, now) {
-				c := int(ghCnt(e))
-				r.Upper += c
-				r.Count += c
-				r.Saturated = r.Saturated || c == ghCntMax
-			}
-			if e := (lw >> ghEntryBits) & ghEntryMask; e != 0 && ghFP(e) == fp && g.live(g.real(e, ep), window, now) {
-				c := int(ghCnt(e))
-				r.Upper += c
-				r.Count += c
-				r.Saturated = r.Saturated || c == ghCntMax
-			}
-			if e := (lw >> (2 * ghEntryBits)) & ghEntryMask; e != 0 && ghFP(e) == fp && g.live(g.real(e, ep), window, now) {
-				c := int(ghCnt(e))
-				r.Upper += c
-				r.Count += c
-				r.Saturated = r.Saturated || c == ghCntMax
+			if m := ghMatch(lw, fpRep); m != 0 {
+				g.addMatches(&r, lw, m, ep, window, now)
 			}
 		}
 	}

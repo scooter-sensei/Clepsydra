@@ -259,6 +259,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			i, fpd = f.locateAt(h, fp, tg)
 		}
 		if i < 0 {
+			f.prefetchMiss(h, fp, tg, now)
 			// Miss: serialize first touches of the same key so two racers
 			// can't each claim a slot (which would split its count). The
 			// lock covers only this path; hits never take it. A tick past

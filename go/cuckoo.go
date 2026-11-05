@@ -3,6 +3,9 @@ package temporalfilter
 import (
 	"runtime"
 	"sync/atomic"
+	"unsafe"
+
+	"github.com/scooter-sensei/clepsydra/go/internal/cpu"
 )
 
 const (
@@ -157,6 +160,19 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 		// back to cheap eviction instead of searching in vain.
 		p := f.pressure.Load()
 		budget := 8 + int(uint64(relocBudget-8)*(pressureOne-uint64(p))>>pressureShift)
+		// Under full pressure the search almost always fails: the victim is
+		// chosen before it, and its stash set's miss starts, so the search's
+		// misses overlap it. A search that fails changes neither line (it
+		// moves nothing out of them, and they hold no free or expired slot
+		// for a copy), so on one thread the victim is the one chosen after.
+		early := p >= pressureOne-pressureOne>>4
+		var victim, vli int
+		var victimW0, victimW1 uint64
+		if early {
+			if victim, vli, victimW0, victimW1 = f.pickVictim(lines, now); victim >= 0 {
+				f.prefetchStash(f.slotID(lines[vli], victimW0, victimW1))
+			}
+		}
 		f.warmAlts(lines)
 		for depth := 0; depth <= relocDepth; depth++ {
 			for li, line := range lines {
@@ -170,24 +186,8 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 			}
 		}
 		f.pressure.Store(p - p>>3 + pressureOne>>3) // EWMA toward "searches fail"
-		victim, vli, victimScore, victimW0, victimW1 := -1, 0, uint64(1<<64-1), uint64(0), uint64(0)
-		for li, line := range lines {
-			base := int(line * wordsPerLine)
-			for s := 0; s < wordsPerLine; s += 2 {
-				w0 := atomic.LoadUint64(&f.words[base+s])
-				ts := w0 & tsMask
-				vw1 := atomic.LoadUint64(&f.words[base+s+1])
-				// Read after the slot: a copy goes in only once its move is
-				// counted, so a key whose move is under way is left alone. A
-				// busy word1 (a hold, or a move's hidden copy) can't be taken.
-				if mv := f.moveOf(vw1 >> tagShift); vw1>>tagShift == tagBusy || mv.begun.Load() != mv.done.Load() {
-					continue
-				}
-				score := min(f.mass(f.slotID(line, w0, vw1), vw1, ts, now), 1<<16-1)<<48 | ts
-				if score < victimScore {
-					victim, vli, victimScore, victimW0, victimW1 = base+s, li, score, w0, vw1
-				}
-			}
+		if !early {
+			victim, vli, victimW0, victimW1 = f.pickVictim(lines, now)
 		}
 		if victim < 0 {
 			return -1 // every candidate is mid-move: look again
@@ -226,6 +226,61 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 		f.evictions.Add(1)
 		f.stashPut(f.slotID(lines[vli], victimW0, victimW1), victimW0, victimW1, now)
 		return victim
+	}
+}
+
+// pickVictim returns the slot of lines an eviction takes: the fewest events
+// in the horizon, oldest on ties (-1 if every candidate is mid-move), and
+// its words.
+func (f *Filter) pickVictim(lines [2]uint64, now uint64) (victim, vli int, victimW0, victimW1 uint64) {
+	victim, victimScore := -1, uint64(1<<64-1)
+	for li, line := range lines {
+		base := int(line * wordsPerLine)
+		for s := 0; s < wordsPerLine; s += 2 {
+			w0 := atomic.LoadUint64(&f.words[base+s])
+			ts := w0 & tsMask
+			vw1 := atomic.LoadUint64(&f.words[base+s+1])
+			// Read after the slot: a copy goes in only once its move is
+			// counted, so a key whose move is under way is left alone. A
+			// busy word1 (a hold, or a move's hidden copy) can't be taken.
+			if mv := f.moveOf(vw1 >> tagShift); vw1>>tagShift == tagBusy || mv.begun.Load() != mv.done.Load() {
+				continue
+			}
+			score := min(f.mass(f.slotID(line, w0, vw1), vw1, ts, now), 1<<16-1)<<48 | ts
+			if score < victimScore {
+				victim, vli, victimScore, victimW0, victimW1 = base+s, li, score, w0, vw1
+			}
+		}
+	}
+	return victim, vli, victimW0, victimW1
+}
+
+// prefetchStash starts the misses of id's stash set (two lines: a set is
+// 96 B, at an offset of 0 or 32 in its first line).
+func (f *Filter) prefetchStash(id uint64) {
+	if set, _ := f.stashSet(id); set != nil {
+		lines := [2]uint64{0, 1}
+		cpu.PrefetchLines(unsafe.Pointer(&set[0]), &lines[0], 2)
+	}
+}
+
+// prefetchMiss starts the misses a first touch of h waits on after its
+// line scan: its stash set (the recall), if the stash may hold a live
+// entry, and its two overflow buckets (the answer's overflow read), if the
+// overflow table may. They then overlap the recall, the search and the
+// eviction instead of following them.
+func (f *Filter) prefetchMiss(h, fp, tg, now uint64) {
+	id := f.stashID(h, fp, tg)
+	if now <= f.stashUntil.Load() {
+		f.prefetchStash(id)
+	}
+	if f.cms {
+		return
+	}
+	if g := f.gh.Load(); g != nil && now <= g.until.Load() {
+		bases, nb, _ := g.slot(id)
+		lines := [2]uint64{uint64(bases[0] / ghWords), uint64(bases[1] / ghWords)}
+		cpu.PrefetchLines(unsafe.Pointer(&g.words[0]), &lines[0], nb)
 	}
 }
 

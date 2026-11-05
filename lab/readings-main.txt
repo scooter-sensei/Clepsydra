@@ -1,0 +1,131 @@
+== start 2026-11-05T12:45:09Z load 2.18 1.85 1.50
+H0 light16x t1 pair1 base=8.627724184 arm=6.73654839 ratio=.78080
+H0 light16x t1 pair2 base=8.791770406 arm=6.72051751 ratio=.76441
+H0 light16x t1 pair3 base=8.685519508 arm=7.143825218 ratio=.82249
+H0 light16x t1 pair4 base=8.694431464 arm=7.172093036 ratio=.82490
+H0 light16x t1 pair5 base=8.794744097 arm=6.881702612 ratio=.78247
+H0 light16x t1 pair6 base=8.707172488 arm=6.811312107 ratio=.78226
+H0 heavy16x t1 pair1 base=34.19639185 arm=32.079722081 ratio=.93810
+H0 heavy16x t1 pair2 base=34.065965774 arm=32.032774461 ratio=.94031
+H0 heavy16x t1 pair3 base=33.470283264 arm=32.057734478 ratio=.95779
+H0 heavy16x t1 pair4 base=33.602196815 arm=31.897502356 ratio=.94926
+H0 heavy16x t1 pair5 base=33.702338227 arm=31.924530236 ratio=.94724
+H0 heavy16x t1 pair6 base=33.711930901 arm=31.914514366 ratio=.94668
+H1 heavy16x t1 pair1 base=33.623614211 arm=24.669496708 ratio=.73369
+H1 heavy16x t1 pair2 base=33.582530579 arm=24.744274423 ratio=.73681
+H1 heavy16x t1 pair3 base=33.579095021 arm=24.572018713 ratio=.73176
+H1 heavy16x t1 pair4 base=33.623897984 arm=24.664636113 ratio=.73354
+H1 heavy16x t1 pair5 base=33.66880379 arm=24.799789398 ratio=.73658
+H1 heavy16x t1 pair6 base=33.631909128 arm=24.868954738 ratio=.73944
+H1 heavy4x t1 pair1 base=7.149458273 arm=5.243048009 ratio=.73334
+H1 heavy4x t1 pair2 base=7.193616628 arm=5.207290673 ratio=.72387
+H1 heavy4x t1 pair3 base=7.200905011 arm=5.197708423 ratio=.72181
+H1 heavy4x t1 pair4 base=7.154936985 arm=5.16566567 ratio=.72197
+H1 heavy4x t1 pair5 base=7.187068015 arm=5.173462975 ratio=.71982
+H1 heavy4x t1 pair6 base=7.166340218 arm=5.220918894 ratio=.72853
+H1 heavy1x t1 pair1 base=1.320732117 arm=1.239892296 ratio=.93879
+H1 heavy1x t1 pair2 base=1.3156954299999999 arm=1.250067822 ratio=.95011
+H1 heavy1x t1 pair3 base=1.307423736 arm=1.25538359 ratio=.96019
+H1 heavy1x t1 pair4 base=1.317465124 arm=1.278137617 ratio=.97014
+H1 heavy1x t1 pair5 base=1.348560405 arm=1.234355205 ratio=.91531
+H1 heavy1x t1 pair6 base=1.298855013 arm=1.241280197 ratio=.95567
+H1 light16x t1 pair1 base=8.489476063 arm=8.054982702 ratio=.94881
+H1 light16x t1 pair2 base=8.406362626 arm=8.145995728 ratio=.96902
+H1 light16x t1 pair3 base=8.373438216 arm=8.150336739 ratio=.97335
+H1 light16x t1 pair4 base=8.343473779 arm=8.13992054 ratio=.97560
+H1 light16x t1 pair5 base=8.287100217 arm=8.139260045 ratio=.98216
+H1 light16x t1 pair6 base=8.325399861 arm=8.044766182 ratio=.96629
+H1 heavy16x split pair1 base first n=5197674 mean=2581 p50=2525 p90=2855 p99=5170 p99.9=35476 ns total=13.41s
+H1 heavy16x split pair1 base rest  n=98709560 mean=228 p50=230 p90=250 p99=291 p99.9=451 ns total=22.50s
+H1 heavy16x split pair1 H1 first n=5197674 mean=2537 p50=2495 p90=2825 p99=4879 p99.9=32150 ns total=13.19s
+H1 heavy16x split pair1 H1 rest  n=98709560 mean=148 p50=150 p90=170 p99=200 p99.9=271 ns total=14.64s
+H1 heavy16x split pair2 H1 first n=5197674 mean=2508 p50=2485 p90=2815 p99=4799 p99.9=31759 ns total=13.04s
+H1 heavy16x split pair2 H1 rest  n=98709560 mean=148 p50=150 p90=170 p99=200 p99.9=281 ns total=14.63s
+H1 heavy16x split pair2 base first n=5197674 mean=2556 p50=2525 p90=2855 p99=5059 p99.9=30307 ns total=13.28s
+H1 heavy16x split pair2 base rest  n=98709560 mean=228 p50=230 p90=250 p99=291 p99.9=411 ns total=22.46s
+H1 heavy16x split pair3 base first n=5197674 mean=2585 p50=2525 p90=2855 p99=5190 p99.9=34765 ns total=13.44s
+H1 heavy16x split pair3 base rest  n=98709560 mean=228 p50=230 p90=250 p99=291 p99.9=441 ns total=22.55s
+H1 heavy16x split pair3 H1 first n=5197674 mean=2511 p50=2495 p90=2826 p99=4750 p99.9=30506 ns total=13.05s
+H1 heavy16x split pair3 H1 rest  n=98709560 mean=149 p50=150 p90=170 p99=200 p99.9=271 ns total=14.68s
+H2 heavy16x t1 pair1 base=33.788261371 arm=31.493683914000002 ratio=.93208
+H2 heavy16x t1 pair2 base=33.752054694 arm=31.563805516 ratio=.93516
+H2 heavy16x t1 pair3 base=33.466668933 arm=31.528241428 ratio=.94207
+H2 heavy16x t1 pair4 base=33.480763559 arm=31.527807534 ratio=.94166
+H2 heavy16x t1 pair5 base=33.521525823 arm=31.414742863 ratio=.93715
+H2 heavy16x t1 pair6 base=33.460616905 arm=31.469185521 ratio=.94048
+H2 heavy1x t1 pair1 base=1.293893256 arm=1.4300619700000001 ratio=1.1052
+H2 heavy1x t1 pair2 base=1.290818153 arm=1.3388179789999999 ratio=1.0371
+H2 heavy1x t1 pair3 base=1.298569087 arm=1.345298176 ratio=1.0359
+H2 heavy1x t1 pair4 base=1.277295475 arm=1.33867413 ratio=1.0480
+H2 heavy1x t1 pair5 base=1.305693342 arm=1.334991064 ratio=1.0224
+H2 heavy1x t1 pair6 base=1.2919221410000001 arm=1.338015427 ratio=1.0356
+H2 heavy4x t1 pair1 base=7.08220793 arm=7.103466704 ratio=1.0030
+H2 heavy4x t1 pair2 base=7.087121779 arm=7.197123695 ratio=1.0155
+H2 heavy4x t1 pair3 base=7.161469299 arm=7.1312831899999995 ratio=.99578
+H2 heavy4x t1 pair4 base=7.210728281 arm=7.101279905 ratio=.98482
+H2 heavy4x t1 pair5 base=7.092222246 arm=7.064428832 ratio=.99608
+H2 heavy4x t1 pair6 base=7.124295876 arm=7.085529676 ratio=.99455
+H2 light16x t1 pair1 base=8.317598634 arm=8.035950805 ratio=.96613
+H2 light16x t1 pair2 base=8.231664497 arm=7.983256455 ratio=.96982
+H2 light16x t1 pair3 base=8.103596805 arm=7.959571651 ratio=.98222
+H2 light16x t1 pair4 base=8.253807361 arm=7.988499271 ratio=.96785
+H2 light16x t1 pair5 base=8.129078235 arm=7.994904007 ratio=.98349
+H2 light16x t1 pair6 base=8.158933543 arm=8.041395374 ratio=.98559
+H3 heavy16x split pair1 base first n=5197674 mean=2523 p50=2505 p90=2815 p99=4889 p99.9=29625 ns total=13.11s
+H3 heavy16x split pair1 base rest  n=98709560 mean=227 p50=230 p90=250 p99=291 p99.9=391 ns total=22.42s
+H3 heavy16x split pair1 H3 first n=5197674 mean=2357 p50=2294 p90=2675 p99=4739 p99.9=30898 ns total=12.25s
+H3 heavy16x split pair1 H3 rest  n=98709560 mean=224 p50=220 p90=250 p99=291 p99.9=401 ns total=22.09s
+H3 heavy16x split pair2 H3 first n=5197674 mean=2325 p50=2264 p90=2625 p99=4639 p99.9=29896 ns total=12.09s
+H3 heavy16x split pair2 H3 rest  n=98709560 mean=224 p50=220 p90=250 p99=291 p99.9=401 ns total=22.14s
+H3 heavy16x split pair2 base first n=5197674 mean=2573 p50=2515 p90=2845 p99=5150 p99.9=35326 ns total=13.37s
+H3 heavy16x split pair2 base rest  n=98709560 mean=229 p50=230 p90=250 p99=291 p99.9=431 ns total=22.58s
+H3 heavy16x split pair3 base first n=5197674 mean=2538 p50=2505 p90=2815 p99=4989 p99.9=31539 ns total=13.19s
+H3 heavy16x split pair3 base rest  n=98709560 mean=229 p50=230 p90=250 p99=291 p99.9=401 ns total=22.59s
+H3 heavy16x split pair3 H3 first n=5197674 mean=2342 p50=2274 p90=2635 p99=4759 p99.9=34354 ns total=12.17s
+H3 heavy16x split pair3 H3 rest  n=98709560 mean=224 p50=220 p90=250 p99=291 p99.9=411 ns total=22.16s
+H3 light16x t1 pair1 base=8.351002848 arm=7.791134797 ratio=.93295
+H3 light16x t1 pair2 base=8.102376862 arm=7.679482027 ratio=.94780
+H3 light16x t1 pair3 base=8.007044392 arm=7.704603168 ratio=.96222
+H3 light16x t1 pair4 base=8.043351381 arm=7.683048889 ratio=.95520
+H3 light16x t1 pair5 base=8.093631619 arm=7.691041118 ratio=.95025
+H3 light16x t1 pair6 base=8.046862828 arm=7.692380964 ratio=.95594
+H4 light16x t1 pair1 base=8.253063398 arm=5.135082732 ratio=.62220
+H4 light16x t1 pair2 base=8.02417895 arm=5.133965758 ratio=.63981
+H4 light16x t1 pair3 base=8.075881872 arm=5.167123291 ratio=.63982
+H4 light16x t1 pair4 base=8.033520746 arm=5.153952181 ratio=.64155
+H4 light16x t1 pair5 base=8.020463187 arm=5.255489394 ratio=.65526
+H4 light16x t1 pair6 base=8.037204693 arm=5.157634172 ratio=.64171
+H4 heavy16x t1 pair1 base=33.466394111 arm=28.878442464 ratio=.86290
+H4 heavy16x t1 pair2 base=33.381300819 arm=28.812142068 ratio=.86312
+H4 heavy16x t1 pair3 base=33.281716407 arm=28.755906154 ratio=.86401
+H4 heavy16x t1 pair4 base=33.552510423 arm=28.941599118 ratio=.86257
+H4 heavy16x t1 pair5 base=33.444775125 arm=28.850952941 ratio=.86264
+H4 heavy16x t1 pair6 base=33.377622947 arm=28.852774555 ratio=.86443
+H5 light16x t12 pair1 base=1.7673054910000001 arm=1.82583681 ratio=1.0331
+H5 light16x t12 pair2 base=1.922500968 arm=1.754520871 ratio=.91262
+H5 light16x t12 pair3 base=1.7529075330000001 arm=1.723785437 ratio=.98338
+H5 light16x t12 pair4 base=1.768969617 arm=1.7418957160000001 ratio=.98469
+H5 light16x t12 pair5 base=1.785255873 arm=1.748328852 ratio=.97931
+H5 light16x t12 pair6 base=1.8209476 arm=1.7660196259999998 ratio=.96983
+H5 heavy16x t12 pair1 base=5.109798512 arm=5.369945933 ratio=1.0509
+H5 heavy16x t12 pair2 base=5.258645948 arm=5.145608494 ratio=.97850
+H5 heavy16x t12 pair3 base=5.154681716 arm=5.201202346 ratio=1.0090
+H5 heavy16x t12 pair4 base=5.159139609 arm=5.24381551 ratio=1.0164
+H5 heavy16x t12 pair5 base=5.296373168 arm=5.118102243 ratio=.96634
+H5 heavy16x t12 pair6 base=5.1369909830000005 arm=5.210298489 ratio=1.0142
+H5 light16x t1 pair1 base=8.076323741 arm=8.0189286 ratio=.99289
+H5 light16x t1 pair2 base=8.240520044 arm=8.124716931 ratio=.98594
+H5 light16x t1 pair3 base=8.032398563 arm=8.114833087 ratio=1.0102
+H5 light16x t1 pair4 base=8.059932328 arm=8.064755804 ratio=1.0005
+H5 light16x t1 pair5 base=8.068767668 arm=8.096259565 ratio=1.0034
+H5 light16x t1 pair6 base=8.128645366 arm=8.120171976 ratio=.99895
+H5 heavy16x t1 pair1 base=33.448667913 arm=32.484392307 ratio=.97117
+H5 heavy16x t1 pair2 base=33.432775533 arm=32.207971455 ratio=.96336
+H5 heavy16x t1 pair3 base=33.351738348 arm=32.23168037 ratio=.96641
+H5 heavy16x t1 pair4 base=34.064687419 arm=32.40279074 ratio=.95121
+H5 heavy16x t1 pair5 base=33.535191306 arm=32.236389404 ratio=.96127
+H5 heavy16x t1 pair6 base=33.461120545 arm=32.128617199 ratio=.96017
+H6 heavy16x t1 pair1 base=33.35364781 arm=30.638735901 ratio=.91860
+H6 heavy16x t1 pair2 base=33.376389487 arm=30.812443454 ratio=.92318
+H6 heavy16x t1 pair3 base=33.429036033 arm=30.862406485 ratio=.92322
+== end 2026-11-05T13:57:11Z

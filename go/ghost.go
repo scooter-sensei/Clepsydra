@@ -460,36 +460,60 @@ func (g *ghost) advance(ns uint64) {
 	g.epoch.Store(ns + 1)
 }
 
-// floors is the sum of id's live floors within window in its candidate
-// buckets, and whether one is saturated: estimate's floors without its
-// entries. floored is loaded first: a floor that can hold the reading key's
-// history was raised before its install, and floored only grows.
+// floors is what a Bloom bucket of id's adds to its Upper within window
+// (H1 with H6): the summaries of id's candidate buckets that are Bloom
+// buckets live within window with all of id's positions set, and whether
+// one is saturated: estimate's Bloom part without its entries. floored is
+// loaded first: a Bloom bucket that can hold the reading key's history took
+// it before the key's install (an entry converted later is another key's:
+// the key had none), and floored only grows.
 func (g *ghost) floors(id, window, now uint64) (upper int, sat bool) {
 	if g.floored.Load() == 0 {
 		return 0, false
 	}
 	bases, nb, fp := g.slot(id)
-	sh := g.floorShift(fp)
+	pos := ghBloomPos(fp)
 	for {
 		ep := g.epoch.Load()
 		if ep == 0 || now > g.until.Load() {
 			return 0, false
 		}
-		var w [2]uint64
+		upper, sat = 0, false
+		retry := false
 		for bi := range nb {
-			w[bi] = atomic.LoadUint64(&g.words[bases[bi]])
-		}
-		if g.epoch.Load() != ep { // decoded against the epoch they were loaded under (estimate)
-			continue
-		}
-		for bi := range nb {
-			if e := w[bi] >> sh & ghSubMask; e != 0 && g.live(g.real(e, ep), window, now) {
-				c := int(ghCnt(e))
+			base := bases[bi]
+			w0 := atomic.LoadUint64(&g.words[base])
+			if ghFrozen(w0) {
+				retry = true
+				break
+			}
+			if !ghBloom(w0) || !g.live(g.real(w0&ghLane0, ep), window, now) {
+				continue
+			}
+			member := true
+			for _, p := range pos {
+				if atomic.LoadUint64(&g.words[base+1+int(p/63)])>>(p%63)&1 == 0 {
+					member = false
+					break
+				}
+			}
+			if atomic.LoadUint64(&g.words[base]) != w0 { // converted, raised or cleared under the loads
+				retry = true
+				break
+			}
+			if member {
+				c := int(ghCnt(w0 & ghLane0))
 				upper += c
 				sat = sat || c == ghCntMax
 			}
 		}
-		return upper, sat
+		if retry {
+			runtime.Gosched()
+			continue
+		}
+		if g.epoch.Load() == ep { // decoded against the epoch they were loaded under (estimate)
+			return upper, sat
+		}
 	}
 }
 

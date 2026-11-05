@@ -61,7 +61,7 @@ const (
 
 	ghTop       = 1 << 63            // word 0: a Bloom bucket (summary in lane 0), or frozen (lane 0 empty); other words: frozen
 	ghBloomK    = 4                  // positions per fingerprint
-	ghBloomBits = (ghWords - 1) * 64 // words 1-7, all 64 bits
+	ghBloomBits = (ghWords - 1) * 63 // words 1-7, bits 0-62 (bit 63 stays the freeze bit)
 	ghLane0     = ghEntryMask        // word 0's first lane
 	ghBloomSalt = 0x9e3779b97f4a7c15 // fingerprint to positions
 )
@@ -114,10 +114,12 @@ func ghBloomPos(fp uint64) (p [ghBloomK]uint) {
 }
 
 // ghBloomHas: every position of fp is set in a Bloom bucket's words line
-// (line[0] is word 0).
+// (line[0] is word 0). Position p is bit p%63 of word 1+p/63: bit 63 of a
+// word is never a position, so a bit set late (an add that outlived a sweep
+// of its bucket) can't leave an entry bucket's word looking frozen.
 func ghBloomHas(line *[ghWords]uint64, fp uint64) bool {
 	for _, p := range ghBloomPos(fp) {
-		if line[1+p/64]>>(p%64)&1 == 0 {
+		if line[1+p/63]>>(p%63)&1 == 0 {
 			return false
 		}
 	}
@@ -313,7 +315,7 @@ func (g *ghost) bloomAdd(base int, fp, n, sl, ep uint64) bool {
 		}
 		member := true
 		for _, p := range pos {
-			if atomic.LoadUint64(&g.words[base+1+int(p/64)])>>(p%64)&1 == 0 {
+			if atomic.LoadUint64(&g.words[base+1+int(p/63)])>>(p%63)&1 == 0 {
 				member = false
 				break
 			}
@@ -329,16 +331,16 @@ func (g *ghost) bloomAdd(base int, fp, n, sl, ep uint64) bool {
 			c = max(c, n)
 		}
 		nw := ghTop | ghEntry(0, c, esl)
-		if nw != w0 && !atomic.CompareAndSwapUint64(&g.words[base], w0, nw) {
-			continue
+		if nw != w0 && !(g.epoch.Load() == ep && atomic.CompareAndSwapUint64(&g.words[base], w0, nw)) {
+			continue // as add's writes: committed only at the epoch its slices were decoded against
 		}
 		break
 	}
 	for _, p := range pos {
-		w := &g.words[base+1+int(p/64)]
+		w := &g.words[base+1+int(p/63)]
 		for {
 			old := atomic.LoadUint64(w)
-			if old>>(p%64)&1 != 0 || atomic.CompareAndSwapUint64(w, old, old|1<<(p%64)) {
+			if old>>(p%63)&1 != 0 || atomic.CompareAndSwapUint64(w, old, old|1<<(p%63)) {
 				break
 			}
 		}
@@ -370,14 +372,12 @@ func (g *ghost) convert(base int, fp, n, sl, now uint64) bool {
 			}
 		}
 	}
-	var nl [ghWords]uint64
-	c, esl, members := n, stamp(sl, ep), uint64(1)
-	put := func(f uint64) {
-		for _, p := range ghBloomPos(f) {
-			nl[1+p/64] |= 1 << (p % 64)
-		}
-	}
-	put(fp)
+	// Every live entry and the newcomer, with the count of each
+	// fingerprint summed over them: a key with two entries here (a race of
+	// two of its spills) must not read the larger alone.
+	var fps, cnts [ghEntries + 1]uint64
+	fps[0], cnts[0] = fp, n
+	members, esl := 1, stamp(sl, ep)
 	for wi := range ghWords {
 		k := 0
 		if wi == 0 {
@@ -388,15 +388,30 @@ func (g *ghost) convert(base int, fp, n, sl, now uint64) bool {
 			if e == 0 || !g.live(g.real(e, ep), g.horizon, now) {
 				continue
 			}
-			put(ghFP(e))
-			c, esl, members = max(c, ghCnt(e)), max(esl, g.real(e, ep)), members+1
+			fps[members], cnts[members] = ghFP(e), ghCnt(e)
+			members++
+			esl = max(esl, g.real(e, ep))
+		}
+	}
+	var nl [ghWords]uint64
+	c := uint64(0)
+	for i := range members {
+		sum := uint64(0)
+		for j := range members {
+			if fps[j] == fps[i] {
+				sum += cnts[j]
+			}
+		}
+		c = max(c, min(sum, ghCntMax))
+		for _, p := range ghBloomPos(fps[i]) {
+			nl[1+p/63] |= 1 << (p % 63)
 		}
 	}
 	for wi := 1; wi < ghWords; wi++ {
 		atomic.StoreUint64(&g.words[base+wi], nl[wi])
 	}
 	atomic.StoreUint64(&g.words[base], ghTop|ghEntry(0, c, esl))
-	g.floored.Add(members)
+	g.floored.Add(uint64(members))
 	return true
 }
 

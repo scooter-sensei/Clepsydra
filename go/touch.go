@@ -27,7 +27,11 @@ func (f *Filter) count(h, window, now uint64, i0 int) Result {
 		r.Degraded = f.lostRecently(now)
 	}
 	if f.sketchLive(now) {
-		f.addSketch(&r, h, window, now)
+		if f.ct || src == 0 || w0&spillBit != 0 {
+			f.addSketch(&r, h, window, now)
+		} else {
+			f.addFloors(&r, h, window, now)
+		}
 	}
 	if f.ct {
 		f.ctEnd(opCount, h, t0, s, pad)
@@ -166,16 +170,38 @@ func (f *Filter) sketchLive(now uint64) bool {
 // (the count-min sketch: the part that clears the noise), and Degraded is
 // set when there is one: the key likely has a dropped history.
 func (f *Filter) addSketch(r *Result, h, window, now uint64) {
-	var s Result
-	var ok bool
-	if !f.cms {
-		s, ok = f.gh.Load().estimate(f.stashID(h, fingerprint(h), tag(h)), min(window, f.horizon), now)
-	} else {
-		s, ok = f.sk.Load().estimate(f.stashID(h, fingerprint(h), tag(h)), min(window, f.horizon), now, f.ct)
+	if s, ok := f.sketchEstimate(h, window, now); ok {
+		mergeSketch(r, s)
 	}
-	if !ok {
+}
+
+// sketchEstimate is h's events in the overflow table within window (ok:
+// any).
+func (f *Filter) sketchEstimate(h, window, now uint64) (Result, bool) {
+	if !f.cms {
+		return f.gh.Load().estimate(f.stashID(h, fingerprint(h), tag(h)), min(window, f.horizon), now)
+	}
+	return f.sk.Load().estimate(f.stashID(h, fingerprint(h), tag(h)), min(window, f.horizon), now, f.ct)
+}
+
+// addFloors adds to r the floors of h's two overflow buckets within window
+// (Upper and Saturated only): the read of a key whose spilled bit is clear,
+// found in the table or the stash. Its own history can be in a floor from
+// before its install, never in an entry. The count-min overflow has no
+// floors, only shared counters, so it reads them all.
+func (f *Filter) addFloors(r *Result, h, window, now uint64) {
+	if f.cms {
+		f.addSketch(r, h, window, now)
 		return
 	}
+	if up, sat := f.gh.Load().floors(f.stashID(h, fingerprint(h), tag(h)), min(window, f.horizon), now); up > 0 {
+		r.Upper += up
+		r.Saturated = r.Saturated || sat
+	}
+}
+
+// mergeSketch adds an overflow-table answer s to r (addSketch).
+func mergeSketch(r *Result, s Result) {
 	r.Count += s.Count
 	r.Upper += s.Upper
 	r.Saturated = r.Saturated || s.Saturated
@@ -235,7 +261,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			i, w0, _ = f.lookupStable(h, fp, tg, true)
 			s0, s1, src := f.recall(h, fp, tg, now, true)
 			if i < 0 {
-				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src)
+				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src, spillBit)
 				if r.Count < 0 {
 					continue
 				}
@@ -276,13 +302,31 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 					mu.Unlock()
 					continue
 				}
-				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src)
+				// The spilled bit: read the overflow table over the whole
+				// horizon before the install, under the stripe and after
+				// recall, so a history that left the table (stash, then the
+				// overflow table: SpilledBit.tla) is seen by one of the two.
+				// Only an entry of its own (a fingerprint match: Count) sets
+				// it; a floor may hold its history too, but every touch of
+				// the key reads its floors (addFloors).
+				sp, pre, preOK := uint64(0), Result{}, false
+				if src != 0 {
+					sp = spillBit
+				}
+				if f.sketchLive(now) {
+					if pre, preOK = f.sketchEstimate(h, f.horizon, now); preOK && pre.Count > 0 {
+						sp = spillBit
+					}
+				}
+				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src, sp)
 				mu.Unlock()
 				if r.Count < 0 {
 					continue
 				}
-				if f.sketchLive(now) {
+				if preOK && window < f.horizon {
 					f.addSketch(&r, h, window, now)
+				} else if preOK {
+					mergeSketch(&r, pre)
 				}
 				return r
 			}
@@ -336,9 +380,16 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 		}
 		// CheckAndTouch asks only for Seen, which addSketch can set but never
 		// clear: a hit already Seen skips the overflow read. ConstantTime
-		// reads the overflow table whatever it holds.
+		// reads the overflow table whatever it holds. A key whose spilled
+		// bit is clear has no entry of its own there, and none can arrive
+		// while it holds a slot: it reads its floors only (which set no
+		// Seen), any matching entry being another key's.
 		if f.sketchLive(now) && (wantCount || !r.Seen || f.ct) {
-			f.addSketch(&r, h, window, now)
+			if f.ct || w0&spillBit != 0 {
+				f.addSketch(&r, h, window, now)
+			} else if wantCount {
+				f.addFloors(&r, h, window, now)
+			}
 		}
 		return r
 	}

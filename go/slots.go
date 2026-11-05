@@ -15,8 +15,15 @@ const (
 	dispBit = 1 << 47
 	// satBit marks a slot whose register overflowed (an event spilled to an
 	// older bucket or was dropped) within its span; see estimate.
-	satBit    = 1 << 46
-	tsMask    = satBit - 1
+	satBit = 1 << 46
+	// spillBit (H2H-RESULTS.md H1, after E53) marks a key that may have an
+	// entry of its own in the overflow table: set when it was installed by a
+	// first touch that found a stash or wait-room history, or an entry of its
+	// fingerprint in the overflow table within the horizon (and always under
+	// ConstantTime). While it is clear, touches and reads of the key read
+	// only its floors there.
+	spillBit  = 1 << 45
+	tsMask    = spillBit - 1
 	tagBits   = 12
 	tagShift  = 64 - tagBits
 	epochMask = 0xf

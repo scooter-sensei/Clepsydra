@@ -163,13 +163,13 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 				base := int(line * wordsPerLine)
 				for s := 0; s < wordsPerLine; s += 2 {
 					if f.relocate(base+s, line, mine[li], w1, now, depth, &budget, nil, put) {
-						f.pressure.Store(p - p>>3) // EWMA toward "searches succeed"
+						f.setPressure(p, p-p>>3) // EWMA toward "searches succeed"
 						return base + s
 					}
 				}
 			}
 		}
-		f.pressure.Store(p - p>>3 + pressureOne>>3) // EWMA toward "searches fail"
+		f.setPressure(p, p-p>>3+pressureOne>>3) // EWMA toward "searches fail"
 		victim, vli, victimScore, victimW0, victimW1 := -1, 0, uint64(1<<64-1), uint64(0), uint64(0)
 		for li, line := range lines {
 			base := int(line * wordsPerLine)
@@ -226,6 +226,16 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 		f.evictions.Add(1)
 		f.stashPut(f.slotID(lines[vli], victimW0, victimW1), victimW0, victimW1, now)
 		return victim
+	}
+}
+
+// setPressure moves the search-pressure EWMA from p (as loaded) to np. Every
+// search ends here, on every core, and once searches keep failing (or keep
+// succeeding) np is p: a store of the same value would still take the
+// shared line from the other cores, so none is made.
+func (f *Filter) setPressure(p, np uint32) {
+	if np != p {
+		f.pressure.Store(np)
 	}
 }
 

@@ -152,7 +152,9 @@ func (g *ghost) add(id, n, last uint64, sat bool, now uint64) {
 	}
 	if sat || n >= ghCntMax {
 		n, sat = ghCntMax, true
-		g.sat.Store(true)
+		if !g.sat.Load() { // set once: a store of the same value would still take the shared line
+			g.sat.Store(true)
+		}
 	}
 	if u := sl*g.sliceLen + g.sliceLen - 1 + g.horizon; g.until.Load() < u {
 		for {

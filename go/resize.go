@@ -90,8 +90,12 @@ func (z *Resizable) move(h, now uint64) {
 	mu := &f.claimMu[h>>(64-claimStripeBits)]
 	mu.Lock()
 	ok := false
+	ms := w0 & spillBit // f's overflow table, or the old filter's, may hold this key's history
+	if f.gh.Load() != nil || f.sk.Load() != nil {
+		ms = spillBit
+	}
 	for range 8 {
-		if f.claim(h, fp, w1, now, w0&tsMask, w0&satBit, claimFull) >= 0 {
+		if f.claim(h, fp, w1, now, w0&tsMask, w0&satBit|ms, claimFull) >= 0 {
 			ok = true
 			break
 		}

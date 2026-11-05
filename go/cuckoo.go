@@ -23,7 +23,7 @@ const noStripe = 1 << claimStripeBits
 // register, or its evicted history from the stash. Count < 0 means it lost a
 // race for a slot and the caller should look again. The caller holds h's
 // claim stripe, so no other first touch of h runs meanwhile.
-func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint64, src int) Result {
+func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint64, src int, sp uint64) Result {
 	var r Result
 	// Taken out of the wait room (srcRoom): its move ends once it is placed.
 	room := src == srcRoom
@@ -55,13 +55,13 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 	if f.ct || f.bg {
 		mode = claimDefer
 	}
-	ci := f.claim(h, fp, w1, now, stamp, sat, mode)
+	ci := f.claim(h, fp, w1, now, stamp, sat|sp, mode)
 	if ci == claimWait {
 		// No free slot: wait for one, in the stash (ConstantTime; pads place
 		// it) or the wait room (Background; the placer goroutine places it).
 		// If more than one key per 16 wait-room entries waits, the placer
 		// isn't keeping up: search now.
-		if (f.ct || f.deferred.Load() <= int64(f.roomN*stashWays/16)) && f.stashWait(f.stashID(h, fp, tg), fp<<48|sat|stamp, w1, now) {
+		if (f.ct || f.deferred.Load() <= int64(f.roomN*stashWays/16)) && f.stashWait(f.stashID(h, fp, tg), fp<<48|sat|sp|stamp, w1, now) {
 			// An evicted history that waits came back all the same: this
 			// touch is Restored (and counted once; the touch that installs
 			// it later recalls a waiting entry, which isn't).
@@ -70,7 +70,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 				f.bgKick()
 			}
 		} else { // its set is full: search (and evict) now rather than drop a history
-			ci = f.claim(h, fp, w1, now, stamp, sat, claimFull)
+			ci = f.claim(h, fp, w1, now, stamp, sat|sp, claimFull)
 		}
 	}
 	if ci == -1 && (src == srcStash || room) { // put it back for the retry

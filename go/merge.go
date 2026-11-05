@@ -82,8 +82,12 @@ func (f *Filter) Merge(g *Filter) error {
 				stamp = max(last, s0&tsMask)
 			}
 			placed := false
+			ms := uint64(0) // f's overflow table may hold this key's history
+			if f.gh.Load() != nil || f.sk.Load() != nil {
+				ms = spillBit
+			}
 			for range 8 {
-				if f.claim(h, fp, nw1, now, stamp, sat, claimFull) >= 0 {
+				if f.claim(h, fp, nw1, now, stamp, sat|ms, claimFull) >= 0 {
 					placed = true
 					break
 				}

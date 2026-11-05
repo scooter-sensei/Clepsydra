@@ -7,7 +7,7 @@
 // Memory layout: the table is an array of 64-byte cache lines. Each line holds
 // four 2-word slots:
 //
-//	word0: fp(16) | displaced(1) | saturated(1) | lastTouch(46) // freshness, CheckAndTouch
+//	word0: fp(16) | displaced(1) | saturated(1) | spilled(1) | lastTouch(45) // freshness, CheckAndTouch
 //	word1: tag(12) | epoch(4) | b0..b6 (7 buckets, 48 bits)    // velocity register
 //
 // The velocity register keeps 7 buckets whose widths grow with age (1, 1,
@@ -37,7 +37,7 @@ type Config struct {
 	// Horizon is the largest window any query may use.
 	Horizon time.Duration
 	// Resolution is the clock tick. Default 1µs. A slot keeps its last touch
-	// in 46 bits, so ticks must stay at most MaxTick (2^46-1): 2.2 years of
+	// in 45 bits, so ticks must stay at most MaxTick (2^45-1): 1.1 years of
 	// the built-in clock at 1µs, 19.5 hours at 1ns. An insert at a later
 	// tick panics (MaxTick).
 	Resolution time.Duration
@@ -363,7 +363,7 @@ func (f *Filter) Close() {
 func (f *Filter) Now() uint64 { return f.clock() }
 
 // MaxTick is the latest tick a filter can record: a slot keeps its last
-// touch in 46 bits, and a later tick would run into the slot's flag and
+// touch in 45 bits, and a later tick would run into the slot's flag and
 // fingerprint bits (its key would read unseen from then on). New rejects a
 // Clock already past it, and a first touch (an insert), a touch that
 // realigns its register (8 or more units after the last) and
@@ -372,7 +372,7 @@ func (f *Filter) Now() uint64 { return f.clock() }
 // inserted gets wrong answers for them until the next insert panics.
 const MaxTick = tsMask
 
-var errTick = errors.New("temporalfilter: tick past MaxTick (2^46-1): see Config.Resolution")
+var errTick = errors.New("temporalfilter: tick past MaxTick (2^45-1): see Config.Resolution")
 
 // checkTick panics if now is past MaxTick.
 func checkTick(now uint64) {
@@ -509,7 +509,7 @@ func (f *Filter) ContainsAt(h, window, now uint64) bool {
 	if src != 0 && age(now, w0&tsMask) <= min(window, f.horizon) {
 		return true
 	}
-	if !f.sketchLive(now) {
+	if src != 0 && w0&spillBit == 0 || !f.sketchLive(now) { // found, never spilled: nothing of its in the overflow table
 		return false
 	}
 	var r Result

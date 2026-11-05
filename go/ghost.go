@@ -2,35 +2,40 @@ package temporalfilter
 
 import (
 	"math/bits"
+	"runtime"
 	"sync"
 	"sync/atomic"
 )
 
 // Ghost table: an overflow store that keeps each dropped history as a
 // 21-bit entry (14-bit fingerprint, 5-bit event count, 2-bit time slice),
-// three to a word, in buckets of one cache line (8 words: a floor and 23
-// entries). It takes the count-min sketch's bytes, but a key's answer comes
-// from its own entries instead of counters shared with every other dropped
-// key, so a flood adds no noise: only a fingerprint collision (about live
-// entries / 16384 per bucket read) or a bucket's floor can raise a key that
-// never spilled.
+// three to a word, in buckets of one cache line (8 words: 23 entries, word
+// 0's first lane unused). It takes the count-min sketch's bytes, but a key's
+// answer comes from its own entries instead of counters shared with every
+// other dropped key, so a flood adds no noise: only a fingerprint collision
+// (about live entries / 16384 per bucket read) or a Bloom bucket's false
+// positive can raise a key that never spilled.
 //
 // Each history has two candidate buckets and goes to the one with fewer
-// live entries, and a read covers both, so buckets fill evenly: no floor
-// rose with the table 93% full, where one bucket per history had floored
-// histories at 64% (verify/expected/flood-sizing.txt). Reading two buckets
-// doubles fingerprint matches (about 0.3% of keys once the table is full).
-// When both are full the lightest history in them (newcomer included)
-// leaves, and its bucket's floor keeps the largest count that left. A
-// bucket has three floors, 7 bits each in entry 0's place, and a history's
-// fingerprint picks its floor: every key reading the bucket adds its own
-// floor to Upper, so a raised floor reaches a third of the bucket's keys,
-// and Upper never reads below the truth for a key with at most one history
-// in a floor. A key floored more than once in the same floor can read low
-// by all but its largest floored history; summing floors instead closes
-// that, but light floods then push every floor to 31 and deny every new key
-// (docs/record/decisions.md). Floored counts the histories that left to a floor:
-// from the first, strict limits deny the keys that read it.
+// live entries, and a read covers both, so buckets fill evenly. When both
+// are full, one of them becomes a Bloom bucket (H2H-RESULTS.md H6): every
+// live entry's fingerprint and the newcomer's set ghBloomK positions in a
+// 448-bit Bloom filter over words 1-7, and word 0 keeps one summary, the
+// largest count and newest slice of every history in it (with bit 63 set).
+// A later add to it raises the summary (adding to it when the newcomer is
+// already a member, so a key with two histories in it never reads low)
+// and sets its positions. A key reading a Bloom bucket adds the summary to
+// Upper only if all its positions are set: a floor that covers the keys of
+// a Bloom filter, not a third of the bucket's. It stays a Bloom bucket
+// until its summary's slice dies, when the epoch sweep clears it. Floored
+// counts the histories that went into a Bloom bucket: from the first,
+// strict limits deny the keys that read it.
+//
+// A conversion freezes the bucket first: bit 63 of word 0 (frozen while its
+// first lane is empty), then of each word (an entry bucket never sets it:
+// three entries fill 63 bits), so every add's CAS on a frozen word fails
+// and it looks again, and a read that sees word 0 frozen, or changed
+// across its loads, loads again.
 //
 // Time is kept per entry as the slice (Horizon/2) of the history's newest
 // event, mod 4. epoch is the newest slice an add has seen; before an add
@@ -50,23 +55,29 @@ const (
 	ghEntries   = ghWords * ghPerWord
 	ghCntMax    = 1<<ghCntBits - 1
 	ghEntryMask = 1<<ghEntryBits - 1
-	ghSubBits   = ghCntBits + ghSlBits // a floor: count and slice, no fingerprint
+	ghSubBits   = ghCntBits + ghSlBits // a summary: count and slice, no fingerprint
 	ghSubMask   = 1<<ghSubBits - 1
-	ghSubMax    = ghEntryBits / ghSubBits // floors that fit in entry 0
+	ghSubMax    = ghEntryBits / ghSubBits // (floors that fit in entry 0, before H6)
+
+	ghTop       = 1 << 63            // word 0: a Bloom bucket (summary in lane 0), or frozen (lane 0 empty); other words: frozen
+	ghBloomK    = 4                  // positions per fingerprint
+	ghBloomBits = (ghWords - 1) * 64 // words 1-7, all 64 bits
+	ghLane0     = ghEntryMask        // word 0's first lane
+	ghBloomSalt = 0x9e3779b97f4a7c15 // fingerprint to positions
 )
 
 type ghost struct {
 	words    []uint64
 	nb       uint64 // buckets
 	choices  int    // candidate buckets per history: 1, or 2 (the default)
-	sub      int    // floors per bucket, picked by fingerprint: 1..3
+	sub      int    // (floors per bucket before H6; unused)
 	sliceLen uint64
 	horizon  uint64
-	mu       sync.Mutex
+	mu       sync.Mutex    // advance and conversions
 	epoch    atomic.Uint64 // newest slice + 1 seen by an add (0: none)
 	until    atomic.Uint64 // tick before which an entry may be live
 	sat      atomic.Bool   // some entry saturated (count is a floor)
-	floored  atomic.Uint64 // histories that left to a bucket's floor
+	floored  atomic.Uint64 // histories that went into a Bloom bucket
 }
 
 // newGhost sizes the table to bytes (rounded down to whole buckets).
@@ -87,6 +98,31 @@ func newGhost(bytes, horizon uint64, choices, sub int) *ghost {
 func ghEntry(fp, cnt, sl uint64) uint64 { return fp<<(ghCntBits+ghSlBits) | cnt<<ghSlBits | sl&3 }
 func ghFP(e uint64) uint64              { return e >> (ghCntBits + ghSlBits) }
 func ghCnt(e uint64) uint64             { return e >> ghSlBits & ghCntMax }
+
+// ghFrozen: word 0 w0 is frozen (a conversion or a sweep is rewriting the
+// bucket); ghBloom: it is a Bloom bucket's.
+func ghFrozen(w0 uint64) bool { return w0&ghTop != 0 && w0&ghLane0 == 0 }
+func ghBloom(w0 uint64) bool  { return w0&ghTop != 0 && w0&ghLane0 != 0 }
+
+// ghBloomPos: fingerprint fp's positions in a Bloom bucket's 448 bits.
+func ghBloomPos(fp uint64) (p [ghBloomK]uint) {
+	x := mix64(fp ^ ghBloomSalt)
+	for i := range ghBloomK {
+		p[i] = uint((x >> (16 * i) & 0xffff) * ghBloomBits >> 16)
+	}
+	return p
+}
+
+// ghBloomHas: every position of fp is set in a Bloom bucket's words line
+// (line[0] is word 0).
+func ghBloomHas(line *[ghWords]uint64, fp uint64) bool {
+	for _, p := range ghBloomPos(fp) {
+		if line[1+p/64]>>(p%64)&1 == 0 {
+			return false
+		}
+	}
+	return true
+}
 
 // slot: id's candidate buckets (first word index of each), how many are
 // distinct, and its fingerprint (never 0). The first bucket and the
@@ -119,23 +155,14 @@ func (g *ghost) live(sl, window, now uint64) bool {
 	return age(now, end) <= min(window, g.horizon)
 }
 
-// at returns entry k (0..23) of the bucket at base; k 0 holds the floors.
+// at returns entry k (0..23) of the bucket at base; k 0 is unused.
 func (g *ghost) at(base, k int) (w *uint64, sh uint) {
 	return &g.words[base+k/ghPerWord], uint(k%ghPerWord) * ghEntryBits
 }
 
-// floorShift is the bit offset, in a bucket's first word, of the floor that
-// covers fingerprint fp.
+// floorShift is the bit offset of the floor that covered fingerprint fp
+// before H6 (kept for the soak's model of a floor; see anonLive).
 func (g *ghost) floorShift(fp uint64) uint { return uint(fp%uint64(g.sub)) * ghSubBits }
-
-// floorOf is the live floor covering fp in the bucket at base, at epoch ep.
-func (g *ghost) floorOf(base int, fp, ep, now uint64) uint64 {
-	e := atomic.LoadUint64(&g.words[base]) >> g.floorShift(fp) & ghSubMask
-	if e == 0 || !g.live(g.real(e, ep), g.horizon, now) {
-		return 0
-	}
-	return ghCnt(e)
-}
 
 // add records a dropped history: n events, the newest at tick last.
 func (g *ghost) add(id, n, last uint64, sat bool, now uint64) {
@@ -152,7 +179,9 @@ func (g *ghost) add(id, n, last uint64, sat bool, now uint64) {
 	}
 	if sat || n >= ghCntMax {
 		n, sat = ghCntMax, true
-		g.sat.Store(true)
+		if !g.sat.Load() {
+			g.sat.Store(true)
+		}
 	}
 	if u := sl*g.sliceLen + g.sliceLen - 1 + g.horizon; g.until.Load() < u {
 		for {
@@ -174,19 +203,26 @@ outer:
 			return
 		}
 		// One pass over both buckets: a matching entry to merge into, else
-		// the less loaded bucket's free or dead entry, else the lightest live
-		// entry of either.
+		// the less loaded bucket's free or dead entry, else a Bloom bucket,
+		// else one of the two becomes one.
 		var free, live [2]int
-		victim, vb := -1, 0
-		vc, vsl := uint64(ghCntMax+1), uint64(0)
-		// Word by word: one load per word, its entries decoded from it in
-		// order (word 0's first lane holds the floors); a word with every
-		// entry empty is skipped, its first entry free.
+		bloom := -1
 		for bi, base := range bases[:nb] {
 			free[bi] = -1
+			if w0 := atomic.LoadUint64(&g.words[base]); ghFrozen(w0) {
+				runtime.Gosched()
+				continue outer
+			} else if ghBloom(w0) {
+				bloom = bi
+				continue
+			}
 			for wi := range ghWords {
 				w := &g.words[base+wi]
 				old := atomic.LoadUint64(w)
+				if old&ghTop != 0 { // a conversion is freezing the bucket
+					runtime.Gosched()
+					continue outer
+				}
 				k, sh := wi*ghPerWord, uint(0)
 				if wi == 0 {
 					k, sh = 1, ghEntryBits
@@ -214,9 +250,6 @@ outer:
 						}
 						continue outer
 					}
-					if c := ghCnt(e); c < vc || c == vc && g.real(e, ep) < vsl {
-						victim, vb, vc, vsl = k, bi, c, g.real(e, ep)
-					}
 				}
 			}
 		}
@@ -230,8 +263,8 @@ outer:
 			w, sh := g.at(bases[bi], free[bi])
 			old := atomic.LoadUint64(w)
 			e := old >> sh & ghEntryMask
-			if e != 0 && g.live(g.real(e, ep), g.horizon, now) {
-				continue // taken meanwhile
+			if old&ghTop != 0 || e != 0 && g.live(g.real(e, ep), g.horizon, now) {
+				continue // taken, or frozen, meanwhile
 			}
 			if g.epoch.Load() == ep && atomic.CompareAndSwapUint64(w, old, old&^(ghEntryMask<<sh)|ghEntry(fp, n, sl)<<sh) {
 				return
@@ -241,54 +274,135 @@ outer:
 		if g.epoch.Load() != ep {
 			continue
 		}
-		// Full: the lightest history leaves (the newcomer if it is the
-		// lightest) and its bucket's floor rises to cover it. The floor goes
-		// up first, so no reader sees the history in neither place.
-		if n <= vc {
-			// The newcomer may go to either bucket's floor: the one already
-			// higher, so a clean bucket stays clean.
-			fb := 0
-			if nb > 1 && g.floorOf(bases[1], fp, ep, now) > g.floorOf(bases[0], fp, ep, now) {
-				fb = 1
+		// Full: into a Bloom bucket, or one of the two becomes one (the
+		// first, as the one-choice table's).
+		if bloom >= 0 {
+			if g.bloomAdd(bases[bloom], fp, n, sl, ep) {
+				return
 			}
-			g.raiseFloor(bases[fb], fp, n, sl, now)
-			return
-		}
-		w, sh := g.at(bases[vb], victim)
-		old := atomic.LoadUint64(w)
-		e := old >> sh & ghEntryMask
-		if ghCnt(e) != vc || ghFP(e) == fp {
 			continue
 		}
-		g.raiseFloor(bases[vb], ghFP(e), vc, g.real(e, ep), now)
-		if g.epoch.Load() == ep && atomic.CompareAndSwapUint64(w, old, old&^(ghEntryMask<<sh)|ghEntry(fp, n, sl)<<sh) {
+		if g.convert(bases[0], fp, n, sl, now) {
 			return
 		}
 	}
 }
 
-// raiseFloor lifts the bucket's floor covering fingerprint fp to at least
-// n events, live until slice sl's events expire.
-func (g *ghost) raiseFloor(base int, fp, n, sl, now uint64) {
-	g.floored.Add(1)
-	w, sh := &g.words[base], g.floorShift(fp)
+// stamp is the summary slice for a history of slice sl added at epoch ep:
+// never older than the slice before the current one, so the sweep that
+// follows can't clear a bucket an add is still writing (Upper only gains:
+// the history's events read as newer).
+func stamp(sl, ep uint64) uint64 {
+	if ep >= 2 {
+		return max(sl, ep-2)
+	}
+	return sl
+}
+
+// bloomAdd adds a history (fingerprint fp, n events, slice sl) to the Bloom
+// bucket at base at epoch ep: the summary first, then its positions, so no
+// read sees its positions set under a summary that doesn't cover it. A
+// newcomer already a member adds to the summary, which may hold its
+// earlier history. False if the bucket is no longer a Bloom bucket at ep.
+func (g *ghost) bloomAdd(base int, fp, n, sl, ep uint64) bool {
+	pos := ghBloomPos(fp)
 	for {
-		ep := g.epoch.Load() // as in add: a floor written after the epoch moved must not read as dead
-		old := atomic.LoadUint64(w)
-		e := old >> sh & ghSubMask
-		c, fsl := uint64(0), sl
-		if e != 0 && g.live(g.real(e, ep), g.horizon, now) {
-			c, fsl = ghCnt(e), max(sl, g.real(e, ep))
+		w0 := atomic.LoadUint64(&g.words[base])
+		if !ghBloom(w0) || g.epoch.Load() != ep {
+			return false
 		}
-		ne := ghEntry(0, max(c, n), fsl)
-		if ne == e || g.epoch.Load() == ep && atomic.CompareAndSwapUint64(w, old, old&^(ghSubMask<<sh)|ne<<sh) {
-			return
+		member := true
+		for _, p := range pos {
+			if atomic.LoadUint64(&g.words[base+1+int(p/64)])>>(p%64)&1 == 0 {
+				member = false
+				break
+			}
+		}
+		e := w0 & ghLane0
+		c, esl := uint64(0), stamp(sl, ep)
+		if g.real(e, ep)+2 >= ep-1 { // the summary is live
+			c, esl = ghCnt(e), max(esl, g.real(e, ep))
+		}
+		if member {
+			c = min(ghCntMax, c+n)
+		} else {
+			c = max(c, n)
+		}
+		nw := ghTop | ghEntry(0, c, esl)
+		if nw != w0 && !atomic.CompareAndSwapUint64(&g.words[base], w0, nw) {
+			continue
+		}
+		break
+	}
+	for _, p := range pos {
+		w := &g.words[base+1+int(p/64)]
+		for {
+			old := atomic.LoadUint64(w)
+			if old>>(p%64)&1 != 0 || atomic.CompareAndSwapUint64(w, old, old|1<<(p%64)) {
+				break
+			}
 		}
 	}
+	g.floored.Add(1)
+	return true
+}
+
+// convert turns the full entry bucket at base into a Bloom bucket holding
+// its live entries and the newcomer (fingerprint fp, n events, slice sl).
+// False if the bucket changed first (the caller looks again).
+func (g *ghost) convert(base int, fp, n, sl, now uint64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	ep := g.epoch.Load()
+	w0 := atomic.LoadUint64(&g.words[base])
+	if w0&ghTop != 0 || !atomic.CompareAndSwapUint64(&g.words[base], w0, w0|ghTop) {
+		return false
+	}
+	var line [ghWords]uint64
+	line[0] = w0
+	for wi := 1; wi < ghWords; wi++ {
+		w := &g.words[base+wi]
+		for {
+			old := atomic.LoadUint64(w)
+			if atomic.CompareAndSwapUint64(w, old, old|ghTop) {
+				line[wi] = old
+				break
+			}
+		}
+	}
+	var nl [ghWords]uint64
+	c, esl, members := n, stamp(sl, ep), uint64(1)
+	put := func(f uint64) {
+		for _, p := range ghBloomPos(f) {
+			nl[1+p/64] |= 1 << (p % 64)
+		}
+	}
+	put(fp)
+	for wi := range ghWords {
+		k := 0
+		if wi == 0 {
+			k = 1
+		}
+		for ; k < ghPerWord; k++ {
+			e := line[wi] >> (uint(k) * ghEntryBits) & ghEntryMask
+			if e == 0 || !g.live(g.real(e, ep), g.horizon, now) {
+				continue
+			}
+			put(ghFP(e))
+			c, esl, members = max(c, ghCnt(e)), max(esl, g.real(e, ep)), members+1
+		}
+	}
+	for wi := 1; wi < ghWords; wi++ {
+		atomic.StoreUint64(&g.words[base+wi], nl[wi])
+	}
+	atomic.StoreUint64(&g.words[base], ghTop|ghEntry(0, c, esl))
+	g.floored.Add(members)
+	return true
 }
 
 // advance moves the epoch to slice ns, first clearing every entry that is
-// dead by then (so the 2-bit slices of the rest decode unambiguously).
+// dead by then (so the 2-bit slices of the rest decode unambiguously), and
+// every Bloom bucket whose summary is.
 func (g *ghost) advance(ns uint64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -297,20 +411,29 @@ func (g *ghost) advance(ns uint64) {
 		return
 	}
 	if ep != 0 {
-		for i := range g.words {
+		for i := 0; i < len(g.words); i++ {
+			if i%ghWords == 0 {
+				if w0 := atomic.LoadUint64(&g.words[i]); ghBloom(w0) {
+					if g.real(w0&ghLane0, ep)+2 < ns && atomic.CompareAndSwapUint64(&g.words[i], w0, ghTop) {
+						for wi := 1; wi < ghWords; wi++ {
+							atomic.StoreUint64(&g.words[i+wi], 0)
+						}
+						atomic.StoreUint64(&g.words[i], 0)
+					}
+					i += ghWords - 1
+					continue
+				}
+			}
 			for {
 				old := atomic.LoadUint64(&g.words[i])
 				nw := old
 				for k := range ghPerWord {
-					sh, n, mask := uint(k)*ghEntryBits, 1, uint64(ghEntryMask)
-					if k == 0 && i%ghWords == 0 { // the floors, each with its own slice
-						n, mask = ghSubMax, ghSubMask
+					sh := uint(k) * ghEntryBits
+					if k == 0 && i%ghWords == 0 {
+						continue // word 0's first lane: unused in an entry bucket
 					}
-					for range n {
-						if e := old >> sh & mask; e != 0 && g.real(e, ep)+2 < ns {
-							nw &^= mask << sh
-						}
-						sh += ghSubBits
+					if e := old >> sh & ghEntryMask; e != 0 && g.real(e, ep)+2 < ns {
+						nw &^= ghEntryMask << sh
 					}
 				}
 				if nw == old || atomic.CompareAndSwapUint64(&g.words[i], old, nw) {
@@ -326,10 +449,50 @@ func (g *ghost) advance(ns uint64) {
 // it checks the epoch again.
 var testHookGhostRead func()
 
+// load reads the buckets of bases at the epoch it returns (0: nothing
+// live), loading again while a bucket is frozen or changes under the load,
+// or the epoch moves: see estimate.
+func (g *ghost) load(bases [2]int, nb int, now uint64, line *[2][ghWords]uint64) (ep uint64, empty bool) {
+	for {
+		ep = g.epoch.Load()
+		if ep == 0 || now > g.until.Load() {
+			return 0, true
+		}
+		empty = true
+		frozen := false
+		for bi, base := range bases[:nb] {
+			for i := range line[bi] {
+				w := atomic.LoadUint64(&g.words[base+i])
+				line[bi][i] = w
+				if w != 0 {
+					empty = false
+				}
+			}
+			frozen = frozen || ghFrozen(line[bi][0]) || atomic.LoadUint64(&g.words[base]) != line[bi][0]
+		}
+		if frozen {
+			runtime.Gosched()
+			continue
+		}
+		// Both buckets empty: nothing to decode against the wrong epoch, so
+		// no re-check. Only advance's sweep clears an entry, and only a dead one.
+		if empty {
+			return ep, true
+		}
+		if testHookGhostRead != nil {
+			testHookGhostRead()
+		}
+		if g.epoch.Load() == ep {
+			return ep, false
+		}
+	}
+}
+
 // estimate is id's dropped events within window: matching entries count in
-// Count and Upper, the floors in Upper only. It loads both candidate lines
-// whatever they hold, so its loads don't depend on the key (ConstantTime);
-// decoding them does, inside the pad.
+// Count and Upper, a Bloom bucket's summary (where id's positions are all
+// set) in Upper only. It loads both candidate lines whatever they hold, so
+// its loads don't depend on the key (ConstantTime); decoding them does,
+// inside the pad.
 //
 // The lines are decoded against the epoch they were loaded under: if an add
 // moved it on meanwhile, they are loaded again. Against the new epoch, an
@@ -341,46 +504,20 @@ var testHookGhostRead func()
 func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 	bases, nb, fp := g.slot(id)
 	var line [2][ghWords]uint64
-	var ep uint64
-	for {
-		ep = g.epoch.Load()
-		if ep == 0 || now > g.until.Load() {
-			return Result{}, false
-		}
-		empty := true
-		for bi, base := range bases[:nb] {
-			for i := range line[bi] {
-				w := atomic.LoadUint64(&g.words[base+i])
-				line[bi][i] = w
-				if w != 0 {
-					empty = false
-				}
-			}
-		}
-		// Both buckets empty: nothing to decode against the wrong epoch, so
-		// no re-check. Only advance's sweep clears an entry, and only a dead one.
-		if empty {
-			return Result{}, false
-		}
-		if testHookGhostRead != nil {
-			testHookGhostRead()
-		}
-		if g.epoch.Load() == ep {
-			break
-		}
+	ep, empty := g.load(bases, nb, now, &line)
+	if empty {
+		return Result{}, false
 	}
-	// raiseFloor counts a floor before it writes it, and floored is loaded
-	// after the words: a load that holds a floor sees floored > 0.
-	// Entries 1 and 2 share word 0 with the floors; words 1-7 hold three
-	// each (TestGhostScanLayout).
-	hasFloor := g.floored.Load() > 0
+	// Entries 1 and 2 share word 0 with its unused first lane; words 1-7
+	// hold three each (TestGhostScanLayout).
 	for bi := range nb {
-		if hasFloor {
-			if e := line[bi][0] >> g.floorShift(fp) & ghSubMask; e != 0 && g.live(g.real(e, ep), window, now) {
+		if w0 := line[bi][0]; ghBloom(w0) {
+			if e := w0 & ghLane0; g.live(g.real(e, ep), window, now) && ghBloomHas(&line[bi], fp) {
 				c := int(ghCnt(e))
 				r.Upper += c
 				r.Saturated = r.Saturated || c == ghCntMax
 			}
+			continue
 		}
 		if w0 := line[bi][0]; w0>>ghEntryBits != 0 {
 			if e := (w0 >> ghEntryBits) & ghEntryMask; e != 0 && ghFP(e) == fp && g.live(g.real(e, ep), window, now) {
@@ -426,4 +563,22 @@ func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 	}
 	r.Seen = r.Count > 0
 	return r, true
+}
+
+// anonLive: one of id's buckets is a Bloom bucket live within window whose
+// positions for id are all set, so id may have histories there that its
+// answer can't attribute to it (a floor's, before H6).
+func (g *ghost) anonLive(id, window, now uint64) bool {
+	bases, nb, fp := g.slot(id)
+	var line [2][ghWords]uint64
+	ep, empty := g.load(bases, nb, now, &line)
+	if empty {
+		return false
+	}
+	for bi := range nb {
+		if w0 := line[bi][0]; ghBloom(w0) && g.live(g.real(w0&ghLane0, ep), window, now) && ghBloomHas(&line[bi], fp) {
+			return true
+		}
+	}
+	return false
 }

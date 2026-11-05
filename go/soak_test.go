@@ -209,21 +209,14 @@ func (f *Filter) whereIs(h, now uint64) string {
 	return s
 }
 
-// floorLive: one of h's overflow buckets has a floor live within window
-// that covers h's fingerprint, so h may have histories there that its
-// answer can't attribute to it.
+// floorLive: one of h's overflow buckets is a Bloom bucket live within
+// window whose positions for h are all set (a floor covering h's
+// fingerprint, before H6), so h may have histories there that its answer
+// can't attribute to it.
 func (f *Filter) floorLive(h, window, now uint64) bool {
 	g := f.gh.Load()
 	if g == nil {
 		return false
 	}
-	ep := g.epoch.Load()
-	bases, nb, fp := g.slot(f.stashID(h, fingerprint(h), tag(h)))
-	for _, base := range bases[:nb] {
-		e := atomic.LoadUint64(&g.words[base]) >> g.floorShift(fp) & ghSubMask
-		if ep != 0 && e != 0 && g.live(g.real(e, ep), min(window, g.horizon), now) {
-			return true
-		}
-	}
-	return false
+	return g.anonLive(f.stashID(h, fingerprint(h), tag(h)), min(window, g.horizon), now)
 }

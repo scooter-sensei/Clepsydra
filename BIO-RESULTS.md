@@ -51,3 +51,38 @@ same binary, so both arms share one code layout).
 A candidate if 1 and 2 hold and 3 holds; otherwise recorded as read. Not
 adopted here in any case: it costs every filter a byte per line, which is the
 owner's decision, and its concurrent behaviour has no model.
+
+## B3 A fovea for hot entries (a model)
+
+**The analogy.** A retina spends its acuity where the gaze is: cones are
+packed in the fovea, and the eye moves the fovea onto what matters. A hot
+entry is where the filter already looks hardest: the heavy keys, the ones a
+rate limit exists for. Promotion gives such a key wider counters (range) but
+the same 2.5 s unit (acuity), so `Upper` on a window shorter than a few units
+still counts a whole unit bucket at the window's edge, and `TouchIfUnder`
+admits 30–65% of a limit on 1–5 s windows (paper §4.2).
+
+**The mechanism.** A hot entry keeps its newest 4 units also as 32 sub-unit
+buckets (unit/8, 312.5 ms at a 60 s horizon; 16-bit counts, 64 B: a second
+line per hot entry). `Upper` for a window whose edge falls inside those units
+counts the sub-bucket the edge cuts instead of the unit bucket. Older buckets
+and every other key are unchanged.
+
+**The model** (`TestLabFovea`): one hot key offered Poisson traffic for 10
+horizons behind three strict limiters (admit while `Upper` < limit): an exact
+sliding log, the hot entry as it is, and the foveal entry. Windows 1, 2.5, 5,
+10 and 15 s, limits of 20–100 events/s, offered 0.8x, 1.2x and 2x the limit.
+
+**Rule (before any reading).** Worth building if, at the 1 s and 5 s windows:
+
+1. offered 2x the limit, the foveal arm admits at least 0.75 of what the
+   exact log admits;
+2. offered 0.8x the limit, its false denies (denied while its own admitted
+   events were under the limit) are at most half the base arm's;
+3. no arm admits past the limit in any window (asserted).
+
+The base arm is read alongside: if it does not land near the paper's 30–65%
+the model is not the filter and the reading is void. A model's verdict is
+"worth building" at most: the entry's protocol (HotEntry.tla) and the memory
+(0.6 B per key more once a hot table exists, or half the entries) are not
+read here.

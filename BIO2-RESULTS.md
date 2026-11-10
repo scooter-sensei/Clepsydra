@@ -143,3 +143,18 @@ lines`): it would have to become an involution inside a stretch (E49's
 chunks) for a displaced entry to be found by its key after the stretch
 grows. Reading to take: peak bytes over a 1.6x grow against `Resizable`'s
 1.6x + 1x.
+
+## B5b Larval slots, larvae spread
+
+Designed after B5's reading (clause 3 failed: 60.5% of metamorphoses at
+load 1.00 needed a move, because a new larva was put beside another larva
+whenever it could be), so this rule is written knowing it.
+
+**B5b** (`TF_LARVA_SPREAD=1`). A new larva takes a cell of an empty pair
+first, and shares a pair only when its line has no empty pair. Everything
+else as B5.
+
+**Rule.** B5's clauses 0 to 3 unchanged (validity; larvae at least 40% of
+live keys; no eviction at load 1.30 and at most 3,985, the adult arm's at
+1.15, at 1.50; at load 1.00 at most 15% of metamorphoses need a move or a
+search and at most 3% a search). Read also at load 1.15, as it falls.

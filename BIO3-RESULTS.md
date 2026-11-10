@@ -289,3 +289,160 @@ stream's slots are reused, and a key that arrives to a full primary line
 goes to its alternate with no search. And hits are found in the alternate
 line *less* often than keys sit there (0.20–0.22 against 0.32–0.38):
 repeats favour keys born earlier, which found their primary line emptier.
+
+### B8b earned territory: fails its rule (clause 1, every arm)
+
+`TF_LAB=1 go test -run TestLabDespot -v` (`lab/b8b-earned.txt`). Arms by
+`TF_DESPOT`'s bits: 0 the base, 2 homing, 6 homing and the challenge, 7
+those with B8's order.
+
+| stream | load | arm | hits in the alternate line | of the base | tries | went home (free slot) | (challenge) | moves per hit | evictions |
+|---|---|---|---|---|---|---|---|---|---|
+| 80/20 | 1.00 | 0 | 0.1988 | | | | | | 0 |
+| 80/20 | 1.00 | 2 | 0.1681 | 0.85 | 40,737 | 14,028 | | 0.038 | 0 |
+| 80/20 | 1.00 | 6 | 0.1473 | 0.74 | 38,812 | 12,783 | 10,398 | 0.092 | 0 |
+| 80/20 | 1.00 | 7 | 0.1308 | 0.66 | 38,883 | 11,630 | 11,119 | 0.093 | 0 |
+| churn | 1.00 | 0 | 0.2192 | | | | | | 0 |
+| churn | 1.00 | 2 | 0.2092 | 0.95 | 56,994 | 15,033 | | 0.045 | 0 |
+| churn | 1.00 | 6 | 0.2049 | 0.93 | 57,736 | 14,825 | 12,216 | 0.117 | 0 |
+| churn | 1.00 | 7 | 0.2106 | 0.96 | 62,481 | 14,452 | 14,187 | 0.128 | 0 |
+| churn | 1.15 | 0 | 0.2936 | | | | | | 4,577 |
+| churn | 1.15 | 2 | 0.2943 | 1.00 | 88,899 | 3,405 | | 0.009 | 4,578 |
+| churn | 1.15 | 6 | 0.2929 | 1.00 | 89,120 | 3,227 | 4,770 | 0.033 | 4,646 |
+| churn | 1.15 | 7 | 0.2909 | 0.99 | 91,678 | 3,329 | 5,070 | 0.035 | 4,671 |
+
+(The 80/20 stream at load 1.15 is in the file: 0.2652 → 0.2498, 0.2331,
+0.2076.) A challenge is two moves.
+
+1. Fails for every arm: 0.85, 0.74 and 0.66 of the base on the 80/20
+   stream, where the rule asked 0.50.
+2. Holds: every arm is under the base on the churn stream at load 1.00.
+3. Holds for arm 2 (0.038 and 0.045 moves per hit); fails for arms 6 and 7
+   (0.092–0.128).
+4. Holds: the digests equal the base's at load 1.00 on both streams, no
+   key missed or falsely seen in any arm, evictions at load 1.15 at most
+   1.02 of the base's.
+5. `go test -short` passes with `TF_DESPOT=2` and `6`. With `7` the
+   conformance vectors' end counters differ (evictions 933 against 961,
+   relocations 12 against 10): B8's order changes placements, which the
+   vectors pin.
+
+**Why the family fails.** On the 80/20 stream there are 365,482 hits on
+604,049 keys: 0.6 hits a key. Most hits are a key's first or second
+repeat, and those find the key where its first touch put it. Homing has
+little to work with: of 40,737 tries, 14,028 found a free slot at home
+(34%), since a primary line that was full when the key arrived is mostly
+still full. A stream skewed enough for homing to matter (a few keys with
+thousands of hits) is one whose hot keys' lines are in the cache, where a
+second line costs nothing; E6 read no hit gain on a cached table. The
+second line is paid for on a DRAM miss, DRAM misses fall on keys touched
+rarely, and a key touched rarely has no history to rank it by. The
+despot's information arrives when it is no longer needed. What decides a
+cold key's first repeat is its first placement, and putting it at home
+when its primary line is full costs an insert a move (a miss) to save a
+read a miss: no gain.
+
+### B9 the cuckoo chick: fails its rule (clause 3, and clause 4 by 5 keys)
+
+`TF_LAB=1 go test -run TestLabChick -v` (`lab/b9-chick.txt`). 235,297
+slots; the hot table 1,838 entries; in S2 3,676 squatters.
+
+| stream | load | arm | heavy events counted whole | promotions refused (heavy) | evictions | second slot: free | mate moved | mate evicted | wide counters held at the end |
+|---|---|---|---|---|---|---|---|---|---|
+| S0 | 1.00 | both | | | 0 | | | | |
+| S0 | 1.15 | both | | | 3,985 | | | | |
+| S1 | 1.00 | table | 0.9899 | 1,203 | 0 | | | | 1,811 |
+| S1 | 1.00 | chick | 1.0000 | 0 | 0 | 1,601 | 1,526 | 0 | 1,789 |
+| S1 | 1.15 | table | 0.9940 | 721 | 16,022 | | | | 1,717 |
+| S1 | 1.15 | chick | 1.0000 | 0 | 33,037 | 1,207 | 1,668 | 255 | 1,704 |
+| S2 | 1.00 | table | 0.1626 | 95,059 | 0 | | | | 1,838 |
+| S2 | 1.00 | chick | 1.0000 | 0 | 9 | 5,158 | 1,647 | 3 | 5,449 |
+| S2 | 1.15 | table | 0.1655 | 95,094 | 48,190 | | | | 1,838 |
+| S2 | 1.15 | chick | 1.0000 | 0 | 101,584 | 4,821 | 1,372 | 620 | 5,379 |
+
+0. Validity holds: 0 and 3,985 on S0, both arms (the filter: 0 and 4,577;
+   3,985 is lab/bio2's adult arm to the key).
+1. Holds, and is not void: under squatters the chick arm counts every
+   heavy event whole; the table arm counts 16% whole and refuses 95,059
+   promotions of heavy keys (and 176,448 of the squatters it has no entry
+   for).
+2. Holds: on S1 at load 1.00 no eviction, and none of the 1,526
+   promotions that moved a mate had to evict it.
+3. Fails: at load 1.15 on S1 the chick arm evicts 33,037 keys against
+   16,022 (2.06; 1.10 allowed).
+4. Fails by 5 keys: on S2 at load 1.00, 3 churn keys and 2 heavy keys are
+   evicted (with 4 squatters): 3 mates a promotion could not move, and 6
+   pairs taken by inserts that found both their lines pinned. No
+   promotion is refused in any row.
+
+Not in the rule, and the table arm's reading matters by itself: with no
+attacker at all (S1), 1,000 heavy keys at a time, 0.5% of Capacity, fill
+a hot table of 0.78% of the slots, because an entry is held for a horizon
+after its key's last event: 1,203 promotions refused at load 1.00. The
+model's release rule (15 or fewer events in a finished unit) never fired;
+the filter's demotion rule is another, so this row is the model's.
+
+### B9b the chick, with the hot table's bytes: fails its rule (clause 4, by 6 keys)
+
+`TF_CHICK_BYTES=1 TF_LAB=1 go test -run TestLabChick -v`
+(`lab/b9b-chick-bytes.txt`). The chick arm: 242,648 slots and no hot
+table; its S2 has 3,790 squatters (twice its own would-be hot table).
+
+| stream | load | arm | heavy events counted whole | promotions refused (heavy) | evictions | second slot: free | mate moved | mate evicted |
+|---|---|---|---|---|---|---|---|---|
+| S0 | 1.15 | table | | | 3,985 | | | |
+| S0 | 1.15 | chick | | | 0 | | | |
+| S1 | 1.00 | table | 0.9899 | 1,203 | 0 | | | |
+| S1 | 1.00 | chick | 1.0000 | 0 | 0 | 1,701 | 1,426 | 0 |
+| S1 | 1.15 | table | 0.9940 | 721 | 16,022 | | | |
+| S1 | 1.15 | chick | 1.0000 | 0 | 1 | 1,277 | 1,852 | 1 |
+| S2 | 1.00 | table | 0.1626 | 95,059 | 0 | | | |
+| S2 | 1.00 | chick | 1.0000 | 0 | 11 | 5,348 | 1,568 | 6 |
+| S2 | 1.15 | table | 0.1655 | 95,094 | 48,190 | | | |
+| S2 | 1.15 | chick | 1.0000 | 0 | 42,467 | 4,979 | 1,589 | 357 |
+
+1. Holds: 1.0000 on S2 at both loads.
+2. Holds: no eviction on S1 at load 1.00; no mate evicted.
+3. Holds: on S1 at load 1.15 one eviction against 16,022; on S2 at load
+   1.15 42,467 against 48,190 (0.88).
+4. Fails by 6 keys: on S2 at load 1.00, 6 churn keys are evicted, each a
+   mate a promotion could not move in a line beside squatters' pairs (and
+   5 squatters' pairs are taken by inserts). No promotion is refused.
+
+Read with care: clause 3's margin is the bytes, not the chick. S0 has no
+hot key, and there the 33/32 table alone takes evictions at load 1.15 from
+3,985 to 0: a filter that never promotes spends the hot table's bytes on
+nothing, and one that does spends them at 1/32 of the table whether 2 or
+2,000 keys are hot. What the chick adds is that the bytes are slots until
+a key needs them: under squatters 5,585 keys hold wide counters where the
+table has 1,838 entries, with 11 evictions.
+
+What the 6 keys are. An evicted key's history goes to the stash and comes
+back at its next touch (the filter misses none at load 1.15 with 4,577
+evictions), so they are 6 stash round trips in 4 horizons against 95,059
+heavy keys' promotions refused, 84% of their events counted in a
+saturated register. The rule said none, and the rule stands: the verdict
+is the user's to weigh. A mechanism that would remove them, not read: a
+promotion that can't move a mate waits a unit (a `HotRefused` that
+retries), or moves the claimant itself to its other line and extends
+there.
+
+Not read, and most of the work of building it: the slot protocol for a
+pair (a touch's CAS on the low word and carry into the extension, with no
+entry lock; two slots changing hands in one hand-off; an eviction or a
+sweep that must take both), the hot paths that must learn `fp = 0`
+(claim's free-slot test, the victim scan, `warmLine`, the sweep, the
+snapshot), the stash and the overflow table for a history with wide
+counts, and what demotion becomes. The contention of a hot key (S37) is
+unchanged: its touches still write one line.
+
+## Summary
+
+| Arm | Analogy | Kind | Verdict |
+|---|---|---|---|
+| B8 despotic placement | the ideal despotic distribution: dominants at the good site | the filter, counted | fails its rule: hits in the alternate line 0.92 of the base where 0.50 was asked |
+| B8b earned territory | a territory contested once the claimant has shown what it is | the filter, counted | fails its rule: 0.66–0.85 of the base; the challenge adds 0.09–0.13 moves a hit. The cause is structural: the second line is paid by cold keys, which have no rank |
+| B9 the cuckoo chick | the chick takes a nest-mate's place where it hatched | a placement model | fails its rule: no refusal under squatters (heavy events counted whole 0.16 → 1.00) and nothing lost at design load, but 2.06 of the evictions at load 1.15 |
+| B9b the chick, at equal bytes | — | a placement model | fails its rule by 6 evicted keys in 4 horizons under squatters; evictions at load 1.15 1 against 16,022 (S1) and 0.88 (S2), most of it the bytes |
+| B10 arousal: a reclaimer with a deadline | interbout arousals of hibernators | postulate | not run |
+| B11 germ-line reset: a snapshot that rebases | the germ line resets the clock the soma keeps | postulate | not run |

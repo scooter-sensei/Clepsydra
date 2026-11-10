@@ -146,6 +146,9 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 						if w0 != 0 {
 							f.slotDrop(f.slotID(line, w0, o1), o1) // the expired occupant's
 						}
+						if labEager && li == 1 && f.marks != nil {
+							f.markFull(lines[0], oldest[0], f.unitOf(now)) // the primary line was full
+						}
 						return base + s
 					}
 					return -1
@@ -414,6 +417,10 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, nowU int64, dep
 	// A marked line holds four live entries: the scan below would pass all
 	// four, so it is skipped and the line not loaded.
 	skip := f.markedFull(a, nowU)
+	if skip && depth == 0 && labFree {
+		*budget++ // a marked leaf costs no load: it spends no budget
+		return false
+	}
 	oldest, full := uint64(1<<64-1), true
 	if !skip {
 		labTouch(a)

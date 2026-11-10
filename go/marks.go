@@ -24,7 +24,15 @@ const (
 )
 
 // labNoMarks leaves the marks out of every filter (TF_MARKS=0: the base arm).
-var labNoMarks = os.Getenv("TF_MARKS") == "0"
+// labEager (TF_MARKS=2, arm B1b) also marks a full primary line when the
+// insert lands in its alternate line. labFree (TF_MARKS=3, arm B1c) is
+// labEager with marked leaves spending no search budget, which changes
+// placements.
+var (
+	labNoMarks = os.Getenv("TF_MARKS") == "0"
+	labEager   = os.Getenv("TF_MARKS") == "2" || os.Getenv("TF_MARKS") == "3"
+	labFree    = os.Getenv("TF_MARKS") == "3"
+)
 
 func markOf(u int64) uint32 { return uint32(u%markMod) + 1 }
 

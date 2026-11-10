@@ -1,0 +1,72 @@
+arm0 BenchmarkCheckAndTouchMissInsert-12    	 1000000	      1935 ns/op	      5513 cycles/op
+arm0 BenchmarkInsertSaturated-12            	 1000000	      1400 ns/op
+arm0 BenchmarkInsertNearFull-12             	 1000000	      6082 ns/op	         0.02082 evict/op
+arm0 BenchmarkInsertSteady-12               	 1000000	       476.5 ns/op	      1345 cycles/op
+arm0 BenchmarkLabInsertSteadyBig-12         	 1000000	       540.3 ns/op
+arm0 BenchmarkCheckAndTouchHit-12    	 3000000	       185.3 ns/op	       524.7 cycles/op
+arm0 BenchmarkTouchAndCount-12       	 3000000	       203.4 ns/op	       571.4 cycles/op
+arm0 BenchmarkContainsAbsent-12      	 3000000	       167.9 ns/op	       472.3 cycles/op
+arm1 BenchmarkCheckAndTouchMissInsert-12    	 1000000	      2093 ns/op	      5954 cycles/op
+arm1 BenchmarkInsertSaturated-12            	 1000000	      1566 ns/op
+arm1 BenchmarkInsertNearFull-12             	 1000000	      5645 ns/op	         0.02082 evict/op
+arm1 BenchmarkInsertSteady-12               	 1000000	       574.8 ns/op	      1619 cycles/op
+arm1 BenchmarkLabInsertSteadyBig-12         	 1000000	       710.3 ns/op
+arm1 BenchmarkCheckAndTouchHit-12    	 3000000	       184.8 ns/op	       523.9 cycles/op
+arm1 BenchmarkTouchAndCount-12       	 3000000	       197.6 ns/op	       563.0 cycles/op
+arm1 BenchmarkContainsAbsent-12      	 3000000	       164.3 ns/op	       466.5 cycles/op
+arm3 BenchmarkCheckAndTouchMissInsert-12    	 1000000	      3576 ns/op	     10161 cycles/op
+arm3 BenchmarkInsertSaturated-12            	 1000000	      3010 ns/op
+arm3 BenchmarkInsertNearFull-12             	 1000000	      7839 ns/op	         0.008481 evict/op
+arm3 BenchmarkInsertSteady-12               	 1000000	       576.5 ns/op	      1627 cycles/op
+arm3 BenchmarkLabInsertSteadyBig-12         	 1000000	       788.4 ns/op
+arm3 BenchmarkCheckAndTouchHit-12    	 3000000	       184.8 ns/op	       521.7 cycles/op
+arm3 BenchmarkTouchAndCount-12       	 3000000	       195.7 ns/op	       558.7 cycles/op
+arm3 BenchmarkContainsAbsent-12      	 3000000	       164.8 ns/op	       464.5 cycles/op
+arm0 BenchmarkCheckAndTouchMissInsert-12    	 1000000	      1969 ns/op	      5560 cycles/op
+arm0 BenchmarkInsertSaturated-12            	 1000000	      1395 ns/op
+arm0 BenchmarkInsertNearFull-12             	 1000000	      6039 ns/op	         0.02082 evict/op
+arm0 BenchmarkInsertSteady-12               	 1000000	       484.3 ns/op	      1345 cycles/op
+arm0 BenchmarkLabInsertSteadyBig-12         	 1000000	       534.9 ns/op
+arm0 BenchmarkCheckAndTouchHit-12    	 3000000	       182.2 ns/op	       518.3 cycles/op
+arm0 BenchmarkTouchAndCount-12       	 3000000	       197.5 ns/op	       560.5 cycles/op
+arm0 BenchmarkContainsAbsent-12      	 3000000	       161.9 ns/op	       459.8 cycles/op
+arm1 BenchmarkCheckAndTouchMissInsert-12    	 1000000	      2328 ns/op	      6590 cycles/op
+arm1 BenchmarkInsertSaturated-12            	 1000000	      1597 ns/op
+arm1 BenchmarkInsertNearFull-12             	 1000000	      5720 ns/op	         0.02082 evict/op
+arm1 BenchmarkInsertSteady-12               	 1000000	       586.0 ns/op	      1653 cycles/op
+arm1 BenchmarkLabInsertSteadyBig-12         	 1000000	       738.7 ns/op
+arm1 BenchmarkCheckAndTouchHit-12    	 3000000	       192.2 ns/op	       543.8 cycles/op
+arm1 BenchmarkTouchAndCount-12       	 3000000	       197.5 ns/op	       562.4 cycles/op
+arm1 BenchmarkContainsAbsent-12      	 3000000	       163.3 ns/op	       466.3 cycles/op
+arm3 BenchmarkCheckAndTouchMissInsert-12    	 1000000	      3577 ns/op	     10192 cycles/op
+arm3 BenchmarkInsertSaturated-12            	 1000000	      2849 ns/op
+arm3 BenchmarkInsertNearFull-12             	 1000000	      8001 ns/op	         0.008481 evict/op
+arm3 BenchmarkInsertSteady-12               	 1000000	       584.2 ns/op	      1624 cycles/op
+arm3 BenchmarkLabInsertSteadyBig-12         	 1000000	       732.2 ns/op
+arm3 BenchmarkCheckAndTouchHit-12    	 3000000	       183.7 ns/op	       523.8 cycles/op
+arm3 BenchmarkTouchAndCount-12       	 3000000	       198.8 ns/op	       567.8 cycles/op
+arm3 BenchmarkContainsAbsent-12      	 3000000	       163.3 ns/op	       467.4 cycles/op
+arm0 BenchmarkCheckAndTouchMissInsert-12    	 1000000	      1927 ns/op	      5504 cycles/op
+arm0 BenchmarkInsertSaturated-12            	 1000000	      1406 ns/op
+arm0 BenchmarkInsertNearFull-12             	 1000000	      6103 ns/op	         0.02082 evict/op
+arm0 BenchmarkInsertSteady-12               	 1000000	       481.1 ns/op	      1352 cycles/op
+arm0 BenchmarkLabInsertSteadyBig-12         	 1000000	       539.1 ns/op
+arm0 BenchmarkCheckAndTouchHit-12    	 3000000	       181.3 ns/op	       519.1 cycles/op
+arm0 BenchmarkTouchAndCount-12       	 3000000	       196.3 ns/op	       558.0 cycles/op
+arm0 BenchmarkContainsAbsent-12      	 3000000	       164.1 ns/op	       469.9 cycles/op
+arm1 BenchmarkCheckAndTouchMissInsert-12    	 1000000	      2091 ns/op	      5944 cycles/op
+arm1 BenchmarkInsertSaturated-12            	 1000000	      1637 ns/op
+arm1 BenchmarkInsertNearFull-12             	 1000000	      5790 ns/op	         0.02082 evict/op
+arm1 BenchmarkInsertSteady-12               	 1000000	       577.9 ns/op	      1620 cycles/op
+arm1 BenchmarkLabInsertSteadyBig-12         	 1000000	       717.7 ns/op
+arm1 BenchmarkCheckAndTouchHit-12    	 3000000	       181.8 ns/op	       519.7 cycles/op
+arm1 BenchmarkTouchAndCount-12       	 3000000	       202.8 ns/op	       568.4 cycles/op
+arm1 BenchmarkContainsAbsent-12      	 3000000	       164.9 ns/op	       466.4 cycles/op
+arm3 BenchmarkCheckAndTouchMissInsert-12    	 1000000	      3607 ns/op	     10291 cycles/op
+arm3 BenchmarkInsertSaturated-12            	 1000000	      2918 ns/op
+arm3 BenchmarkInsertNearFull-12             	 1000000	      7941 ns/op	         0.008481 evict/op
+arm3 BenchmarkInsertSteady-12               	 1000000	       588.6 ns/op	      1653 cycles/op
+arm3 BenchmarkLabInsertSteadyBig-12         	 1000000	       745.2 ns/op
+arm3 BenchmarkCheckAndTouchHit-12    	 3000000	       185.5 ns/op	       526.9 cycles/op
+arm3 BenchmarkTouchAndCount-12       	 3000000	       201.6 ns/op	       571.6 cycles/op
+arm3 BenchmarkContainsAbsent-12      	 3000000	       165.3 ns/op	       469.0 cycles/op

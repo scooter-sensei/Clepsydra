@@ -108,3 +108,102 @@ conformance vectors: a format-level change, read here only for its size.
 - missed 0 and false_seen 0 on the three churn streams;
 - evictions at load 1.15 at least 25% under the base's 4,577;
 - lines per search no higher than B1b's at any load.
+
+## Readings
+
+### B1 scent marks: not a candidate (clauses 2 and 3 fail)
+
+1. Identity: holds but for the memory it costs. `tfbench -exact` differs
+   from `verify/expected/exact.txt` in one line, `memory ... 19.1 B/key`
+   (18.8); every answer and counter is the same, and `TF_MARKS=0` is
+   byte-identical. `TestConformance` and `TestRegress` pass. `go test -short`
+   passes with `TF_BG=1`, `TF_CT=1` and `TF_MARKS=0`; plain, and under
+   `-race` (0 races, 448 s), one test fails, `TestMemoryOnFirstUse` (78,328
+   bytes at 85% load, want the table's 77,120): the byte per line again.
+2. Work (`TF_LAB=1 go test -run TestLabMarksWork -v`): distinct alternate
+   lines per search, base → marks:
+
+   | churn load | searches (of unseen touches) | lines per search | fewer | lines marked at the end |
+   |---|---|---|---|---|
+   | 1.00 | 17.5% | 8.21 → 5.07 | 1.62x | 29.0% |
+   | 1.10 | 32.5% | 11.10 → 5.44 | 2.04x | 52.2% |
+   | 1.15 | 44.4% | 64.88 → 21.25 | 3.05x | 70.5% |
+
+   Under the 2x the rule asked at load 1.00. Evictions (0, 0, 4,577),
+   relocations, missed and false seen identical in both arms.
+3. Speed (3 interleaved rounds, not the 8 of the rule: every pair agreed in
+   direction and the spread was under 2%; ns/op, marks/base by medians):
+   InsertSteady 481 → 578 (1.20), CheckAndTouchMissInsert 1,935 → 2,093
+   (1.08), InsertSaturated 1,400 → 1,597 (1.14), a 4M-key InsertSteady past
+   the cache 539 → 718 (1.33), InsertNearFull 6,082 → 5,720 (0.94); Hit
+   1.014, TouchAndCount 1.001, ContainsAbsent 1.001. Slower where the rule
+   asked 0.95.
+4. Memory: 18.8 → 19.1 B per key at design load.
+
+**Why it is slower with fewer lines.** A line load is not the unit of cost.
+The base issues the eight first-level loads unconditionally, so their misses
+overlap: one or two miss rounds, whatever the count. The mark check puts a
+load of its own (a byte in a 294 KB array, 1.2 MB at 4M keys) and a branch
+the predictor can't call (a mark is set on 30–70% of lines) ahead of every
+line load, so the loads that remain no longer overlap. A profile of
+InsertSteady puts `warmLine` at 2.05 s of 7.19 s in the base and 2.74 s of
+8.12 s with marks, `markByte` and `markAhead` at 0.96 s more. It is E2's
+lesson (branchless-find) the other way round. The marks pay only where a
+search goes deep enough that lines, not rounds, bound it (load 1.15).
+
+### B1b: fails (1.71x at load 1.00, under 2x)
+
+Lines per search 4.80, 5.35, 21.20 at the three loads (1.71x, 2.07x, 3.06x);
+31.5% of lines marked at the end of load 1.00 against B1's 29.0%. Answers and
+counters identical to the base. What limits the marks is not who writes them
+but that a line is learned full only when someone scans it.
+
+### B1c: fails as written (clause 3); the eviction reading holds
+
+Missed 0, false seen 0 on the three streams. Evictions at load 1.15: 4,577 →
+1,238 (−73%), relocations 932,499 → 1,000,045, for 26.96 lines per search:
+2.41x fewer than the base's 64.88 but more than B1b's 21.20, which clause 3
+barred (a rule that asked a deeper search to load no more than a shallower
+one). E31's breadth-first search at the same budget reached 2,703 evictions
+and at twice the budget 369, slower both times; this arm is under the base
+on both counts in lines. In time it is not: InsertNearFull 6,082 → 7,941 ns
+(1.31), 0.0208 → 0.0085 evictions an insert, and with every leaf marked a
+saturated table's search never spends its budget: InsertSaturated 2.08,
+MissInsert 1.85. It would need a cap of its own on marked leaves.
+
+### B3 a fovea for hot entries: passes its rule (a model): worth building
+
+`TF_LAB=1 go test -run TestLabFovea -v`; admitted as a share of what an
+exact sliding log admits, and requests denied while the arm's own admitted
+events were under the limit, as a share of offered:
+
+| window | limit | offered | admitted: base | fovea | false denies: base | fovea |
+|---|---|---|---|---|---|---|
+| 1 s | 20 | 0.8x | 0.523 | 0.909 | 0.510 | 0.147 |
+| 1 s | 20 | 2x | 0.429 | 0.833 | 0.699 | 0.561 |
+| 1 s | 100 | 0.8x | 0.502 | 0.921 | 0.501 | 0.083 |
+| 1 s | 100 | 2x | 0.406 | 0.808 | 0.703 | 0.573 |
+| 2.5 s | 100 | 0.8x | 0.632 | 0.988 | 0.370 | 0.015 |
+| 5 s | 100 | 0.8x | 0.644 | 0.996 | 0.358 | 0.007 |
+| 5 s | 100 | 2x | 0.510 | 0.951 | 0.743 | 0.413 |
+| 5 s | 500 | 0.8x | 0.627 | 1.000 | 0.373 | 0.000 |
+| 5 s | 500 | 2x | 0.501 | 0.943 | 0.746 | 0.189 |
+| 10 s | 1000 | 0.8x | 0.625 | 0.626 | 0.375 | 0.374 |
+| 15 s | 300 | 0.8x | 0.704 | 0.704 | 0.296 | 0.296 |
+
+(The 1.2x rows are in the test's output.) The base arm reads 0.41–0.64 on
+1–5 s windows, inside the paper's 30–65%, so the model is the filter's
+`Upper`. Clause 1: 0.81–0.83 at 1 s and 0.94–0.95 at 5 s, over 0.75. Clause
+2: false denies 3.5–6x under the base at 1 s, 48x and more at 5 s. Clause 3
+asserted, never tripped. Windows of 10 s and more reach past the four
+foveated units and read as the base, as designed.
+
+Limits of the reading. A model of one key: no entry protocol (the sub-bucket
+words would join `HotEntry.tla`'s writers), no memory reading (a second line
+per hot entry: 0.6 B per key more once a hot table exists, or half as many
+entries in the same bytes), no `Count`. And the limit-20 rows can't happen
+by today's promotion: a key held to 20 a second by `TouchIfUnder` is
+admitted about 20 times a unit, under the 31 that promote it, so it stays on
+its register. Those rows need promotion on an uncertain denial (`Upper` at
+the limit, `Count` under it) rather than on overflow: the next arm, with the
+number of entries that takes as its reading.

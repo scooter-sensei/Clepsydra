@@ -1,0 +1,18 @@
+load 1.00 arm 0 marks=false: unseen touches 815403, searches 142922 (17.5%), lines/search 8.21, past the first level 5794 (4.05%), evictions 0, relocations 148716, seen 154254, missed 0, false seen 0, lines marked at the end 0.0%
+load 1.00 arm 1 marks=true: unseen touches 815403, searches 142922 (17.5%), lines/search 5.07, past the first level 5794 (4.05%), evictions 0, relocations 148716, seen 154254, missed 0, false seen 0, lines marked at the end 29.0%
+load 1.00 arm 2 marks=true: unseen touches 815403, searches 142922 (17.5%), lines/search 4.80, past the first level 5794 (4.05%), evictions 0, relocations 148716, seen 154254, missed 0, false seen 0, lines marked at the end 31.5%
+load 1.00 arm 3 marks=true: unseen touches 815403, searches 142922 (17.5%), lines/search 4.80, past the first level 5794 (4.05%), evictions 0, relocations 148716, seen 154254, missed 0, false seen 0, lines marked at the end 31.5%
+load 1.00: lines per search, fewer than the base: B1 1.62x, B1b 1.71x, B1c 1.71x
+load 1.10 arm 0 marks=false: unseen touches 897303, searches 291711 (32.5%), lines/search 11.10, past the first level 86024 (29.49%), evictions 0, relocations 379688, seen 169629, missed 0, false seen 0, lines marked at the end 0.0%
+load 1.10 arm 1 marks=true: unseen touches 897303, searches 291711 (32.5%), lines/search 5.44, past the first level 86024 (29.49%), evictions 0, relocations 379688, seen 169629, missed 0, false seen 0, lines marked at the end 52.2%
+load 1.10 arm 2 marks=true: unseen touches 897303, searches 291711 (32.5%), lines/search 5.35, past the first level 86024 (29.49%), evictions 0, relocations 379688, seen 169629, missed 0, false seen 0, lines marked at the end 52.9%
+load 1.10 arm 3 marks=true: unseen touches 897303, searches 291711 (32.5%), lines/search 5.35, past the first level 86024 (29.49%), evictions 0, relocations 379688, seen 169629, missed 0, false seen 0, lines marked at the end 52.9%
+load 1.10: lines per search, fewer than the base: B1 2.04x, B1b 2.07x, B1c 2.07x
+load 1.15 arm 0 marks=false: unseen touches 938963, searches 416794 (44.4%), lines/search 64.88, past the first level 307315 (73.73%), evictions 4577, relocations 932499, seen 176352, missed 0, false seen 0, lines marked at the end 0.0%
+load 1.15 arm 1 marks=true: unseen touches 938963, searches 416794 (44.4%), lines/search 21.25, past the first level 307315 (73.73%), evictions 4577, relocations 932499, seen 176352, missed 0, false seen 0, lines marked at the end 70.5%
+load 1.15 arm 2 marks=true: unseen touches 938963, searches 416794 (44.4%), lines/search 21.20, past the first level 307315 (73.73%), evictions 4577, relocations 932499, seen 176352, missed 0, false seen 0, lines marked at the end 70.6%
+load 1.15 arm 3 marks=true: unseen touches 938963, searches 419151 (44.6%), lines/search 26.96, past the first level 315242 (75.21%), evictions 1238, relocations 1000045, seen 176352, missed 0, false seen 0, lines marked at the end 71.1%
+load 1.15: lines per search, fewer than the base: B1 3.05x, B1b 3.06x, B1c 2.41x
+--- PASS: TestLabMarksWork (29.38s)
+PASS
+ok  	github.com/scooter-sensei/clepsydra/go	29.388s

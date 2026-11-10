@@ -1,0 +1,53 @@
+# lab/bio-2026-11: mechanisms taken from biology
+
+From f430207. Host: the WSL2 guest of the Ryzen host (12 threads, Go 1.24.7), no
+performance counters used here: ns/op read by interleaved rounds is indicative
+only; the deterministic readings (answers, counters, lines touched) are the
+ones a verdict rests on. Each arm's rule is committed before its reading.
+
+## B1 Scent marks on full lines
+
+**The analogy.** A foraging bumblebee leaves a short-lived scent mark on a
+flower it has emptied; other bees skip marked flowers, and the mark fades at
+about the rate nectar refills. A cuckoo search is a forager: it loads the
+alternate line of each candidate entry to learn, most of the time (a line is
+full with probability ~0.66 at 85% load), that it has no room.
+
+**The mechanism.** One byte per line: "these four slots are live until unit
+U". Whoever scans a line and finds four live entries (an insert's own two
+lines, a search's leaf scan) writes the mark from the oldest last touch it
+saw. A search consults the mark before it loads a leaf line and skips the
+load while the mark holds; the first-level prefetch skips marked lines too
+(they are loaded only if the search has to go deeper). The mark fades by
+arithmetic, as slots do: a touch only extends a slot's life, so the mark stays
+a lower bound. An install lowers a line's mark when the entry going in expires
+earlier (a relocated copy keeps its old last touch); `abandon` and the sweep
+clear it. Marks older than 200 units are bulk-cleared, so a byte's unit
+(mod 255) can't alias.
+
+A marked leaf still spends search budget, so the search visits the same
+entries in the same order and decides the same: single-threaded, every answer
+and counter must be identical. Under concurrency a mark can be stale for at
+most a horizon (a scan racing an `abandon`); the cost is a usable line
+skipped, never an answer: no guarantee depends on a search finding room.
+
+Marks are consulted by searches only: hits, counts and absent-key reads never
+read them (E41's lesson). `TF_MARKS=0` leaves them out (the base arm, in the
+same binary, so both arms share one code layout).
+
+**Rule (before any reading).**
+
+1. Identity: `tfbench -exact` byte-identical to `verify/expected/exact.txt`
+   in both arms; `TestConformance` passes; `go test -short` passes plain,
+   `TF_BG=1`, `TF_CT=1`; `go test -race -short` passes.
+2. Work: on tfbench's churn stream, the distinct alternate lines a search
+   touches (prefetched, scanned or expanded), per search, fall at least 2x at
+   load 1.0 (85% slot load). Read also at 1.1 and 1.15.
+3. Speed, indicative: `InsertSteady` and `CheckAndTouchMissInsert` at most
+   0.95 of the base (median of 8 interleaved rounds); `CheckAndTouchHit`,
+   `TouchAndCount`, `ContainsAbsent` and `InsertSaturated` at most 1.03.
+4. Memory: reported as read (`Bytes()` per key at design load).
+
+A candidate if 1 and 2 hold and 3 holds; otherwise recorded as read. Not
+adopted here in any case: it costs every filter a byte per line, which is the
+owner's decision, and its concurrent behaviour has no model.

@@ -24,6 +24,10 @@ const (
 	lcTail
 )
 
+// larvaSpread (TF_LARVA_SPREAD=1, arm B5b): a new larva takes a cell of an
+// empty pair first, and shares a pair only when the line has none.
+var larvaSpread = os.Getenv("TF_LARVA_SPREAD") != ""
+
 type lcell struct {
 	kind uint8
 	h    uint64
@@ -42,6 +46,7 @@ type larvaModel struct {
 	unseen, searches, evictions, relocations, compactions int
 	meta, metaOwn, metaMove, metaSearch, metaEvict        int
 	restored                                             int
+	metaSame                                             int // moves that stayed in the larva own line
 }
 
 func (m *larvaModel) dead(i int) bool {
@@ -90,8 +95,8 @@ func (m *larvaModel) freeCell(line uint64, skip int) int {
 		if m.c[i].kind != lcEmpty || skip >= 0 && i/2 == skip/2 {
 			continue
 		}
-		if m.c[i^1].kind == lcLarva {
-			return i
+		if (m.c[i^1].kind == lcLarva) != larvaSpread {
+			return i // beside a larva; with larvaSpread, in an empty pair
 		}
 		if any < 0 {
 			any = i
@@ -330,6 +335,9 @@ func (m *larvaModel) touch(h, now uint64) {
 		if p := m.freePair(l); p >= 0 {
 			m.putAdult(p, m.take(i))
 			m.metaMove++
+			if l == line {
+				m.metaSame++
+			}
 			return
 		}
 	}
@@ -343,6 +351,9 @@ func (m *larvaModel) touch(h, now uint64) {
 		d = m.freeCell(bl, -1)
 	}
 	if d >= 0 {
+		if d/8 == i/8 {
+			m.metaSame++
+		}
 		m.c[d] = m.take(bud)
 		m.relocations++
 		m.putAdult(i&^1, m.take(i))
@@ -375,6 +386,9 @@ func TestLabLarva(t *testing.T) {
 		seed uint64
 	}{{1.00, 2}, {1.10, 3}, {1.15, 4}, {1.30, 4}, {1.50, 4}, {1.75, 4}, {2.00, 4}, {2.50, 4}}
 	for _, c := range cases {
+		if os.Getenv("TF_LARVA_MAXLOAD") != "" && c.load > 1.2 {
+			break
+		}
 		f, err := New(Config{Capacity: capN, Horizon: time.Minute, Resolution: time.Millisecond})
 		if err != nil {
 			t.Fatal(err)
@@ -415,6 +429,7 @@ func TestLabLarva(t *testing.T) {
 		}
 		m := ms[1]
 		cells := float64(len(m.c))
+		t.Logf("load %.2f larval: of the moves, %.1f%% of metamorphoses stayed in the larva own line", c.load, 100*float64(m.metaSame)/float64(m.meta))
 		t.Logf("load %.2f larval: larvae %.1f%% of live keys; cells in use %.1f%% (adult layout: %.1f%%); metamorphoses=%d own pair %.1f%% move %.1f%% search %.2f%% eviction %.2f%%",
 			c.load, 100*larvae/(larvae+adults), 100*(larvae+2*adults)/samples/cells, 100*2*(larvae+adults)/samples/cells,
 			m.meta, 100*float64(m.metaOwn)/float64(m.meta), 100*float64(m.metaMove)/float64(m.meta),

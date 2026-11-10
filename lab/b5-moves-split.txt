@@ -1,0 +1,14 @@
+spread=
+    lab_larva_test.go:432: load 1.00 larval: of the moves, 45.6% of metamorphoses stayed in the larva own line
+    lab_larva_test.go:433: load 1.00 larval: larvae 68.3% of live keys; cells in use 55.8% (adult layout: 84.8%); metamorphoses=220462 own pair 39.4% move 60.5% search 0.17% eviction 0.00%
+    lab_larva_test.go:432: load 1.10 larval: of the moves, 44.7% of metamorphoses stayed in the larva own line
+    lab_larva_test.go:433: load 1.10 larval: larvae 68.3% of live keys; cells in use 61.5% (adult layout: 93.3%); metamorphoses=242471 own pair 36.6% move 62.9% search 0.45% eviction 0.00%
+    lab_larva_test.go:432: load 1.15 larval: of the moves, 43.9% of metamorphoses stayed in the larva own line
+    lab_larva_test.go:433: load 1.15 larval: larvae 68.4% of live keys; cells in use 64.3% (adult layout: 97.7%); metamorphoses=253018 own pair 35.2% move 64.0% search 0.71% eviction 0.00%
+spread=1
+    lab_larva_test.go:432: load 1.00 larval: of the moves, 10.4% of metamorphoses stayed in the larva own line
+    lab_larva_test.go:433: load 1.00 larval: larvae 68.3% of live keys; cells in use 55.8% (adult layout: 84.8%); metamorphoses=220462 own pair 74.1% move 25.7% search 0.17% eviction 0.00%
+    lab_larva_test.go:432: load 1.10 larval: of the moves, 13.0% of metamorphoses stayed in the larva own line
+    lab_larva_test.go:433: load 1.10 larval: larvae 68.3% of live keys; cells in use 61.5% (adult layout: 93.3%); metamorphoses=242471 own pair 68.2% move 31.3% search 0.44% eviction 0.00%
+    lab_larva_test.go:432: load 1.15 larval: of the moves, 14.4% of metamorphoses stayed in the larva own line
+    lab_larva_test.go:433: load 1.15 larval: larvae 68.4% of live keys; cells in use 64.3% (adult layout: 97.7%); metamorphoses=253018 own pair 65.0% move 34.3% search 0.69% eviction 0.00%

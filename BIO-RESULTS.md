@@ -86,3 +86,25 @@ the model is not the filter and the reading is void. A model's verdict is
 "worth building" at most: the entry's protocol (HotEntry.tla) and the memory
 (0.6 B per key more once a hot table exists, or half the entries) are not
 read here.
+
+## B1b, B1c Scent marks: wider marking, and marked leaves that cost no budget
+
+Designed after B1's work reading (1.62x at load 1.0, under its 2x; 29% of
+lines marked at the end where about half are full), so these rules are
+written knowing it.
+
+**B1b** (`TF_MARKS=2`). An insert that finds its primary line full and lands
+in its alternate line marks the primary line too (B1 marked an insert's own
+lines only when both were full). Same decisions as the base, so:
+
+- answers and counters identical to the base on the three churn streams;
+- lines per search at load 1.0 at least 2x fewer than the base.
+
+**B1c** (`TF_MARKS=3`). B1b, and a marked leaf spends no search budget: the
+budget caps lines loaded, and a marked leaf loads none. This changes which
+searches succeed, so placements differ from the base and from the
+conformance vectors: a format-level change, read here only for its size.
+
+- missed 0 and false_seen 0 on the three churn streams;
+- evictions at load 1.15 at least 25% under the base's 4,577;
+- lines per search no higher than B1b's at any load.

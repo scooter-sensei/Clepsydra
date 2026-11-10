@@ -131,10 +131,13 @@ const (
 // put installs the entry (nil: install; see putNew).
 func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int, put putFunc) int {
 	for {
+		var oldest [2]uint64
 		for li, line := range lines {
 			base := int(line * wordsPerLine)
+			oldest[li] = 1<<64 - 1
 			for s := 0; s < wordsPerLine; s += 2 {
 				w0 := atomic.LoadUint64(&f.words[base+s])
+				oldest[li] = min(oldest[li], w0&tsMask)
 				if w0 == 0 || age(now, w0&tsMask) > f.horizon {
 					if testHookOpenSeen != nil {
 						testHookOpenSeen(base + s)
@@ -157,18 +160,32 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 		// back to cheap eviction instead of searching in vain.
 		p := f.pressure.Load()
 		budget := 8 + int(uint64(relocBudget-8)*(pressureOne-uint64(p))>>pressureShift)
-		f.warmAlts(lines)
+		nowU := f.unitOf(now)
+		if f.marks != nil {
+			f.marksAge(nowU)
+			f.markFull(lines[0], oldest[0], nowU)
+			f.markFull(lines[1], oldest[1], nowU)
+		}
+		f.warmAlts(lines, nowU, warmUnmarked)
 		for depth := 0; depth <= relocDepth; depth++ {
+			if depth == 1 {
+				if labWork {
+					labDeep++
+				}
+				f.warmAlts(lines, nowU, warmMarked) // the marked lines, which the first level left alone
+			}
 			for li, line := range lines {
 				base := int(line * wordsPerLine)
 				for s := 0; s < wordsPerLine; s += 2 {
-					if f.relocate(base+s, line, mine[li], w1, now, depth, &budget, nil, put) {
+					if f.relocate(base+s, line, mine[li], w1, now, nowU, depth, &budget, nil, put) {
 						f.pressure.Store(p - p>>3) // EWMA toward "searches succeed"
+						labSearchEnd()
 						return base + s
 					}
 				}
 			}
 		}
+		labSearchEnd()
 		f.pressure.Store(p - p>>3 + pressureOne>>3) // EWMA toward "searches fail"
 		victim, vli, victimScore, victimW0, victimW1 := -1, 0, uint64(1<<64-1), uint64(0), uint64(0)
 		for li, line := range lines {
@@ -275,20 +292,36 @@ func (f *Filter) putOver(put putFunc, i int, w0, w1, mine0, mine1 uint64) bool {
 // warmAlts loads one word of the alternate line of every entry in lines
 // without using it: the misses are in flight together, and the search that
 // follows finds the lines on their way or cached.
-func (f *Filter) warmAlts(lines [2]uint64) {
-	f.warmLine(lines[0])
-	f.warmLine(lines[1])
+func (f *Filter) warmAlts(lines [2]uint64, nowU int64, which int) {
+	f.warmLine(lines[0], nowU, which)
+	f.warmLine(lines[1], nowU, which)
 }
+
+// warmLine's choice of lines: all, or those a scent mark calls full at nowU,
+// or the others.
+const (
+	warmAll = iota
+	warmUnmarked
+	warmMarked
+)
 
 // warmLine loads one word of the alternate line of each entry in line.
 // Four misses at once is about what this host keeps in flight (claims S42);
 // a whole level of the search at once (32) is not.
-func (f *Filter) warmLine(line uint64) {
+//
+// which picks the lines to load (warmAll, warmUnmarked, warmMarked): a
+// search's leaf level never loads a marked line, so it warms the others alone.
+func (f *Filter) warmLine(line uint64, nowU int64, which int) {
 	var sink uint64
 	base := int(line * wordsPerLine)
 	for s := 0; s < wordsPerLine; s += 2 {
 		if w0 := atomic.LoadUint64(&f.words[base+s]); w0 != 0 {
-			sink += atomic.LoadUint64(&f.words[f.alt(line, w0>>48)*wordsPerLine])
+			a := f.alt(line, w0>>48)
+			if which != warmAll && f.markedFull(a, nowU) != (which == warmMarked) {
+				continue
+			}
+			labTouch(a)
+			sink += atomic.LoadUint64(&f.words[a*wordsPerLine])
 		}
 	}
 	runtime.KeepAlive(sink)
@@ -311,6 +344,7 @@ func (f *Filter) install(i int, w0, w1, mine0, mine1 uint64) bool {
 		return false
 	}
 	atomic.StoreUint64(&f.words[i+1], mine1)
+	f.markLower(uint64(i/wordsPerLine), mine0&tsMask)
 	return true
 }
 
@@ -336,7 +370,7 @@ func (f *Filter) install(i int, w0, w1, mine0, mine1 uint64) bool {
 // matches) looks again, and an evictor leaves the source alone. parent is
 // the move whose copy (mine0; mine1 is busy, the parent publishes it) this
 // one installs, nil for a new key, which put installs.
-func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budget *int, parent *moveCount, put putFunc) bool {
+func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, nowU int64, depth int, budget *int, parent *moveCount, put putFunc) bool {
 	w0 := atomic.LoadUint64(&f.words[i])
 	if w0 == 0 {
 		return false
@@ -377,11 +411,20 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 		f.abandon(d) // a touch reached the source first, or the key was evicted
 		return false
 	}
-	for s := 0; s < wordsPerLine; s += 2 {
+	// A marked line holds four live entries: the scan below would pass all
+	// four, so it is skipped and the line not loaded.
+	skip := f.markedFull(a, nowU)
+	oldest, full := uint64(1<<64-1), true
+	if !skip {
+		labTouch(a)
+	}
+	for s := 0; s < wordsPerLine && !skip; s += 2 {
 		d0 := atomic.LoadUint64(&f.words[base+s])
 		if d0 != 0 && age(now, d0&tsMask) <= f.horizon {
+			oldest = min(oldest, d0&tsMask)
 			continue
 		}
+		full = false
 		m.begun.Add(1)
 		if m.evicting.Load() != 0 { // an eviction of this stripe is under way: it may take the source
 			m.done.Add(1)
@@ -398,10 +441,20 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 		}
 		m.done.Add(1)
 	}
+	if full && !skip {
+		f.markFull(a, oldest, nowU)
+	}
 	if depth > 0 {
-		f.warmLine(a) // the next lines of a's entries together, not one miss at a time
+		labTouch(a)
+		// the next lines of a's entries together, not one miss at a time
+		// (at the leaf level, only those the scan will load)
+		which := warmAll
+		if depth == 1 {
+			which = warmUnmarked
+		}
+		f.warmLine(a, nowU, which)
 		for s := 0; s < wordsPerLine; s += 2 {
-			if f.relocate(base+s, a, moved, busy, now, depth-1, budget, m, nil) {
+			if f.relocate(base+s, a, moved, busy, now, nowU, depth-1, budget, m, nil) {
 				return replace(base + s)
 			}
 		}
@@ -413,6 +466,7 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 // changed before the hand-off, word0 first (a slot is never a fingerprint
 // with an empty register). Nobody else writes a busy word1.
 func (f *Filter) abandon(d int) {
+	f.markClear(uint64(d / wordsPerLine))
 	atomic.StoreUint64(&f.words[d], 0)
 	atomic.StoreUint64(&f.words[d+1], 0)
 }

@@ -139,6 +139,7 @@ type Config struct {
 // serialize on a striped lock.
 type Filter struct {
 	words   []uint64 // 64-byte aligned, len = lines*wordsPerLine
+	marks   []uint32 // scent marks, a byte per line (marks.go); nil: none
 	lines   uint64   // any size; indexed by multiply-shift, not masking
 	horizon uint64   // ticks
 	unit    uint64   // ticks per velocity register unit (Horizon/unitsPerHorizon)
@@ -158,6 +159,7 @@ type Filter struct {
 
 	_           [64]byte
 	cursor      atomic.Uint64 // ContinuousDecay progress, in lines
+	marksBorn   atomic.Int64  // unit of the last bulk clear of marks
 	_           [56]byte
 	coarse      atomic.Uint64 // cached tick for CoarseClock
 	stop        chan struct{}
@@ -310,6 +312,9 @@ func New(cfg Config) (*Filter, error) {
 	}
 	f.unitInv = ^uint64(0)/f.unit + 1
 	f.words = alignedWords(int(lines * wordsPerLine))
+	if !labNoMarks {
+		f.marks = make([]uint32, (lines+3)/4)
+	}
 	if f.clock == nil {
 		base, res := time.Now(), cfg.Resolution
 		f.ownClock = true
@@ -568,7 +573,7 @@ func (f *Filter) Slots() int { return len(f.words) / 2 }
 // Bytes is the memory the filter holds now: its table, and the stash,
 // overflow table and hot entries once allocated (each on first use).
 func (f *Filter) Bytes() int {
-	n := 8 * len(f.words)
+	n := 8*len(f.words) + 4*len(f.marks)
 	for _, s := range [2]*stashTable{f.stash.Load(), f.room.Load()} {
 		if s != nil {
 			n += len(s.e)*int(unsafe.Sizeof(stashEntry{})) + 8*len(s.wait)

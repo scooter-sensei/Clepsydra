@@ -195,6 +195,35 @@ against 0, as B8 read them. Worth timing if, for an arm:
 
 The arm to time is the one with the fewest bits that holds 1–5.
 
+## B9b The chick, with the hot table's bytes
+
+Designed after B9's reading (clause 3 failed: at load 1.15 on S1 the chick
+arm evicted 33,037 keys against the table arm's 16,022), so this rule is
+written knowing it. The two arms did not hold the same bytes: the table
+arm has its slots and a hot table of slots/128 entries of 64 B, which is
+1/32 of the table's bytes again; the chick arm has the slots alone, and at
+load 1.15 (97.8% of slots, past the search's reach) each extension is a
+slot the churn wanted.
+
+**B9b** (`TF_CHICK_BYTES=1`). The chick arm's table has 33/32 of the
+lines (Capacity 206,250 for a stream sized to 200,000): both arms hold the
+same bytes once the hot table is allocated. Everything else as B9.
+
+**Rule (written after B9's reading, before B9b's).** B9's clauses, the
+table arm as B9 read it:
+
+1. on S2 the chick arm counts at least 0.99 of the heavy keys' events
+   whole;
+2. on S1 at load 1.00 it evicts nothing, and of the promotions that must
+   move a mate at most 3% evict it;
+3. on S1 at load 1.15 its evictions are at most 1.10 of the table arm's
+   (16,022), and on S2 at load 1.15 at most 1.10 of the table arm's there
+   (48,190);
+4. on S2 at load 1.00 no key that is not a squatter is evicted, and no
+   promotion is refused.
+
+Worth building (a model's verdict) if 1–4 hold.
+
 ## Postulates, not run
 
 **B10 Arousal: a reclaimer with a deadline.** Paper §8.3: if every line is

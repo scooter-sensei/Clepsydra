@@ -1,0 +1,32 @@
+=== RUN   TestLabSpike
+    lab_spike_test.go:103: horizon  window limit offered | admitted/exact: base  spike | false denies: base  spike | timing-mode share
+    lab_spike_test.go:175: 1m0s     60     3     0.8     | 0.931 1.000 | 0.111 0.001 | 1.000
+    lab_spike_test.go:175: 1m0s     60     3     1.2     | 0.908 0.998 | 0.173 0.003 | 1.000
+    lab_spike_test.go:175: 1m0s     60     3     2.0     | 0.879 0.999 | 0.262 0.004 | 1.000
+    lab_spike_test.go:175: 1m0s     60     5     0.8     | 0.918 0.999 | 0.149 0.002 | 1.000
+    lab_spike_test.go:175: 1m0s     60     5     1.2     | 0.881 0.998 | 0.253 0.004 | 1.000
+    lab_spike_test.go:175: 1m0s     60     5     2.0     | 0.844 0.998 | 0.399 0.005 | 1.000
+    lab_spike_test.go:175: 1m0s     60     6     0.8     | 0.916 0.999 | 0.156 0.002 | 1.000
+    lab_spike_test.go:175: 1m0s     60     6     1.2     | 0.876 0.999 | 0.275 0.004 | 1.000
+    lab_spike_test.go:175: 1m0s     60     6     2.0     | 0.834 0.998 | 0.434 0.006 | 1.000
+    lab_spike_test.go:175: 1m0s     30     3     0.8     | 0.883 0.998 | 0.191 0.004 | 1.000
+    lab_spike_test.go:175: 1m0s     30     3     1.2     | 0.854 0.997 | 0.267 0.005 | 1.000
+    lab_spike_test.go:175: 1m0s     30     3     2.0     | 0.833 0.997 | 0.330 0.007 | 1.000
+    lab_spike_test.go:175: 1m0s     10     3     0.8     | 0.867 0.870 | 0.233 0.229 | 0.031
+    lab_spike_test.go:175: 1m0s     10     3     1.2     | 0.829 0.832 | 0.348 0.343 | 0.025
+    lab_spike_test.go:175: 1m0s     10     3     2.0     | 0.786 0.788 | 0.521 0.514 | 0.021
+    lab_spike_test.go:175: 1m0s     10     5     0.8     | 0.801 0.802 | 0.315 0.313 | 0.017
+    lab_spike_test.go:175: 1m0s     10     5     1.2     | 0.737 0.738 | 0.480 0.479 | 0.014
+    lab_spike_test.go:175: 1m0s     10     5     2.0     | 0.681 0.683 | 0.662 0.663 | 0.011
+    lab_spike_test.go:175: 10s      10     5     0.8     | 0.916 0.999 | 0.154 0.002 | 1.000
+    lab_spike_test.go:175: 10s      10     5     1.2     | 0.879 0.999 | 0.268 0.004 | 1.000
+    lab_spike_test.go:175: 10s      10     5     2.0     | 0.839 0.998 | 0.435 0.006 | 1.000
+    lab_spike_test.go:226: velocity steady  base/spike by window 1,5,15,30,60 s: 0.2150/0.2150 0.0620/0.0620 0.0399/0.0399 0.0277/0.0277 0.0139/0.0139  mean 0.0717/0.0717  queries in timing mode 0.000
+    lab_spike_test.go:226: velocity bursts  base/spike by window 1,5,15,30,60 s: 0.4258/0.4257 0.1229/0.1229 0.1070/0.1070 0.1126/0.1126 0.0696/0.0696  mean 0.1676/0.1675  queries in timing mode 0.003
+    lab_spike_test.go:226: velocity ramp    base/spike by window 1,5,15,30,60 s: 0.1740/0.1740 0.0451/0.0451 0.0267/0.0267 0.0190/0.0190 0.0092/0.0092  mean 0.0548/0.0548  queries in timing mode 0.000
+    lab_spike_test.go:226: velocity sparse  base/spike by window 1,5,15,30,60 s: 0.0187/0.0062 0.0220/0.0093 0.0543/0.0181 0.0747/0.0213 0.0605/0.0156  mean 0.0460/0.0141  queries in timing mode 0.829
+    lab_spike_test.go:226: velocity on/off  base/spike by window 1,5,15,30,60 s: 0.1998/0.1998 0.0450/0.0450 0.1003/0.1003 0.0877/0.0877 0.0438/0.0438  mean 0.0953/0.0953  queries in timing mode 0.000
+    lab_spike_test.go:226: velocity all     base/spike by window 1,5,15,30,60 s: 0.2138/0.2137 0.0567/0.0566 0.0513/0.0511 0.0436/0.0434 0.0240/0.0237  mean 0.0779/0.0777  queries in timing mode 0.168
+--- PASS: TestLabSpike (3.65s)
+PASS
+ok  	github.com/scooter-sensei/clepsydra/go	3.667s

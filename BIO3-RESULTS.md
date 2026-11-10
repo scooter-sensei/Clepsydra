@@ -151,6 +151,50 @@ Not read: the slot protocol for a pair (two slots changing hands, the
 touch's CASes on low and high parts), the sweep and the stash of a pair,
 the counters' real widths, speed.
 
+## B8b Earned territory
+
+Designed after B8's reading (clause 1 failed: hits found in the alternate
+line fell 0.1988 → 0.1827 on the 80/20 stream, not by half), so this rule
+is written knowing it. What the reading showed: 32–38% of live keys sit in
+their alternate line at load 1.00, but only 14–23% of first touches run a
+search; most displaced keys were *placed* in their alternate line, at
+their first touch, because their primary line was full and the other had
+room. A key is cold when it settles. The despot's choice at a search comes
+too early: a territory is contested once the claimant has shown what it
+is, not when it hatches.
+
+**The mechanism** (`TF_DESPOT` as bits: 1 B8's order, 2 homing, 4 the
+challenge). A touch that finds its key in its alternate line, and leaves
+it with 2, 4, 8, ... events in the horizon (`mass` a power of two), tries
+to take it home:
+
+- *homing* (2): if the primary line has a free or expired slot, the entry
+  moves there (`relocate`'s copy and hand-off, the source freed). The
+  lookup has just read both lines, so the attempt loads no new line;
+- *the challenge* (4): if the primary line is full, its lightest entry, if
+  it has at most half the claimant's events, is moved to its own other
+  line when that has room (one more line), and the claimant then goes
+  home.
+
+E6's homing tried on every hit found in the alternate line and at every
+insert (hits on full tables +18 ns from failed attempts); this tries at
+most log2 of a key's events, and never for a key seen once.
+
+**Rule (written after B8's reading, before B8b's).** Arms 2, 6 and 7
+against 0, as B8 read them. Worth timing if, for an arm:
+
+1. on the 80/20 stream at load 1.00, hits found in the alternate line are
+   at most half the base's share (0.0994);
+2. on the churn stream at load 1.00 the share is under the base's;
+3. the moves it adds (attempts that move an entry) are at most 5% of hits
+   on both streams at load 1.00;
+4. at load 1.00 the answers' digest equals the base's; at load 1.15
+   evictions are at most 1.10 of the base's and no key is missed;
+5. `go test -short` passes with the arm on for every filter the tests
+   make (`TF_DESPOT` in the environment).
+
+The arm to time is the one with the fewest bits that holds 1–5.
+
 ## Postulates, not run
 
 **B10 Arousal: a reclaimer with a deadline.** Paper §8.3: if every line is
@@ -181,3 +225,38 @@ slices (Horizon/2 mod 4) decode as before, and entries older than the
 base's horizon are dropped as the sweep would drop them. Reading to take:
 the answers' digest before the snapshot and after a rebasing restore,
 equal; the restored clock under three horizons.
+
+## Readings
+
+### B8 despotic placement: fails its rule (clauses 1 and 2)
+
+`TF_LAB=1 go test -run TestLabDespot -v` (`lab/b8-despot.txt`).
+
+| stream | load | arm | hits in the alternate line | live keys displaced | searches per first touch | scanned per search | relocations | evictions |
+|---|---|---|---|---|---|---|---|---|
+| churn | 1.00 | base | 0.2192 | 0.3786 | 0.2251 | 3.08 | 148,716 | 0 |
+| churn | 1.00 | despot | 0.2243 | 0.3690 | 0.2279 | 3.32 | 150,988 | 0 |
+| churn | 1.15 | base | 0.2936 | 0.4793 | 0.5695 | 79.83 | 932,499 | 4,577 |
+| churn | 1.15 | despot | 0.2931 | 0.4625 | 0.5705 | 80.13 | 934,679 | 4,632 |
+| 80/20 | 1.00 | base | 0.1988 | 0.3237 | 0.1377 | 2.17 | 83,783 | 0 |
+| 80/20 | 1.00 | despot | 0.1827 | 0.3133 | 0.1407 | 2.40 | 85,642 | 0 |
+| 80/20 | 1.15 | base | 0.2652 | 0.4182 | 0.3179 | 4.63 | 248,802 | 0 |
+| 80/20 | 1.15 | despot | 0.2401 | 0.4048 | 0.3198 | 4.86 | 251,075 | 0 |
+
+Clause 1 fails: 0.1827 is 0.92 of the base, where the rule asked 0.50.
+Clause 2 fails by a hair: 0.2243 is 1.023 of 0.2192 (1.02 allowed); on
+that stream a key's past says nothing of its future, and the order's
+taste for sending entries home costs 8% more candidates a search (3.08 →
+3.32; 2.17 → 2.40 on 80/20) for no better reads. Clauses 3 and 4 hold:
+digests equal at load 1.00 on both streams, no key missed or falsely seen
+in any arm; at load 1.15 evictions 1.012, relocations 1.002 and scanned
+per search 1.004 of the base. No timing reading: the rule does not reach
+it.
+
+Two facts of the base the reading brought out. The share of live keys in
+their alternate line on these streams is 0.32–0.38 at load 1.00 and
+0.42–0.48 at 1.15, against D11's 18.9% at 85% slot load: the churn
+stream's slots are reused, and a key that arrives to a full primary line
+goes to its alternate with no search. And hits are found in the alternate
+line *less* often than keys sit there (0.20–0.22 against 0.32–0.38):
+repeats favour keys born earlier, which found their primary line emptier.

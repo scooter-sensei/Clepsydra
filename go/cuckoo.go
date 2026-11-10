@@ -1,6 +1,7 @@
 package temporalfilter
 
 import (
+	"os"
 	"runtime"
 	"sync/atomic"
 )
@@ -158,14 +159,19 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 		p := f.pressure.Load()
 		budget := 8 + int(uint64(relocBudget-8)*(pressureOne-uint64(p))>>pressureShift)
 		f.warmAlts(lines)
+		labSearches.Add(1)
+		order := [8]uint8{0, 1, 2, 3, 4, 5, 6, 7} // li<<2 | slot: slot order
+		if labDespot {
+			f.despotOrder(lines, now, &order)
+		}
 		for depth := 0; depth <= relocDepth; depth++ {
-			for li, line := range lines {
-				base := int(line * wordsPerLine)
-				for s := 0; s < wordsPerLine; s += 2 {
-					if f.relocate(base+s, line, mine[li], w1, now, depth, &budget, nil, put) {
-						f.pressure.Store(p - p>>3) // EWMA toward "searches succeed"
-						return base + s
-					}
+			for _, c := range order {
+				li := int(c >> 2)
+				line := lines[li]
+				i := int(line*wordsPerLine) + int(c&3)*2
+				if f.relocate(i, line, mine[li], w1, now, depth, &budget, nil, put) {
+					f.pressure.Store(p - p>>3) // EWMA toward "searches succeed"
+					return i
 				}
 			}
 		}
@@ -345,6 +351,7 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 		return false
 	}
 	*budget--
+	labScanned.Add(1)
 	w1 := atomic.LoadUint64(&f.words[i+1])
 	if w1>>tagShift == tagBusy || atomic.LoadUint64(&f.words[i]) != w0 {
 		return false // being installed or realigned, or touched since: a copy would pair stale words
@@ -415,4 +422,40 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 func (f *Filter) abandon(d int) {
 	atomic.StoreUint64(&f.words[d], 0)
 	atomic.StoreUint64(&f.words[d+1], 0)
+}
+
+// lab/bio3-2026-11, arm B8: despotic placement.
+var (
+	labDespot   = os.Getenv("TF_DESPOT") != ""
+	labSearches atomic.Uint64 // searches begun
+	labScanned  atomic.Uint64 // entries a search tried to move (budget spent)
+)
+
+// despotOrder sorts a search's eight first-step candidates by what moving
+// each does for reads: entries in their alternate line first (the move takes
+// them home), the heaviest first; then entries at home (the move sends them
+// to their alternate line), the lightest first, oldest on ties.
+func (f *Filter) despotOrder(lines [2]uint64, now uint64, order *[8]uint8) {
+	var key [8]uint64
+	for c := range order {
+		line := lines[c>>2]
+		i := int(line*wordsPerLine) + (c&3)*2
+		w0 := atomic.LoadUint64(&f.words[i])
+		v1 := atomic.LoadUint64(&f.words[i+1])
+		ts := w0 & tsMask
+		var m uint64
+		if w0 != 0 && v1>>tagShift != tagBusy {
+			m = min(f.mass(f.slotID(line, w0, v1), v1, ts, now), 1<<16-1)
+		}
+		if w0&dispBit != 0 {
+			key[c] = (1<<16-1-m)<<46 | ts
+		} else {
+			key[c] = 1<<63 | m<<46 | ts
+		}
+	}
+	for a := 1; a < 8; a++ { // insertion sort, stable
+		for b := a; b > 0 && key[order[b]] < key[order[b-1]]; b-- {
+			order[b], order[b-1] = order[b-1], order[b]
+		}
+	}
 }

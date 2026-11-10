@@ -344,8 +344,8 @@ read a miss: no gain.
 
 ### B9 the cuckoo chick: fails its rule (clause 3, and clause 4 by 5 keys)
 
-`TF_LAB=1 go test -run TestLabChick -v` (`lab/b9-chick.txt`). 235,297
-slots; the hot table 1,838 entries; in S2 3,676 squatters.
+`TF_LAB=1 go test -run TestLabChick -v` (`lab/b9-chick.txt`). The hot
+table has 1,838 entries (slots/128); in S2 there are 3,676 squatters.
 
 | stream | load | arm | heavy events counted whole | promotions refused (heavy) | evictions | second slot: free | mate moved | mate evicted | wide counters held at the end |
 |---|---|---|---|---|---|---|---|---|---|
@@ -385,8 +385,9 @@ the filter's demotion rule is another, so this row is the model's.
 ### B9b the chick, with the hot table's bytes: fails its rule (clause 4, by 6 keys)
 
 `TF_CHICK_BYTES=1 TF_LAB=1 go test -run TestLabChick -v`
-(`lab/b9b-chick-bytes.txt`). The chick arm: 242,648 slots and no hot
-table; its S2 has 3,790 squatters (twice its own would-be hot table).
+(`lab/b9b-chick-bytes.txt`). The chick arm: 33/32 of the lines and no hot
+table; its S2 has 3,790 squatters (twice the 1,895 entries a hot table of
+its size would have).
 
 | stream | load | arm | heavy events counted whole | promotions refused (heavy) | evictions | second slot: free | mate moved | mate evicted |
 |---|---|---|---|---|---|---|---|---|

@@ -1,0 +1,36 @@
+=== RUN   TestLabLarva
+    lab_larva_test.go:407: load 1.00 filter: evictions=0 relocations=148716
+    lab_larva_test.go:413: load 1.00 adult : unseen=635004 searches=22.6% evictions=0 relocations=149325 compactions=0 restored=0
+    lab_larva_test.go:413: load 1.00 larval: unseen=635004 searches=0.4% evictions=0 relocations=11964 compactions=332 restored=0
+    lab_larva_test.go:418: load 1.00 larval: larvae 68.3% of live keys; cells in use 55.8% (adult layout: 84.8%); metamorphoses=220462 own pair 39.4% move 60.5% search 0.17% eviction 0.00%
+    lab_larva_test.go:407: load 1.10 filter: evictions=0 relocations=379688
+    lab_larva_test.go:413: load 1.10 adult : unseen=698944 searches=41.7% evictions=0 relocations=380134 compactions=0 restored=0
+    lab_larva_test.go:413: load 1.10 larval: unseen=698944 searches=0.9% evictions=0 relocations=23134 compactions=991 restored=0
+    lab_larva_test.go:418: load 1.10 larval: larvae 68.3% of live keys; cells in use 61.5% (adult layout: 93.3%); metamorphoses=242471 own pair 36.6% move 62.9% search 0.45% eviction 0.00%
+    lab_larva_test.go:407: load 1.15 filter: evictions=4577 relocations=932499
+    lab_larva_test.go:413: load 1.15 adult : unseen=731978 searches=56.9% evictions=3985 relocations=927332 compactions=0 restored=239
+    lab_larva_test.go:413: load 1.15 larval: unseen=731739 searches=1.3% evictions=0 relocations=31758 compactions=1536 restored=0
+    lab_larva_test.go:418: load 1.15 larval: larvae 68.4% of live keys; cells in use 64.3% (adult layout: 97.7%); metamorphoses=253018 own pair 35.2% move 64.0% search 0.71% eviction 0.00%
+    lab_larva_test.go:407: load 1.30 filter: evictions=329243 relocations=648042
+    lab_larva_test.go:413: load 1.30 adult : unseen=851335 searches=69.9% evictions=254143 relocations=883978 compactions=0 restored=24699
+    lab_larva_test.go:413: load 1.30 larval: unseen=826636 searches=3.4% evictions=0 relocations=76748 compactions=5933 restored=0
+    lab_larva_test.go:418: load 1.30 larval: larvae 68.4% of live keys; cells in use 72.6% (adult layout: 110.3%); metamorphoses=285897 own pair 30.8% move 66.7% search 2.46% eviction 0.00%
+    lab_larva_test.go:407: load 1.50 filter: evictions=630249 relocations=336264
+    lab_larva_test.go:413: load 1.50 adult : unseen=1020550 searches=77.0% evictions=493636 relocations=734624 compactions=0 restored=66621
+    lab_larva_test.go:413: load 1.50 larval: unseen=953929 searches=11.5% evictions=0 relocations=227794 compactions=27297 restored=0
+    lab_larva_test.go:418: load 1.50 larval: larvae 68.4% of live keys; cells in use 83.7% (adult layout: 127.2%); metamorphoses=329810 own pair 24.9% move 64.5% search 10.56% eviction 0.00%
+    lab_larva_test.go:407: load 1.75 filter: evictions=902512 relocations=205349
+    lab_larva_test.go:413: load 1.75 adult : unseen=1238854 searches=81.7% evictions=716163 relocations=726181 compactions=0 restored=126124
+    lab_larva_test.go:413: load 1.75 larval: unseen=1113264 searches=53.2% evictions=4314 relocations=1943562 compactions=176919 restored=534
+    lab_larva_test.go:418: load 1.75 larval: larvae 68.4% of live keys; cells in use 97.7% (adult layout: 148.4%); metamorphoses=384600 own pair 15.4% move 30.9% search 53.14% eviction 0.57%
+    lab_larva_test.go:407: load 2.00 filter: evictions=1138982 relocations=170505
+    lab_larva_test.go:413: load 2.00 adult : unseen=1462055 searches=84.5% evictions=917360 relocations=776443 compactions=0 restored=190442
+    lab_larva_test.go:413: load 2.00 larval: unseen=1332270 searches=70.2% evictions=496777 relocations=2578006 compactions=117313 restored=60657
+    lab_larva_test.go:418: load 2.00 larval: larvae 63.3% of live keys; cells in use 99.2% (adult layout: 145.1%); metamorphoses=380545 own pair 13.9% move 22.8% search 31.45% eviction 31.91%
+    lab_larva_test.go:407: load 2.50 filter: evictions=1593000 relocations=154234
+    lab_larva_test.go:413: load 2.50 adult : unseen=1915628 searches=87.9% evictions=1337274 relocations=831709 compactions=0 restored=326209
+    lab_larva_test.go:413: load 2.50 larval: unseen=1794580 searches=78.6% evictions=1172083 relocations=1824575 compactions=55836 restored=205161
+    lab_larva_test.go:418: load 2.50 larval: larvae 53.5% of live keys; cells in use 99.5% (adult layout: 135.9%); metamorphoses=356169 own pair 14.5% move 22.6% search 16.24% eviction 46.75%
+--- PASS: TestLabLarva (218.40s)
+PASS
+ok  	github.com/scooter-sensei/clepsydra/go	218.435s

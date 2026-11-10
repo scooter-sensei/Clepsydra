@@ -340,6 +340,9 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 		if f.sketchLive(now) && (wantCount || !r.Seen || f.ct) {
 			f.addSketch(&r, h, window, now)
 		}
+		if labDespot&6 != 0 && fpd&1 == 1 && !f.ct {
+			f.earn(i, w1, now)
+		}
 		return r
 	}
 }

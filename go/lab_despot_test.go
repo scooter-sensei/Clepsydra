@@ -56,7 +56,7 @@ func TestLabDespot(t *testing.T) {
 	}
 	const capN, hTicks = 200_000, 60_000
 	type stream func(load float64, seed uint64, capacity int, hTicks uint64, hash func(uint64) uint64, op func(h, window, now uint64))
-	defer func(d bool) { labDespot = d }(labDespot)
+	defer func(d int) { labDespot = d }(labDespot)
 	for _, st := range []struct {
 		name string
 		run  stream
@@ -65,13 +65,14 @@ func TestLabDespot(t *testing.T) {
 			load float64
 			seed uint64
 		}{{1.0, 2}, {1.15, 4}} {
-			for _, despot := range []bool{false, true} {
+			for _, despot := range []int{0, 1, 2, 6, 7} {
 				labDespot = despot
 				f, err := New(Config{Capacity: capN, Horizon: time.Minute, Resolution: time.Millisecond})
 				if err != nil {
 					t.Fatal(err)
 				}
 				s0, n0 := labSearches.Load(), labScanned.Load()
+				t0, h0, c0 := labTries.Load(), labHomed.Load(), labChallenged.Load()
 				last := map[uint64]uint64{}
 				var ops, hits, altHits, first, missed, falseSeen int
 				dig := fnv.New64a()
@@ -117,9 +118,10 @@ func TestLabDespot(t *testing.T) {
 					}
 				}
 				se, sc := labSearches.Load()-s0, labScanned.Load()-n0
-				t.Logf("%-5s load %.2f despot=%-5v ops %d hits %d in-alt %d (%.4f) | live %d displaced %.4f | first %d searches %d (%.4f) scanned/search %.2f reloc %d evict %d | missed %d falseSeen %d digest %016x",
+				t.Logf("%-5s load %.2f arm %d ops %d hits %d in-alt %d (%.4f) | live %d displaced %.4f | first %d searches %d (%.4f) scanned/search %.2f reloc %d evict %d | missed %d falseSeen %d digest %016x | tries %d homed %d challenged %d (moves/hit %.4f)",
 					st.name, c.load, despot, ops, hits, altHits, float64(altHits)/float64(hits), live, float64(disp)/float64(live),
-					first, se, float64(se)/float64(first), float64(sc)/float64(max(se, 1)), f.Relocations(), f.Evictions(), missed, falseSeen, dig.Sum64())
+					first, se, float64(se)/float64(first), float64(sc)/float64(max(se, 1)), f.Relocations(), f.Evictions(), missed, falseSeen, dig.Sum64(),
+					labTries.Load()-t0, labHomed.Load()-h0, labChallenged.Load()-c0, float64(labHomed.Load()-h0+2*(labChallenged.Load()-c0))/float64(hits))
 			}
 		}
 	}

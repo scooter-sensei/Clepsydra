@@ -1,0 +1,24 @@
+package temporalfilter
+
+import (
+	"os"
+	"strconv"
+	"sync/atomic"
+)
+
+// lab/bio4-2026-11's switches for arm B13, the middle ear (BIO4-RESULTS.md).
+// Unset, the filter is the committed one. They are read once; the lab's
+// tests set them between filters.
+var (
+	// labEar (TF_EAR). 1: a touch that starts a new unit moves the slot's
+	// two words together, as realign does for a jump of 8 units or more, so
+	// a register is never read at a unit other than its last touch's and
+	// its 4 epoch bits say nothing. 2: also, those bits hold the onset of
+	// the newest bucket's first event, in sixteenths of its unit, and Count
+	// spreads that bucket from its onset.
+	labEar, _ = strconv.Atoi(os.Getenv("TF_EAR"))
+	// labProbe (TF_EARPROBE): regEpoch counts its decodes, and those whose
+	// stored epoch is not its reference's (the register read at a lag).
+	labProbe            = os.Getenv("TF_EARPROBE") != ""
+	labDecodes, labLags atomic.Uint64
+)

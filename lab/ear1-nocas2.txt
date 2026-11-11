@@ -1,0 +1,7 @@
+heavy hitter: 74319 queries, 0 Saturated, 0 unflagged with Upper < exact, 312 unflagged with Count >10% low
+upper bound: 18382 queries, 0 Saturated, 0 unflagged with Upper < exact; unflagged Upper exceeds exact by 16.7% of events
+--- FAIL: TestHotDemotion (0.00s)
+    hot_test.go:117: trickle: demoted 0, in use 1
+FAIL
+FAIL	github.com/scooter-sensei/clepsydra/go	27.018s
+FAIL

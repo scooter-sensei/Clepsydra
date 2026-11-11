@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"unsafe"
+
+	"github.com/scooter-sensei/clepsydra/go/internal/cpu"
 )
 
 // Hot entries. A key whose register would overflow (more than 31 events in
@@ -68,6 +70,7 @@ type hotTable struct {
 	full    atomic.Int64 // unit in which an allocation last found no entry
 	inUse   atomic.Int64
 	demoted atomic.Uint64
+	on      []atomic.Uint32 // B13b (TF_EAR=2): each entry's onset of bucket 0, read and written as its counters are
 }
 
 func (f *Filter) hotTable() *hotTable {
@@ -82,6 +85,9 @@ func (f *Filter) hotTable() *hotTable {
 	w := alignedWords((f.hotN + 1) * int(unsafe.Sizeof(hotEntry{})/8))
 	prefault(w)
 	t := &hotTable{e: unsafe.Slice((*hotEntry)(unsafe.Pointer(&w[0])), f.hotN+1), next: 1}
+	if labEar == 2 {
+		t.on = make([]atomic.Uint32, f.hotN+1)
+	}
 	t.full.Store(satNone)
 	f.hot.Store(t)
 	return t
@@ -112,6 +118,7 @@ type view struct {
 	c   [nBuckets]uint64
 	sat int64
 	hot bool
+	on  uint64 // B13b (TF_EAR=2): bucket 0's onset, in sixteenths of its unit; 0 says nothing
 }
 
 // load reads the entry's state; the caller holds it or validates the
@@ -149,6 +156,9 @@ func (t *hotTable) read(idx, id uint64) (view, bool) {
 		if v1 := e.ver.Load(); v1&1 == 0 {
 			owner := e.id.Load()
 			v := e.load()
+			if t.on != nil {
+				v.on = uint64(t.on[idx].Load())
+			}
 			if e.ver.Load() == v1 {
 				return v, owner == id
 			}
@@ -163,8 +173,9 @@ func (t *hotTable) read(idx, id uint64) (view, bool) {
 // at a unit older than the entry's go to the bucket that covers it. If slot
 // is the word1 that points here (old), a touch that starts a new unit with
 // every bucket at most half the register's width hands the counts back to
-// the slot as a register and frees the entry (demote).
-func (t *hotTable) add(idx, id, n uint64, u int64, slot *uint64, old uint64) bool {
+// the slot as a register and frees the entry (demote). on is the events'
+// onset in u (B13b); f the filter (B13: a demotion compares word0's unit).
+func (t *hotTable) add(f *Filter, idx, id, n uint64, u int64, on uint64, slot *uint64, old uint64) bool {
 	e := &t.e[idx]
 	for { // the usual case, a touch in the entry's own unit: one CAS
 		c := e.c0.Load()
@@ -188,7 +199,13 @@ func (t *hotTable) add(idx, id, n uint64, u int64, slot *uint64, old uint64) boo
 		}
 	}
 	v := e.load()
+	if t.on != nil {
+		v.on = uint64(t.on[idx].Load())
+	}
 	if u >= v.e {
+		if u > v.e {
+			v.on = on // these events start bucket 0
+		}
 		advanceWide(&v.c, v.e, u)
 		v.e = u
 		v.c[0] += n
@@ -206,7 +223,10 @@ func (t *hotTable) add(idx, id, n uint64, u int64, slot *uint64, old uint64) boo
 			r[j] = v.c[j]
 		}
 		nw := old&^(1<<tagShift-1) | uint64(v.e)&epochMask<<48 | r.pack()
-		if atomic.CompareAndSwapUint64(slot, old, nw) {
+		if labEar == 2 {
+			nw = nw&^(epochMask<<48) | v.on<<48
+		}
+		if labEar == 0 && atomic.CompareAndSwapUint64(slot, old, nw) || labEar != 0 && f.demoteAligned(slot, old, nw, u) {
 			e.id.Store(0)
 			e.unlock(ver)
 			t.putFree(idx)
@@ -215,8 +235,28 @@ func (t *hotTable) add(idx, id, n uint64, u int64, slot *uint64, old uint64) boo
 		}
 	}
 	e.store(&v)
+	if t.on != nil {
+		t.on[idx].Store(uint32(v.on))
+	}
 	e.unlock(ver)
 	return true
+}
+
+// demoteAligned (B13) is a demotion's CAS of word1 (slot) from the hot
+// pointer old to the register nw, aligned to unit u, taken only while
+// word0's last touch is in u: one 16-byte CAS of both words. Without the
+// epoch a register must never sit beside a last touch of another unit, and
+// a touch of the hot key into a later unit moves word0 alone (it compares
+// word1 by the same CAS: touch). Without a 16-byte CAS the arm does not
+// demote: a hold of word1 does not stop a touch that has read the pointer
+// from moving word0.
+func (f *Filter) demoteAligned(slot *uint64, old, nw uint64, u int64) bool {
+	if !cpu.HasCAS2 {
+		return false
+	}
+	p0 := (*uint64)(unsafe.Add(unsafe.Pointer(slot), -8))
+	w0 := atomic.LoadUint64(p0)
+	return f.unitOf(w0&tsMask) == u && cpu.CAS2(p0, w0, old, w0, nw)
 }
 
 // demotable: v fits a register at half of every bucket's width (so the key
@@ -276,6 +316,9 @@ func (f *Filter) hotAlloc(id uint64, v *view, now uint64) uint64 {
 	ver := e.lock()
 	e.id.Store(id)
 	e.store(v)
+	if t.on != nil {
+		t.on[idx].Store(uint32(v.on))
+	}
 	e.unlock(ver)
 	t.inUse.Add(1)
 	return idx
@@ -387,9 +430,13 @@ func (f *Filter) hotEntryFor(i int, w0, old, tg, last, now uint64) (w1, idx, id 
 	if w0&satBit != 0 { // it overflowed before: its counts up to now are floors
 		v.sat = v.e
 	}
+	if labEar == 2 {
+		v.on = old >> 48 & epochMask
+	}
 	if u := f.unitOf(now); u > v.e {
 		advanceWide(&v.c, v.e, u)
 		v.e = u
+		v.on = f.onsetOf(now, u) // this touch starts bucket 0 (B13b; unread otherwise)
 	}
 	v.c[0]++
 	if idx = f.hotAlloc(id, &v, now); idx == 0 {
@@ -417,6 +464,9 @@ func (f *Filter) viewOf(id, w1, last uint64) (v view, ok bool) {
 	v.c[5] = (w1 >> 31) & 0xFF
 	v.c[6] = (w1 >> 39) & 0x1FF
 	v.sat = satNone
+	if labEar == 2 {
+		v.on = w1 >> 48 & epochMask
+	}
 	return v, true
 }
 
@@ -456,7 +506,11 @@ func (f *Filter) slotDrop(id, w1 uint64) {
 // may then be handed back to it as a register (demote).
 func (f *Filter) hotAdd(w1, id, now uint64, slot *uint64) bool {
 	t := f.hot.Load()
-	return t != nil && t.add(hotIdx(w1), id, 1, f.unitOf(now), slot, w1)
+	if t == nil {
+		return false
+	}
+	u := f.unitOf(now)
+	return t.add(f, hotIdx(w1), id, 1, u, f.onsetOf(now, u), slot, w1)
 }
 
 // advanceWide is register.advance for a hot entry's uncapped counts.

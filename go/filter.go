@@ -216,6 +216,7 @@ type Filter struct {
 	ownClock   bool                       // the built-in clock: ReadFrom re-anchors it (claims D27)
 	clockAdd   atomic.Uint64              // ticks the built-in clock is moved on by
 	roomMu     [stashStripes]paddedMutex
+	buzz       atomic.Pointer[buzzTable] // lab/bio4-2026-11 B12: buzz entries, nil until the first uncertain refusal
 }
 
 // Test hooks, if set: testHookCopied runs between a relocation's copy and
@@ -582,6 +583,10 @@ func (f *Filter) Bytes() int {
 	}
 	if t := f.hot.Load(); t != nil {
 		n += len(t.e) * int(unsafe.Sizeof(hotEntry{}))
+		n += 4 * len(t.on) // B13b: a hot entry's onset
+	}
+	if t := f.buzz.Load(); t != nil {
+		n += len(t.e) * int(unsafe.Sizeof(buzzEntry{}))
 	}
 	return n
 }

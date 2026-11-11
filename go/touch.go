@@ -311,7 +311,16 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			w1, over, ok = f.realign(h, i, w0, old, tg, now)
 			ref = now
 		} else {
-			if now > last && !atomic.CompareAndSwapUint64(&f.words[i], w0, w0&^tsMask|now) {
+			if labEar != 0 && nu > lu && now > last && cpu.HasCAS2 {
+				// B13: only a hot key's touch gets here into a new unit (a
+				// register's goes through realign), and its CAS compares
+				// word1 too (old, the pointer farAhead read): a demotion
+				// meanwhile has put a register there, aligned to w0's unit,
+				// which the last touch must not leave without it.
+				if !cpu.CAS2(&f.words[i], w0, old, w0&^tsMask|now, old) {
+					continue
+				}
+			} else if now > last && !atomic.CompareAndSwapUint64(&f.words[i], w0, w0&^tsMask|now) {
 				continue
 			}
 			if nu > lu && testHookStamped != nil {
@@ -362,6 +371,9 @@ func (f *Filter) farAhead(i int, nu, lu int64, stale bool) (old uint64, far, wai
 	}
 	if isHot(old) { // its own full unit; but a reset must hold the slot (realign)
 		return old, stale, false
+	}
+	if labEar != 0 { // B13: the register moves with the last touch at every unit change
+		return old, true, false
 	}
 	return old, nu-regEpoch(old, lu) > epochMask/2, false
 }

@@ -125,9 +125,18 @@ func (r *register) advance(u0, u1 int64) (overflow bool) {
 // lastTouch, which the register was last aligned to (a racing touch may
 // leave it one unit either side).
 func regEpoch(w1 uint64, ref int64) int64 {
+	if labEar == 2 {
+		return ref // B13b: a register is aligned to its last touch's unit; the 4 bits hold an onset
+	}
 	d := (ref - int64(w1>>48)) & epochMask
 	if d > epochMask/2 {
 		d -= epochMask + 1
+	}
+	if labProbe {
+		labDecodes.Add(1)
+		if d != 0 {
+			labLags.Add(1)
+		}
 	}
 	return ref - d
 }
@@ -138,13 +147,49 @@ func regEpoch(w1 uint64, ref int64) int64 {
 // overflow reports that an event spilled out of its bucket or was dropped
 // (the slot's saturated bit must then be set).
 func (f *Filter) nextReg(old, tg, last, now uint64, reset bool) (w1 uint64, overflow bool) {
-	return f.nextRegU(old, tg, f.unitOf(last), f.unitOf(now), reset)
+	lastU, nowU := f.unitOf(last), f.unitOf(now)
+	w1, overflow = f.nextRegU(old, tg, lastU, nowU, reset)
+	if labEar == 2 {
+		w1 = f.earOnset(w1, old, tg, lastU, nowU, now, reset)
+	}
+	return w1, overflow
+}
+
+// earOnset (B13b) sets the 4 bits that were w1's epoch to the onset of
+// bucket 0's first event, in sixteenths of its unit, for w1 made from old by
+// an event at now (unit nowU; old's last touch in lastU): now's own, when
+// the event starts the bucket (a new register, or a later unit than the
+// last touch's); within one unit, the earlier of the old onset and now's (a
+// caller whose clock is behind); 0, which says nothing, for an event
+// counted from a unit before the register's.
+func (f *Filter) earOnset(w1, old, tg uint64, lastU, nowU int64, now uint64, reset bool) uint64 {
+	on := f.onsetOf(now, nowU)
+	switch {
+	case reset || old>>tagShift != tg || nowU > lastU:
+	case nowU == lastU:
+		on = min(on, old>>48&epochMask)
+	default:
+		on = 0
+	}
+	return w1&^(epochMask<<48) | on<<48
+}
+
+// onsetOf is where in its unit u the tick now falls, in sixteenths.
+func (f *Filter) onsetOf(now uint64, u int64) uint64 {
+	return (now - uint64(u)*f.unit) * 16 / f.unit
+}
+
+// sameUnit: old, a register last touched in unit lastU, is aligned to nowU.
+func sameUnit(old uint64, lastU, nowU int64) bool {
+	if labEar == 2 {
+		return lastU == nowU
+	}
+	return old>>48&epochMask == uint64(nowU)&epochMask && regEpoch(old, lastU) == nowU
 }
 
 // nextRegU is nextReg with last's and now's units.
 func (f *Filter) nextRegU(old, tg uint64, lastU, nowU int64, reset bool) (w1 uint64, overflow bool) {
-	if !reset && old>>tagShift == tg && old>>48&epochMask == uint64(nowU)&epochMask &&
-		regEpoch(old, lastU) == nowU {
+	if !reset && old>>tagShift == tg && sameUnit(old, lastU, nowU) {
 		// Fast path, same unit: increment the first bucket with room in
 		// place (spilling as add does). Buckets are contiguous from bit 0,
 		// so the lowest zero bit of the register lies in that bucket.
@@ -237,6 +282,9 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 			refU = f.unitOf(ref)
 		}
 		nw, over := f.nextRegU(old, tg, refU, nu, reset)
+		if labEar == 2 {
+			nw = f.earOnset(nw, old, tg, refU, nu, now, reset)
+		}
 		if over {
 			if pw, ok := f.promote(i, w0, old, tg, ref, now); ok {
 				return pw, ref, false, true
@@ -412,6 +460,21 @@ func (f *Filter) estimate(id, w1, last, now, window uint64, sat bool) (r Result,
 		if from <= lo {
 			est += float64(c)
 			continue
+		}
+		if labEar == 2 && j == 0 && v.on != 0 && float64(c)-a > 0 {
+			// B13b: bucket 0's events lie from its onset to the last touch
+			// (hi), not from the unit's start: all inside a window that
+			// starts at or before the onset, else spread over [on, hi].
+			on := lo + float64(v.on)*unit/16
+			switch {
+			case from <= on:
+				est += float64(c)
+			case hi > on:
+				est += a + (float64(c)-a)*max(0, min(1, (hi-from)/(hi-on)))
+			default:
+				est += a
+			}
+			break
 		}
 		if from < hi {
 			est += a + (float64(c)-a)*(hi-from)/(hi-lo)

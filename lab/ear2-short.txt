@@ -1,0 +1,25 @@
+heavy hitter: 74319 queries, 0 Saturated, 0 unflagged with Upper < exact, 299 unflagged with Count >10% low
+upper bound: 18382 queries, 0 Saturated, 0 unflagged with Upper < exact; unflagged Upper exceeds exact by 16.7% of events
+--- FAIL: TestConformance (0.02s)
+    --- FAIL: TestConformance/basic (0.00s)
+        conformance_test.go:313: op 42 {Op:touch Key:user:5 WindowMs:250 NowMs:9066 Want:{Seen:true Count:1 Upper:2 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:2 Upper:2 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 60 {Op:touch Key:user:1 WindowMs:250 NowMs:12363 Want:{Seen:false Count:1 Upper:4 Saturated:false Restored:false Degraded:false}}: got {Seen:false Count:2 Upper:4 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 86 {Op:touch Key:user:1 WindowMs:1000 NowMs:17006 Want:{Seen:true Count:1 Upper:2 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:2 Upper:2 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 87 {Op:count Key:user:4 WindowMs:1000 NowMs:17402 Want:{Seen:true Count:1 Upper:2 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:2 Upper:2 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 344 {Op:touch Key:user:9 WindowMs:1000 NowMs:67132 Want:{Seen:true Count:1 Upper:2 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:2 Upper:2 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:318: ... 8 ops differ in all
+    --- FAIL: TestConformance/burst (0.00s)
+        conformance_test.go:313: op 380 {Op:touch Key:hot WindowMs:1000 NowMs:3658 Want:{Seen:true Count:7 Upper:8 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:8 Upper:8 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 381 {Op:touch Key:hot WindowMs:1000 NowMs:3965 Want:{Seen:true Count:6 Upper:9 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:7 Upper:9 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 382 {Op:touch Key:hot WindowMs:1000 NowMs:4230 Want:{Seen:true Count:6 Upper:10 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:7 Upper:10 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 383 {Op:touch Key:hot WindowMs:1000 NowMs:4342 Want:{Seen:true Count:6 Upper:11 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:7 Upper:11 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 384 {Op:touch Key:hot WindowMs:1000 NowMs:4617 Want:{Seen:true Count:6 Upper:12 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:7 Upper:12 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:318: ... 24 ops differ in all
+--- FAIL: TestSnapshot (3.80s)
+    snapshot_test.go:69: answers 1545412 / 1545412, differing 1 (first at 609075); end: evictions 645482 / 645482, folded 20958 / 20958, promoted 136 / 136, floored 0 / 0
+    snapshot_test.go:71: snapshot 17456 bytes, Bytes() 17032 at the snapshot (2.489%)
+    snapshot_test.go:73: a restore changed answers
+    snapshot_test.go:91: clock: old 70, restored 20579 (+20509 ticks, want >= 20000)
+FAIL
+FAIL	github.com/scooter-sensei/clepsydra/go	26.924s
+FAIL

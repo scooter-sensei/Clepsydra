@@ -112,5 +112,16 @@ func sumRegisters(a, b view, tg uint64) (w1 uint64, over bool) {
 	for i := range nBuckets {
 		over = ra.add(i, rb[i]) || over
 	}
-	return tg<<tagShift | uint64(e)&epochMask<<48 | ra.pack(), over
+	field := uint64(e) & epochMask
+	if labEar == 2 { // B13b: the onset of the register whose unit is the newer; the earlier of two in one unit (0 says nothing)
+		switch {
+		case a.e == b.e:
+			field = min(a.on, b.on)
+		case a.e > b.e:
+			field = a.on
+		default:
+			field = b.on
+		}
+	}
+	return tg<<tagShift | field<<48 | ra.pack(), over
 }

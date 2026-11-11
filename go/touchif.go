@@ -26,6 +26,9 @@ func (f *Filter) TouchIfUnderAt(h, window, limit, now uint64) (Result, bool) {
 	mu := &condMu[h>>(64-6)]
 	mu.Lock()
 	defer mu.Unlock()
+	if labBuzz && !f.ct {
+		return f.touchIfBuzz(h, window, limit, now) // lab/bio4-2026-11 B12
+	}
 	r := f.CountAt(h, window, now)
 	if r.Saturated || f.skW == 0 && r.Degraded && !r.Seen || uint64(max(r.Upper, 0)) >= limit {
 		return r, false

@@ -34,6 +34,7 @@ const (
 	buzzCap     = 16 // events a log holds; a limit up to it is decided by the log alone
 	buzzWays    = 2
 	buzzStripes = 64
+	buzzBlock   = 4  // B12b: sets a key may use (a power of two): 8 ways, two lines each
 	buzzNShift  = 46 // meta: before (46 bits) | n (5) | head (4) | units to release (5)
 	buzzHShift  = 51
 	buzzUShift  = 55
@@ -90,8 +91,17 @@ func (e *buzzEntry) covers(now, window uint64) bool {
 
 // log records an admitted event at tick t. A full ring drops its oldest
 // step, and the log may from then on miss events up to that step's end.
-func (e *buzzEntry) log(t, q uint64) {
+func (e *buzzEntry) log(t, q, horizon uint64) {
 	before, n, head := e.before(), e.n(), e.head()
+	if labBuzz2 != 0 {
+		// B12b: events a horizon old leave the ring, so no step is read two
+		// horizons after its event (steps repeat every 65536).
+		for ; n > 0; n-- {
+			if e.tick((head-n)&15, max(t, e.w0&tsMask), q)+q-1+horizon >= t {
+				break
+			}
+		}
+	}
 	if n == buzzCap {
 		before = max(before, e.tick(head, max(t, e.w0&tsMask), q)+q-1) & tsMask
 	} else {
@@ -112,10 +122,19 @@ type buzzTable struct {
 	// conditional touches the log decided; saved: of those, admitted where
 	// the register's Upper refused.
 	given, refused, dropped, decided, saved atomic.Uint64
+	// Why entries were dropped: the slot no longer a register the words
+	// answer for (or gone); its words changed; the admission's check failed.
+	dropKind, dropWords, dropCheck atomic.Uint64
 }
 
 func (t *buzzTable) set(id uint64) ([]buzzEntry, *paddedMutex) {
 	i, _ := bits.Mul64(mix64(id^0x9e3779b97f4a7c15), t.n)
+	if labBuzz2 != 0 {
+		// B12b: a block of buzzBlock sets (one lock stripe), so a key has
+		// 2*buzzBlock ways.
+		i &^= buzzBlock - 1
+		return t.e[i*buzzWays : (i+buzzBlock)*buzzWays : (i+buzzBlock)*buzzWays], &t.mu[i/buzzBlock%buzzStripes]
+	}
 	return t.e[i*buzzWays : (i+1)*buzzWays : (i+1)*buzzWays], &t.mu[i%buzzStripes]
 }
 
@@ -131,6 +150,9 @@ func (f *Filter) buzzTable() *buzzTable {
 		return t
 	}
 	sets := max(8, f.lines*slotsPerLine/(128*buzzWays))
+	if labBuzz2 != 0 {
+		sets &^= buzzBlock - 1
+	}
 	w := alignedWords(int(sets * buzzWays * uint64(unsafe.Sizeof(buzzEntry{})/8)))
 	prefault(w)
 	t := &buzzTable{e: unsafe.Slice((*buzzEntry)(unsafe.Pointer(&w[0])), sets*buzzWays), n: sets, q: max(1, (f.horizon+1<<15-1)>>15)}
@@ -183,7 +205,7 @@ func (f *Filter) touchIfBuzz(h, window, limit, now uint64) (Result, bool) {
 	refuse := r.Saturated || f.skW == 0 && r.Degraded && !r.Seen || uint64(max(r.Upper, 0)) >= limit
 
 	// A register the two words answer for: no hot entry, no bucket full.
-	plain := live && !isHot(w1) && !hot(w1) && w0&satBit == 0
+	plain := live && !isHot(w1) && w0&satBit == 0 && (labBuzz2 == 0 && !hot(w1) || labBuzz2 != 0 && ^w1&regMask != 0)
 	win := min(window, f.horizon)
 	uncertain := func() bool {
 		return plain && limit <= buzzCap && !r.Saturated && uint64(f.certain(w1, last, now, win)+over) < limit
@@ -209,6 +231,11 @@ func (f *Filter) touchIfBuzz(h, window, limit, now uint64) (Result, bool) {
 		}
 	}
 	if e != nil && !(plain && (w0^e.w0)&^dispBit == 0 && w1 == e.w1) {
+		if !plain {
+			t.dropKind.Add(1)
+		} else {
+			t.dropWords.Add(1)
+		}
 		*e, e = buzzEntry{}, nil // something else counted for the key, or its slot is gone
 		t.dropped.Add(1)
 	}
@@ -250,12 +277,13 @@ func (f *Filter) touchIfBuzz(h, window, limit, now uint64) (Result, bool) {
 		n0, n1, nsrc := f.read(h, now, -1)
 		want, ovf := f.nextReg(w1, tg, last, now, false)
 		stamp := max(now, last)
-		if nsrc != 0 && !ovf && n1 == want && n0&tsMask == stamp && n0>>48 == fp && n0&satBit == 0 && !hot(n1) {
-			e.log(stamp, t.q)
+		if nsrc != 0 && !ovf && n1 == want && n0&tsMask == stamp && n0>>48 == fp && n0&satBit == 0 && (labBuzz2 != 0 || !hot(n1)) {
+			e.log(stamp, t.q, f.horizon)
 			e.w0, e.w1 = n0, n1
 		} else {
 			*e = buzzEntry{}
 			t.dropped.Add(1)
+			t.dropCheck.Add(1)
 		}
 	}
 	return res, true
@@ -270,6 +298,9 @@ func (f *Filter) buzzInUse() int {
 	n := 0
 	for s := uint64(0); s < t.n; s++ {
 		mu := &t.mu[s%buzzStripes]
+		if labBuzz2 != 0 {
+			mu = &t.mu[s/buzzBlock%buzzStripes]
+		}
 		mu.Lock()
 		for i := range buzzWays {
 			if t.e[s*buzzWays+uint64(i)].id != 0 {

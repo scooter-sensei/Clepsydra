@@ -26,6 +26,7 @@ type buzzRow struct {
 	admitted                                [3]int // exact, base, buzz
 	falseDeny                               [2]int // base, buzz: refused while the key's own events in the window are under the limit
 	given, refused, dropped, decided, saved uint64
+	dropKind, dropWords, dropCheck          uint64
 	held                                    int
 	evictions, relocations                  uint64
 	bytesBase, bytesBuzz                    int
@@ -125,6 +126,7 @@ func buzzOffer(t *testing.T, capN, nkeys int, ru buzzRule, mult float64, horizon
 	if tb := fz.buzz.Load(); tb != nil {
 		row.given, row.refused, row.dropped = tb.given.Load(), tb.refused.Load(), tb.dropped.Load()
 		row.decided, row.saved = tb.decided.Load(), tb.saved.Load()
+		row.dropKind, row.dropWords, row.dropCheck = tb.dropKind.Load(), tb.dropWords.Load(), tb.dropCheck.Load()
 	}
 	if fb.buzz.Load() != nil {
 		t.Fatalf("the base arm's filter holds a buzz table")
@@ -138,10 +140,10 @@ func buzzOffer(t *testing.T, capN, nkeys int, ru buzzRule, mult float64, horizon
 func (row buzzRow) String() string {
 	ex := float64(row.admitted[0])
 	n := float64(row.events)
-	return fmt.Sprintf("requests %8d exact admits %8d | admitted/exact base %.3f buzz %.3f | false denials base %.4f buzz %.4f | entries given %6d refused %7d dropped %6d held %5d | decided by a log %8d, of which the register refused %7d",
+	return fmt.Sprintf("requests %8d exact admits %8d | admitted/exact base %.3f buzz %.3f | false denials base %.4f buzz %.4f | entries given %6d refused %7d dropped %6d (kind %d, words %d, check %d) held %5d | decided by a log %8d, of which the register refused %7d",
 		row.events, row.admitted[0], float64(row.admitted[1])/ex, float64(row.admitted[2])/ex,
 		float64(row.falseDeny[0])/n, float64(row.falseDeny[1])/n,
-		row.given, row.refused, row.dropped, row.held, row.decided, row.saved)
+		row.given, row.refused, row.dropped, row.dropKind, row.dropWords, row.dropCheck, row.held, row.decided, row.saved)
 }
 
 var buzzRules = []buzzRule{{1_000, 5}, {5_000, 10}, {10_000, 3}, {10_000, 5}, {30_000, 10}, {60_000, 6}, {60_000, 16}}
@@ -191,6 +193,9 @@ func TestLabBuzz(t *testing.T) {
 	scen("B", 12_800, 400, 20, 0, buzzRules, mults)
 	scen("C", 200_000, 400, 20, 0.1, buzzRules, mults)
 	scen("E", 200_000, 400, 20, 0, []buzzRule{{2_500, 20}, {5_000, 40}}, mults)
+	if only == "X" { // one rule of A, to look at a reading
+		scen("X", 200_000, 400, 20, 0, []buzzRule{{60_000, 6}, {1_000, 5}}, []float64{2})
+	}
 
 	if only == "" || only == "D" {
 		for _, c := range []struct {

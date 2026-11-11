@@ -20,6 +20,15 @@ var (
 	// labBuzz (TF_BUZZ), arm B12: TouchIfUnder gives a key an exact log of
 	// its admitted events on an uncertain refusal (buzz.go).
 	labBuzz = os.Getenv("TF_BUZZ") != ""
+	// labBuzz2 (TF_BUZZ=2), arm B12b: an entry answers for any register
+	// that is not full (B12: none with a bucket at 31), and a key has eight
+	// ways (B12: two).
+	labBuzz2 = func() int {
+		if os.Getenv("TF_BUZZ") == "2" {
+			return 1
+		}
+		return 0
+	}()
 	// labProbe (TF_EARPROBE): regEpoch counts its decodes, and those whose
 	// stored epoch is not its reference's (the register read at a lag).
 	labProbe            = os.Getenv("TF_EARPROBE") != ""

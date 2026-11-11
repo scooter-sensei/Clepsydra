@@ -51,6 +51,11 @@ const (
 	hotCount  = 1<<32 - 1
 	hotClosed = 1 << 32
 	hotGen    = 1 << 33
+	// B13b (TF_EAR=2): the word's top 4 bits hold the onset of bucket 0's
+	// first event, in sixteenths of its unit (the generation keeps 27 bits),
+	// so a reader takes it with the count and a snapshot carries it.
+	hotOnShift = 60
+	hotOnMask  = 15 << hotOnShift
 )
 
 // isHot reports whether word1 points at a hot entry instead of holding a
@@ -70,7 +75,6 @@ type hotTable struct {
 	full    atomic.Int64 // unit in which an allocation last found no entry
 	inUse   atomic.Int64
 	demoted atomic.Uint64
-	on      []atomic.Uint32 // B13b (TF_EAR=2): each entry's onset of bucket 0, read and written as its counters are
 }
 
 func (f *Filter) hotTable() *hotTable {
@@ -85,9 +89,6 @@ func (f *Filter) hotTable() *hotTable {
 	w := alignedWords((f.hotN + 1) * int(unsafe.Sizeof(hotEntry{})/8))
 	prefault(w)
 	t := &hotTable{e: unsafe.Slice((*hotEntry)(unsafe.Pointer(&w[0])), f.hotN+1), next: 1}
-	if labEar == 2 {
-		t.on = make([]atomic.Uint32, f.hotN+1)
-	}
 	t.full.Store(satNone)
 	f.hot.Store(t)
 	return t
@@ -107,7 +108,12 @@ func (e *hotEntry) lock() uint64 {
 }
 
 func (e *hotEntry) unlock(ver uint64) {
-	e.c0.Store(e.c0.Load()&^hotClosed + hotGen)
+	c := e.c0.Load()
+	if labEar == 2 {
+		e.c0.Store((c&^hotClosed+hotGen)&^hotOnMask | c&hotOnMask)
+	} else {
+		e.c0.Store(c&^hotClosed + hotGen)
+	}
 	e.ver.Store(ver + 1)
 }
 
@@ -125,7 +131,11 @@ type view struct {
 // version around the call.
 func (e *hotEntry) load() (v view) {
 	v.e, v.sat, v.hot = e.epoch.Load(), e.sat.Load(), true
-	v.c[0] = e.c0.Load() & hotCount
+	c0 := e.c0.Load()
+	v.c[0] = c0 & hotCount
+	if labEar == 2 {
+		v.on = c0 >> hotOnShift
+	}
 	for j := 1; j < nBuckets; j++ {
 		v.c[j] = uint64(e.c[j-1].Load())
 	}
@@ -140,7 +150,11 @@ func (e *hotEntry) store(v *view) {
 			v.c[j], v.sat = math.MaxUint32, max(v.sat, v.e)
 		}
 		if j == 0 {
-			e.c0.Store(e.c0.Load()&^hotCount | v.c[0])
+			c0 := e.c0.Load()&^hotCount | v.c[0]
+			if labEar == 2 {
+				c0 = c0&^hotOnMask | v.on<<hotOnShift
+			}
+			e.c0.Store(c0)
 		} else {
 			e.c[j-1].Store(uint32(v.c[j]))
 		}
@@ -156,9 +170,6 @@ func (t *hotTable) read(idx, id uint64) (view, bool) {
 		if v1 := e.ver.Load(); v1&1 == 0 {
 			owner := e.id.Load()
 			v := e.load()
-			if t.on != nil {
-				v.on = uint64(t.on[idx].Load())
-			}
 			if e.ver.Load() == v1 {
 				return v, owner == id
 			}
@@ -199,9 +210,6 @@ func (t *hotTable) add(f *Filter, idx, id, n uint64, u int64, on uint64, slot *u
 		}
 	}
 	v := e.load()
-	if t.on != nil {
-		v.on = uint64(t.on[idx].Load())
-	}
 	if u >= v.e {
 		if u > v.e {
 			v.on = on // these events start bucket 0
@@ -235,9 +243,6 @@ func (t *hotTable) add(f *Filter, idx, id, n uint64, u int64, on uint64, slot *u
 		}
 	}
 	e.store(&v)
-	if t.on != nil {
-		t.on[idx].Store(uint32(v.on))
-	}
 	e.unlock(ver)
 	return true
 }
@@ -316,9 +321,6 @@ func (f *Filter) hotAlloc(id uint64, v *view, now uint64) uint64 {
 	ver := e.lock()
 	e.id.Store(id)
 	e.store(v)
-	if t.on != nil {
-		t.on[idx].Store(uint32(v.on))
-	}
 	e.unlock(ver)
 	t.inUse.Add(1)
 	return idx

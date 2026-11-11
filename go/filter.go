@@ -583,7 +583,6 @@ func (f *Filter) Bytes() int {
 	}
 	if t := f.hot.Load(); t != nil {
 		n += len(t.e) * int(unsafe.Sizeof(hotEntry{}))
-		n += 4 * len(t.on) // B13b: a hot entry's onset
 	}
 	if t := f.buzz.Load(); t != nil {
 		n += len(t.e) * int(unsafe.Sizeof(buzzEntry{}))

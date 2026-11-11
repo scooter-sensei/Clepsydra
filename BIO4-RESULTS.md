@@ -217,3 +217,93 @@ Not read: a model of the slot protocol without the epoch
 at word0's unit); architectures without a 16-byte CAS beyond the tests under
 `TF_NOCAS2=1`; what the change does to the format (the vectors' counts, a
 snapshot version, a port without a 16-byte CAS).
+
+## Postulates, not run
+
+**B14 The evergreen: an overflow table with no sweep.** The overflow table
+is deciduous. Its entries carry a 2-bit slice, so an entry four slices old
+would read as new, and before the epoch moves every bucket is visited and
+its dead entries cleared: one call takes the whole table (3.4–6.8 ms on a
+1M-key filter, paper §8.2). Spreading that sweep over the adds (E36) keeps
+the visit and moves it: every add then loads four buckets that are not its
+own. An evergreen does neither. A needle carries its own age, and the tree
+drops its oldest cohort a little each year. A bucket's eight words use 63
+bits each; the eight spare bits can hold a stamp, the epoch (mod 256) at
+which the bucket was last cleaned. A reader decodes a bucket's slices
+against the bucket's stamp, not the table's epoch, and discards the dead by
+arithmetic, as the main table expires slots: it never needs the bucket
+clean. An add cleans and re-stamps the buckets it already loads, when their
+stamp is not the epoch's. Moving the epoch is then one store. What is left
+of the sweep is the cohort: a stamp is ambiguous after 256 slices (128
+horizons), so each move of the epoch re-stamps 1/128 of the buckets in turn.
+The stamp is spread over eight words, so a cleaner needs a count that
+readers check around their loads (a seqlock per stripe of buckets, written
+once per bucket per slice). Reading to take: the answers' digest under
+A14's floods equal to the base's; the largest call in cache lines (E51's
+counters: 42,872 for the sweep, 1,001 for E36), expected near the
+table's buckets over 128; the lines an add loads, no more than the base's.
+
+**B15 The reflex arc: a conditional touch decided at the slot.**
+`TouchIfUnder` is a decision sent to the brain and back: a count (a full
+lookup), then a touch (another), under one of 64 locks shared by every
+filter in the process, 1.48x a `TouchAndCount` (S81). A knee jerk is
+decided at the first synapse. B13a's hinge makes that possible for a key
+whose word1 is a register: read the two words, compute `Upper` from them,
+and commit the touch by one 16-byte CAS from the pair read; any other
+touch of the key changes a word and fails the CAS, so no two callers admit
+on the same count and no lock is needed. A hot key's commit is the CAS of
+its entry's bucket-0 word (its generation fails it across a change of
+unit). What stops a half-built version is that every state needs its own
+atomic commit: a key in the stash, in the wait room, or absent is decided
+under its claim stripe, and a path that keeps the lock for some states and
+drops it for others lets a locked caller's touch land after a lock-free
+caller's count. Reading to take: A45's three tests; `TouchIfUnder` from 12
+goroutines against the locked one.
+
+**B16 Disuse atrophy: idle hot entries given back.** A hot entry is handed
+back to a register only by its own key's touch, at the start of a unit
+(`demotable`). A heavy key that stops keeps 64 B until its newest event is a
+horizon old, though its counts would fit a register a few units after it
+stops; lab/bio3's model read 1,203 promotions refused with no attacker for
+that reason. Muscle that carries no load is resorbed by the body, not at the
+muscle's request. The reclaim scan (`reclaim`, run when an allocation finds
+no entry) can demote: an entry whose counts, advanced to now, fit a
+register is written back to its key's slot, found from the entry's identity
+(its primary line, fingerprint and tag), by the 16-byte CAS B13a's demotion
+uses. Reading to take: lab/bio3's S1 (1,000 heavy keys at a time living
+1–2 horizons) on the filter: promotions refused, and the share of heavy
+events counted whole.
+
+## B12b The buzz, with three faults of B12's entry mended
+
+Designed after B12's reading (`lab/b12-buzz.txt`; clauses 2, 3, 4, 5 and 6
+failed, clause 1 held everywhere), so this rule is written knowing it. The
+reading showed three faults in the entry as B12 built it, none in the idea:
+
+- **A bucket at 31 anywhere.** B12 trusted an entry only for a register
+  with no bucket at 31 (`hot`), meaning to exclude a register that can no
+  longer count. But the older buckets are wide and hold 31 events in the
+  ordinary course: a key admitted five times a second passes it in 12 s.
+  Every entry of the 1 s/5 rule was dropped at its first such admission
+  (400 of 400, all by the admission's check) and never given again. What
+  the trust rule needs is only that a counted event changes a word: a
+  register that is not full in every bucket, with the saturated bit clear.
+- **Steps read two horizons late.** A step repeats every 65,536 (two
+  horizons and a little). A ring of 16 holds 160 s of a 60 s/6 key's
+  events, so steps older than two horizons were read as new, and the log
+  refused where the register admitted: 0.798 of the exact log against the
+  base's 0.834. Events a horizon old must leave the ring when an event is
+  logged.
+- **Two ways.** With two ways a key, 9 of 400 contested keys in A and 109
+  of 1,000 in D found both taken by other contested keys and were refused
+  an entry for the whole run (D at load 1.00, 10 s/5, offered 2x: 0.948 of
+  the exact log, under clause 6's 0.95 by the keys that had no entry).
+
+**B12b** (`TF_BUZZ=2`): the entry is trusted for any register that is not
+full; an event a horizon old leaves the ring at the next admission; a key
+has eight ways (a block of four sets of two, under one lock). Everything
+else as B12.
+
+**Rule (written after B12's reading, before B12b's).** B12's clauses 1–8,
+unchanged, on the same scenarios. Reported beside them: the entries dropped
+by cause.

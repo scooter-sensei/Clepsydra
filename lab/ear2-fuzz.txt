@@ -1,0 +1,5 @@
+=== RUN   TestFuzzUpper
+    fuzz_test.go:84: 115 cases from seed 1 in 23s (5.8 M ops/s): 135857873 ops, 35277647 answers checked (3903253 Saturated, 48876 low behind a live floor, 42962 low after a loss with the overflow off, 0 off for a key whose identity another shares); cases with ConstantTime 29, Background 23, no stash 14, no overflow 9, small overflow 33, no hot entries 16, few hot entries 36; evictions 10136207, folded 9074388, promoted 490621, waited 4541913
+--- PASS: TestFuzzUpper (23.36s)
+PASS
+ok  	github.com/scooter-sensei/clepsydra/go	23.368s

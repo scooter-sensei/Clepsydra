@@ -1,0 +1,30 @@
+=== RUN   TestLabBuzzConcurrent
+    lab_buzz_test.go:300: concurrent keys   1 1s/5: admitted 127 (0.85 of limit x windows x keys), positions 127, over the limit 0; entries given 1 dropped 0, decided by a log 290, of which the register refused 109
+    lab_buzz_test.go:300: concurrent keys 200 1s/5: admitted 25718 (0.86 of limit x windows x keys), positions 25718, over the limit 0; entries given 200 dropped 0, decided by a log 56053, of which the register refused 22911
+    lab_buzz_test.go:300: concurrent keys   1 5s/10: admitted 52 (0.87 of limit x windows x keys), positions 52, over the limit 0; entries given 1 dropped 0, decided by a log 92, of which the register refused 29
+    lab_buzz_test.go:300: concurrent keys 200 5s/10: admitted 10118 (0.84 of limit x windows x keys), positions 10118, over the limit 0; entries given 200 dropped 0, decided by a log 15800, of which the register refused 5654
+    lab_buzz_test.go:300: concurrent keys   1 10s/5: admitted 11 (0.73 of limit x windows x keys), positions 11, over the limit 0; entries given 1 dropped 0, decided by a log 10, of which the register refused 0
+    lab_buzz_test.go:300: concurrent keys 200 10s/5: admitted 2333 (0.78 of limit x windows x keys), positions 2333, over the limit 0; entries given 200 dropped 0, decided by a log 1761, of which the register refused 302
+--- PASS: TestLabBuzzConcurrent (5.79s)
+=== RUN   TestTouchIfBurst
+    touchif_test.go:46: burst keys    1 limit   10: admitted per key min 10 max 10; evictions 0, promoted 0
+    touchif_test.go:46: burst keys    1 limit  100: admitted per key min 100 max 100; evictions 0, promoted 1
+    touchif_test.go:46: burst keys    1 limit 1000: admitted per key min 1000 max 1000; evictions 0, promoted 1
+    touchif_test.go:46: burst keys 1000 limit   10: admitted per key min 10 max 10; evictions 0, promoted 0
+    touchif_test.go:46: burst keys 1000 limit  100: admitted per key min 100 max 100; evictions 0, promoted 1000
+    touchif_test.go:46: burst keys 1000 limit 1000: admitted per key min 1000 max 1000; evictions 0, promoted 1000
+--- PASS: TestTouchIfBurst (3.00s)
+=== RUN   TestTouchIfSustained
+    touchif_test.go:134: sustained keys    1 W=1s limit 100: positions 1213, over the limit 0, mean admitted per window 64.7 (min 1); evictions 0, saturated answers 0
+    touchif_test.go:134: sustained keys 1000 W=1s limit 100: positions 875427, over the limit 0, mean admitted per window 29.8 (min 1); evictions 0, saturated answers 0
+    touchif_test.go:134: sustained keys    1 W=5s limit 500: positions 1504, over the limit 0, mean admitted per window 266.0 (min 1); evictions 0, saturated answers 0
+    touchif_test.go:134: sustained keys 1000 W=5s limit 500: positions 959999, over the limit 0, mean admitted per window 147.7 (min 1); evictions 0, saturated answers 0
+--- PASS: TestTouchIfSustained (26.16s)
+=== RUN   TestTouchIfVelocity
+    touchif_test.go:187: velocity W=1s limit 5: requests 1305412, agreement with exact 0.9804 (exact admits 891508, both 870386); admitted at/over own limit 0; refused under own limit 34447, of which Upper > truth 34447
+    touchif_test.go:187: velocity W=5s limit 20: requests 1305412, agreement with exact 0.7147 (exact admits 979933, both 680213); admitted at/over own limit 0; refused under own limit 507132, of which Upper > truth 507132
+--- PASS: TestTouchIfVelocity (26.60s)
+=== RUN   TestTouchIfUnderLostHistory
+--- PASS: TestTouchIfUnderLostHistory (0.00s)
+PASS
+ok  	github.com/scooter-sensei/clepsydra/go	62.616s

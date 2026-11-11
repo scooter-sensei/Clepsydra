@@ -3,5 +3,5 @@ upper bound: 18382 queries, 0 Saturated, 0 unflagged with Upper < exact; unflagg
 --- FAIL: TestHotDemotion (0.00s)
     hot_test.go:117: trickle: demoted 0, in use 1
 FAIL
-FAIL	github.com/scooter-sensei/clepsydra/go	27.018s
+FAIL	github.com/scooter-sensei/clepsydra/go	26.756s
 FAIL

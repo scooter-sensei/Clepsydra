@@ -1,0 +1,5 @@
+=== RUN   TestStressSoak
+    soak_test.go:158: 24 workers, 1m0s: 270837288 ops, 81258855 counts checked (31596908 Saturated, 0 low behind a live bucket floor); evictions 25460543, restored 1323980, lost 0, promoted 246624, hot refused 8033594
+--- PASS: TestStressSoak (60.01s)
+PASS
+ok  	github.com/scooter-sensei/clepsydra/go	60.024s

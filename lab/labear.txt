@@ -1,0 +1,41 @@
+=== RUN   TestLabEar
+    lab_ear_test.go:48: lag TF_EAR=0 churn load 1.15: 1115315 touches, 1186057 decodes, 172374 at a lag (evictions 4577, relocations 932499)
+    lab_ear_test.go:56: lag TF_EAR=0 velocity workload: 1305412 touches, 1543043 decodes, 122635 at a lag (promoted 526, demoted 249)
+    lab_ear_test.go:48: lag TF_EAR=1 churn load 1.15: 1115315 touches, 819216 decodes, 0 at a lag (evictions 4577, relocations 932499)
+    lab_ear_test.go:56: lag TF_EAR=1 velocity workload: 1305412 touches, 1416699 decodes, 0 at a lag (promoted 526, demoted 249)
+    lab_ear_test.go:85: TF_EAR=0: promoted 526, demoted 249, hot refused 0; digest of every answer's Seen, Upper and Saturated 35662246b827b0e7
+    lab_ear_test.go:85: TF_EAR=1: promoted 526, demoted 249, hot refused 0; digest of every answer's Seen, Upper and Saturated 35662246b827b0e7
+    lab_ear_test.go:85: TF_EAR=2: promoted 526, demoted 249, hot refused 0; digest of every answer's Seen, Upper and Saturated 35662246b827b0e7
+    lab_ear_test.go:96: velocity steady  TF_EAR=0 by window 1,5,15,30,60 s: 0.2150 0.0620 0.0399 0.0277 0.0139  mean 0.0717
+    lab_ear_test.go:96: velocity steady  TF_EAR=1 by window 1,5,15,30,60 s: 0.2150 0.0620 0.0399 0.0277 0.0139  mean 0.0717
+    lab_ear_test.go:96: velocity steady  TF_EAR=2 by window 1,5,15,30,60 s: 0.2011 0.0620 0.0399 0.0277 0.0139  mean 0.0689
+    lab_ear_test.go:96: velocity bursts  TF_EAR=0 by window 1,5,15,30,60 s: 0.4258 0.1229 0.1070 0.1126 0.0696  mean 0.1676
+    lab_ear_test.go:96: velocity bursts  TF_EAR=1 by window 1,5,15,30,60 s: 0.4258 0.1229 0.1070 0.1126 0.0696  mean 0.1676
+    lab_ear_test.go:96: velocity bursts  TF_EAR=2 by window 1,5,15,30,60 s: 0.0868 0.0638 0.1007 0.1117 0.0696  mean 0.0865
+    lab_ear_test.go:96: velocity ramp    TF_EAR=0 by window 1,5,15,30,60 s: 0.1740 0.0451 0.0267 0.0190 0.0092  mean 0.0548
+    lab_ear_test.go:96: velocity ramp    TF_EAR=1 by window 1,5,15,30,60 s: 0.1740 0.0451 0.0267 0.0190 0.0092  mean 0.0548
+    lab_ear_test.go:96: velocity ramp    TF_EAR=2 by window 1,5,15,30,60 s: 0.1652 0.0451 0.0267 0.0190 0.0092  mean 0.0530
+    lab_ear_test.go:96: velocity sparse  TF_EAR=0 by window 1,5,15,30,60 s: 0.0187 0.0220 0.0543 0.0747 0.0605  mean 0.0460
+    lab_ear_test.go:96: velocity sparse  TF_EAR=1 by window 1,5,15,30,60 s: 0.0187 0.0220 0.0543 0.0747 0.0605  mean 0.0460
+    lab_ear_test.go:96: velocity sparse  TF_EAR=2 by window 1,5,15,30,60 s: 0.0166 0.0211 0.0540 0.0747 0.0605  mean 0.0454
+    lab_ear_test.go:96: velocity on/off  TF_EAR=0 by window 1,5,15,30,60 s: 0.1998 0.0450 0.1003 0.0877 0.0438  mean 0.0953
+    lab_ear_test.go:96: velocity on/off  TF_EAR=1 by window 1,5,15,30,60 s: 0.1998 0.0450 0.1003 0.0877 0.0438  mean 0.0953
+    lab_ear_test.go:96: velocity on/off  TF_EAR=2 by window 1,5,15,30,60 s: 0.1852 0.0432 0.1003 0.0877 0.0438  mean 0.0921
+    lab_ear_test.go:96: velocity all     TF_EAR=0 by window 1,5,15,30,60 s: 0.2138 0.0567 0.0513 0.0436 0.0240  mean 0.0779
+    lab_ear_test.go:96: velocity all     TF_EAR=1 by window 1,5,15,30,60 s: 0.2138 0.0567 0.0513 0.0436 0.0240  mean 0.0779
+    lab_ear_test.go:96: velocity all     TF_EAR=2 by window 1,5,15,30,60 s: 0.1671 0.0503 0.0506 0.0435 0.0239  mean 0.0671
+    lab_ear_test.go:122: strict limiter 1s/5: admitted 569035 569035 569035, digests ba00e642c4c2c5a4 ba00e642c4c2c5a4 ba00e642c4c2c5a4
+    lab_ear_test.go:122: strict limiter 5s/20: admitted 752886 752886 752886, digests 6e40e61cac2e5037 6e40e61cac2e5037 6e40e61cac2e5037
+    lab_ear_test.go:181: timing sparse base               ns/touch 181.8 185.0 187.9 (median 1.00 of the base's)
+    lab_ear_test.go:181: timing sparse TF_EAR=1           ns/touch 190.7 194.0 217.3 (median 1.05 of the base's)
+    lab_ear_test.go:181: timing sparse TF_EAR=2           ns/touch 191.9 194.1 207.0 (median 1.05 of the base's)
+    lab_ear_test.go:181: timing sparse base, no CAS2      ns/touch 189.1 196.8 204.6 (median 1.06 of the base's)
+    lab_ear_test.go:181: timing sparse TF_EAR=1, no CAS2  ns/touch 211.2 216.5 220.4 (median 1.17 of the base's)
+    lab_ear_test.go:181: timing dense  base               ns/touch 127.8 133.4 134.4 (median 1.00 of the base's)
+    lab_ear_test.go:181: timing dense  TF_EAR=1           ns/touch 128.6 132.5 144.2 (median 0.99 of the base's)
+    lab_ear_test.go:181: timing dense  TF_EAR=2           ns/touch 130.4 138.1 149.5 (median 1.04 of the base's)
+    lab_ear_test.go:181: timing dense  base, no CAS2      ns/touch 126.3 128.2 128.5 (median 0.96 of the base's)
+    lab_ear_test.go:181: timing dense  TF_EAR=1, no CAS2  ns/touch 126.4 132.6 132.7 (median 0.99 of the base's)
+--- PASS: TestLabEar (21.24s)
+PASS
+ok  	github.com/scooter-sensei/clepsydra/go	21.246s

@@ -15,11 +15,6 @@ upper bound: 18382 queries, 0 Saturated, 0 unflagged with Upper < exact; unflagg
         conformance_test.go:313: op 383 {Op:touch Key:hot WindowMs:1000 NowMs:4342 Want:{Seen:true Count:6 Upper:11 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:7 Upper:11 Saturated:false Restored:false Degraded:false}
         conformance_test.go:313: op 384 {Op:touch Key:hot WindowMs:1000 NowMs:4617 Want:{Seen:true Count:6 Upper:12 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:7 Upper:12 Saturated:false Restored:false Degraded:false}
         conformance_test.go:318: ... 24 ops differ in all
---- FAIL: TestSnapshot (3.80s)
-    snapshot_test.go:69: answers 1545412 / 1545412, differing 1 (first at 609075); end: evictions 645482 / 645482, folded 20958 / 20958, promoted 136 / 136, floored 0 / 0
-    snapshot_test.go:71: snapshot 17456 bytes, Bytes() 17032 at the snapshot (2.489%)
-    snapshot_test.go:73: a restore changed answers
-    snapshot_test.go:91: clock: old 70, restored 20579 (+20509 ticks, want >= 20000)
 FAIL
-FAIL	github.com/scooter-sensei/clepsydra/go	26.924s
+FAIL	github.com/scooter-sensei/clepsydra/go	26.569s
 FAIL

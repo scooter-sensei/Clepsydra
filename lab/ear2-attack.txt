@@ -1,0 +1,61 @@
+=== RUN   TestAttackForgedIdentity
+    attack_test.go:72: victim never touched; attacker sent 4 forged ids x 25: unkeyed reads 100 (seen true), keyed reads 0 (seen false)
+--- PASS: TestAttackForgedIdentity (0.00s)
+=== RUN   TestAttackStripeFlood
+    attack_test.go:93: 4096 crafted ids hit 1 stripe(s) unkeyed, 256 keyed
+--- PASS: TestAttackStripeFlood (0.00s)
+=== RUN   TestAttackEvictionReset
+    attack_test.go:153: unkeyed targeted, stash false  attacker events     168; offender returns: count  1 upper   1 (true 21) seen false restored false degraded true ; evictions 3 folded 0 lost 3
+    attack_test.go:153: unkeyed targeted, stash true   attacker events     168; offender returns: count 21 upper  21 (true 21) seen true  restored true  degraded false; evictions 2 folded 0 lost 0
+    attack_test.go:153: keyed spray, no stash/sketch   attacker events   87045; offender returns: count  1 upper   1 (true 21) seen false restored false degraded true ; evictions 3424 folded 0 lost 3424
+    attack_test.go:153: keyed spray, stash only        attacker events  102753; offender returns: count  1 upper   1 (true 21) seen false restored false degraded true ; evictions 4172 folded 0 lost 3868
+    attack_test.go:153: keyed spray, stash + sketch    attacker events  102753; offender returns: count 21 upper  21 (true 21) seen true  restored false degraded true ; evictions 4172 folded 209 lost 0
+    attack_test.go:198: keyed hashing raises the cost of evicting a 20-event key from 168 to 102753 attacker events (612x; table 4818 slots)
+--- PASS: TestAttackEvictionReset (0.06s)
+=== RUN   TestAttackFloodCollateral
+    attack_test.go:270: sketch false flood  1x slots x 21 ( 101220 events): offenders Upper<true 100/200, Count low 100/200 (mean shortfall 20.0); new keys Degraded 100.0% Seen  0.00% mean Upper    0.0, denied by a strict limit of 20: 100.0%; folded 0 shed 0 lost 3993
+    attack_test.go:270: sketch false flood  2x slots x 21 ( 202440 events): offenders Upper<true 200/200, Count low 200/200 (mean shortfall 20.0); new keys Degraded 100.0% Seen  0.00% mean Upper    0.0, denied by a strict limit of 20: 100.0%; folded 0 shed 0 lost 8813
+    attack_test.go:270: sketch false flood  3x slots x 21 ( 303660 events): offenders Upper<true 200/200, Count low 200/200 (mean shortfall 20.0); new keys Degraded 100.0% Seen  0.00% mean Upper    0.0, denied by a strict limit of 20: 100.0%; folded 0 shed 0 lost 13633
+    attack_test.go:270: sketch false flood  4x slots x 21 ( 404880 events): offenders Upper<true 200/200, Count low 200/200 (mean shortfall 20.0); new keys Degraded 100.0% Seen  0.00% mean Upper    0.0, denied by a strict limit of 20: 100.0%; folded 0 shed 0 lost 18453
+    attack_test.go:270: sketch false flood  8x slots x 21 ( 809760 events): offenders Upper<true 200/200, Count low 200/200 (mean shortfall 20.0); new keys Degraded 100.0% Seen  0.00% mean Upper    0.0, denied by a strict limit of 20: 100.0%; folded 0 shed 0 lost 37733
+    attack_test.go:270: sketch false flood 16x slots x 21 (1619520 events): offenders Upper<true 200/200, Count low 200/200 (mean shortfall 20.0); new keys Degraded 100.0% Seen  0.00% mean Upper    0.0, denied by a strict limit of 20: 100.0%; folded 0 shed 0 lost 76293
+    attack_test.go:270: sketch false flood 16x slots x  1 (  77120 events): offenders Upper<true 0/200, Count low   0/200 (mean shortfall  0.0); new keys Degraded 100.0% Seen  0.00% mean Upper    0.0, denied by a strict limit of 20: 100.0%; folded 0 shed 0 lost 76293
+    attack_test.go:270: sketch true  flood  1x slots x 21 ( 101220 events): offenders Upper<true 0/200, Count low   0/200 (mean shortfall  0.0); new keys Degraded   0.0% Seen  0.01% mean Upper    0.0, denied by a strict limit of 20:   0.0%; folded 279 shed 3714 lost 0
+    attack_test.go:270: sketch true  flood  2x slots x 21 ( 202440 events): offenders Upper<true 0/200, Count low   0/200 (mean shortfall  0.0); new keys Degraded   0.1% Seen  0.12% mean Upper    0.0, denied by a strict limit of 20:   0.1%; folded 4716 shed 4097 lost 0
+    attack_test.go:270: sketch true  flood  3x slots x 21 ( 303660 events): offenders Upper<true 0/200, Count low   0/200 (mean shortfall  0.0); new keys Degraded   0.2% Seen  0.17% mean Upper    0.0, denied by a strict limit of 20:   0.2%; folded 9536 shed 4097 lost 0
+    attack_test.go:270: sketch true  flood  4x slots x 21 ( 404880 events): offenders Upper<true 0/200, Count low   0/200 (mean shortfall  0.0); new keys Degraded   0.3% Seen  0.29% mean Upper    0.1, denied by a strict limit of 20:   0.3%; folded 14356 shed 4097 lost 0
+    attack_test.go:270: sketch true  flood  8x slots x 21 ( 809760 events): offenders Upper<true 0/200, Count low 199/200 (mean shortfall 20.0); new keys Degraded   0.2% Seen  0.25% mean Upper   37.7, denied by a strict limit of 20:  99.0%; folded 33636 shed 4097 lost 0
+    attack_test.go:270: sketch true  flood 16x slots x 21 (1619520 events): offenders Upper<true 0/200, Count low 197/200 (mean shortfall 20.0); new keys Degraded   0.3% Seen  0.34% mean Upper   40.6, denied by a strict limit of 20:  99.8%; folded 72196 shed 4097 lost 0
+    attack_test.go:270: sketch true  flood 16x slots x  1 (  77120 events): offenders Upper<true 0/200, Count low   0/200 (mean shortfall  0.0); new keys Degraded   0.0% Seen  0.00% mean Upper    0.0, denied by a strict limit of 20:   0.0%; folded 0 shed 76293 lost 0
+--- PASS: TestAttackFloodCollateral (1.78s)
+=== RUN   TestAttackHeavyHitter
+    attack_test.go:341: burst false    1 ev/s:    78 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 0
+    attack_test.go:341: burst false    5 ev/s:   342 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 1
+    attack_test.go:341: burst false   12 ev/s:   832 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 4
+    attack_test.go:341: burst false   13 ev/s:   865 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 3
+    attack_test.go:341: burst false   20 ev/s:  1367 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 4
+    attack_test.go:341: burst false   31 ev/s:  1946 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 3
+    attack_test.go:341: burst false   50 ev/s:  3468 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 3
+    attack_test.go:341: burst false  100 ev/s:  6973 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 1
+    attack_test.go:341: burst false  500 ev/s: 33432 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 0
+    attack_test.go:341: burst true     1 ev/s:    57 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 2
+    attack_test.go:341: burst true     5 ev/s:   180 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 14
+    attack_test.go:341: burst true    12 ev/s:   401 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 25
+    attack_test.go:341: burst true    13 ev/s:   445 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 19
+    attack_test.go:341: burst true    20 ev/s:   708 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 20
+    attack_test.go:341: burst true    31 ev/s:  1060 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 45
+    attack_test.go:341: burst true    50 ev/s:  1804 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 43
+    attack_test.go:341: burst true   100 ev/s:  3423 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 52
+    attack_test.go:341: burst true   500 ev/s: 16938 queries,   0.0% Saturated; unflagged: Upper < exact 0, Count >10% low 60
+heavy hitter: 74319 queries, 0 Saturated, 0 unflagged with Upper < exact, 299 unflagged with Count >10% low
+--- PASS: TestAttackHeavyHitter (3.02s)
+=== RUN   TestUpperBoundRandom
+upper bound: 187219 queries, 0 Saturated, 0 unflagged with Upper < exact; unflagged Upper exceeds exact by 17.3% of events
+--- PASS: TestUpperBoundRandom (0.96s)
+=== RUN   TestHeavyHitterSpill
+--- PASS: TestHeavyHitterSpill (0.00s)
+=== RUN   TestSprayCannotEvictRepeatOffender
+    filter_test.go:334: evictions during spray: 188282
+--- PASS: TestSprayCannotEvictRepeatOffender (0.19s)
+PASS
+ok  	github.com/scooter-sensei/clepsydra/go	6.006s

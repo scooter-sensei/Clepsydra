@@ -307,3 +307,179 @@ else as B12.
 **Rule (written after B12's reading, before B12b's).** B12's clauses 1–8,
 unchanged, on the same scenarios. Reported beside them: the entries dropped
 by cause.
+
+## Readings
+
+### B12 the feeding buzz: fails its rule (clauses 2, 3, 4, 5 and 6)
+
+`TF_LAB=1 go test -run TestLabBuzz -v` (`lab/b12-buzz.txt`), at 5c2690c.
+Admitted, as a share of what the exact log admits, offered 2x the limit;
+false denials as a share of requests, offered 0.8x:
+
+| rule | A base | A buzz | A false denials, base | buzz | B base | B buzz | C base | C buzz |
+|---|---|---|---|---|---|---|---|---|
+| 1 s/5 | 0.507 | 0.513 | 0.4936 | 0.4857 | 0.507 | 0.510 | 0.441 | 0.444 |
+| 5 s/10 | 0.594 | 0.710 | 0.3582 | 0.1418 | 0.594 | 0.683 | 0.571 | 0.618 |
+| 10 s/3 | 0.786 | 0.993 | 0.2328 | 0.0138 | 0.786 | 0.847 | 0.753 | 0.873 |
+| 10 s/5 | 0.681 | 0.989 | 0.3146 | 0.0121 | 0.681 | 0.772 | 0.657 | 0.779 |
+| 30 s/10 | 0.776 | 0.983 | 0.2549 | 0.0194 | 0.776 | 0.837 | 0.741 | 0.757 |
+| 60 s/6 | 0.834 | 0.798 | 0.1558 | 0.2130 | 0.834 | 0.820 | 0.813 | 0.844 |
+| 60 s/16 | 0.787 | 0.983 | 0.1587 | 0.0216 | 0.787 | 0.844 | 0.776 | 0.783 |
+
+D (1,000 contested keys beside the churn stream; the same figures at loads
+1.00 and 1.15): 1 s/5 0.507 → 0.535, 10 s/5 0.684 → 0.948, offered 2x.
+
+1. Holds: no arm admitted a request with the limit already in its window,
+   in any row of A to E, nor from 8 goroutines (`TestLabBuzzConcurrent`: 0
+   window positions over the limit).
+2. Fails for 1 s/5, 5 s/10 and 60 s/6 (0.513, 0.710, 0.798; 0.97 asked).
+3. Fails for the same three (60 s/6 has more false denials than the base).
+4. Fails for 60 s/6 (0.820 against 0.834).
+5. Holds at 2x in every row; at 0.8x 60 s/6 reads 0.892 against 0.908.
+6. Fails: 0.948 and 0.535 at load 1.00 (0.95 asked).
+7. Not read (the arm failed before it).
+8. Holds: no table after 10,000 keys were each refused with certainty;
+   0.588 B per key of Capacity once allocated.
+
+No row is void (the base's best at 2x is 0.834). E, limits past the log:
+the buzz is the base to the request (no entry is given past a limit of 16).
+The causes are B12b's three faults, above: where none of them bites (10 s/3,
+10 s/5, 30 s/10, 60 s/16 in A) the buzz admits 0.983–0.993 of the exact log
+and its false denials fall from 16–31% of requests to 1.2–2.2%.
+
+### B12b the buzz, mended: holds its rule, worth building
+
+`TF_BUZZ=2 TF_LAB=1 go test -run TestLabBuzz -v` (`lab/b12b-buzz.txt`). The
+rule's text was in the tree before the run, but the commit that carries it
+(b60763d) was made after: the commit step failed on a path and was not
+checked before the run started. The text was not changed in between.
+
+Admitted, as a share of what the exact log admits, offered 2x; false
+denials as a share of requests, offered 0.8x:
+
+| rule | A base | A buzz | A false denials, base | buzz | B base | B buzz | C base | C buzz |
+|---|---|---|---|---|---|---|---|---|
+| 1 s/5 | 0.507 | 0.999 | 0.4936 | 0.0014 | 0.507 | 0.645 | 0.441 | 0.638 |
+| 5 s/10 | 0.594 | 0.997 | 0.3582 | 0.0029 | 0.594 | 0.707 | 0.571 | 0.631 |
+| 10 s/3 | 0.786 | 0.997 | 0.2328 | 0.0052 | 0.786 | 0.845 | 0.753 | 0.875 |
+| 10 s/5 | 0.681 | 0.996 | 0.3146 | 0.0052 | 0.681 | 0.770 | 0.657 | 0.781 |
+| 30 s/10 | 0.776 | 0.988 | 0.2549 | 0.0134 | 0.776 | 0.835 | 0.741 | 0.758 |
+| 60 s/6 | 0.834 | 0.989 | 0.1558 | 0.0336 | 0.834 | 0.877 | 0.813 | 0.857 |
+| 60 s/16 | 0.787 | 0.988 | 0.1587 | 0.0170 | 0.787 | 0.843 | 0.776 | 0.783 |
+
+| D | load | offered | base | buzz | false denials, base | buzz |
+|---|---|---|---|---|---|---|
+| 1 s/5 | 1.00 and 1.15 | 0.8x | 0.598 | 0.990 | 0.4929 | 0.0123 |
+| 1 s/5 | 1.00 and 1.15 | 2x | 0.507 | 0.989 | 0.6627 | 0.0157 |
+| 10 s/5 | 1.00 and 1.15 | 0.8x | 0.805 | 0.980 | 0.3060 | 0.0301 |
+| 10 s/5 | 1.00 and 1.15 | 2x | 0.684 | 0.975 | 0.6313 | 0.0410 |
+
+1. Holds: no admission with the limit already in the window, in any row;
+   from 8 goroutines, 0 window positions over the limit in six runs, and
+   the same under the race detector.
+2. Holds: 0.988–0.999 of the exact log in A at 2x, every rule (0.97 asked).
+3. Holds: the false denials at 0.8x are 0.3% to 22% of the base's (a
+   quarter allowed; the nearest is 60 s/6, 0.0336 against 0.1558).
+4. Holds: with 3.6 contested keys an entry the buzz admits more than the
+   base in every row (0.645–0.877 against 0.507–0.834); the 112 keys that
+   hold entries read as A, the rest as the base.
+5. Holds: with one request in ten a plain touch the buzz admits more than
+   the base in every row, by less than in A (0.638–0.875 against
+   0.441–0.813): each plain touch drops the key's entry (the words
+   changed: 8,058 to 419,512 drops a row, all by the words), and the next
+   uncertain refusal gives one back, good a window later.
+6. Holds: 0.989 and 0.975 at load 1.00 (0.95 asked); at load 1.15 the same
+   figures, above the base's. The churn's 13,000 evictions took no
+   contested key (their keys are the heaviest in their lines) and its
+   980,000 relocations dropped no entry (the displaced bit is left out of
+   the comparison). 16 of the 1,000 keys had no way free.
+7. Holds: `go test -short` passes with `TF_BUZZ=2`, plain and with
+   `TF_BG=1`; the `TouchIf` tests and `TestLabBuzzConcurrent` pass under
+   the race detector.
+8. Holds: no table after 10,000 keys were each refused with certainty;
+   0.586 B per key of Capacity once allocated.
+
+No row is void. In 60 s/6 entries are still dropped (57–333 a row, by
+kind): a key refused for a whole horizon has expired when it is next
+admitted, and starts afresh as it does today.
+
+What the arm is and is not. It makes a strict limit of 16 or less exact to a
+step (1.8 ms at a 60 s horizon) for the keys that hold an entry, on any
+window, at 0.59 B per key once a refusal has been uncertain, with the
+register, the hit path and every other caller as they are. It does nothing
+past a limit of 16 (E), nothing for `Count`, and little for a key that is
+also touched outside `TouchIfUnder`. Not read: speed; the eight ways are
+sixteen lines scanned under a lock on every conditional touch once the table
+exists, where a tag per way in one line would do; a contest for entries when
+contested keys outnumber them (B: first come, first served); `Resizable`; a
+model of the trust rule.
+
+### B13a the register follows its last touch: sound by its rule
+
+`lab/ear1-*.txt`, `lab/labear.txt`.
+
+1. Holds: `tfbench -exact` is byte-identical to `verify/expected/exact.txt`;
+   `TestConformance` passes; `go test -short` passes plain, with `TF_BG=1`
+   and with `TF_CT=1`, and under the race detector. With `TF_NOCAS2=1` one
+   test fails, the one the rule names: `TestHotDemotion` (the arm does not
+   demote without a 16-byte CAS).
+2. Holds:
+
+   | stream | touches | decodes at a lag, base | `TF_EAR=1` |
+   |---|---|---|---|
+   | churn, load 1.15 | 1,115,315 | 172,374 | 0 |
+   | velocity workload | 1,305,412 | 122,635 | 0 |
+
+   Evictions, relocations, promotions and demotions are the base's to the
+   unit (4,577 and 932,499; 526 and 249). Today the epoch is consulted for
+   9–15% of touches; with the one CAS at every unit change, never.
+3. Holds: the soak (24 workers, 60 s, 266 M operations, 79.9 M counts
+   checked) reads no low answer; the concurrent fuzzer (5 minutes, 1,175
+   cases, 777 M operations, 201 M answers checked) fails no case.
+4. Holds, indicative only: a touch that starts a new unit reads 194.0 ns
+   against 185.0 (1.05; 1.10 allowed), a touch inside a unit 0.99. Without
+   a 16-byte CAS, where every unit change holds the slot, 216.5 against
+   196.8 for the base in that mode (1.10).
+
+### B13b the freed bits as the newest bucket's onset: holds its rule, worth building
+
+`lab/ear2-*.txt`, `lab/labear.txt`.
+
+5. Holds. The scorecard's velocity error, on the filter:
+
+   | | 1 s | 5 s | 15 s | 30 s | 60 s | mean |
+   |---|---|---|---|---|---|---|
+   | base (and `TF_EAR=1`) | 0.2138 | 0.0567 | 0.0513 | 0.0436 | 0.0240 | 0.0779 |
+   | `TF_EAR=2` | 0.1671 | 0.0503 | 0.0506 | 0.0435 | 0.0239 | 0.0671 |
+
+   No window is above the base's, and each is D19's model of the onset to
+   the fourth decimal. By shape (mean of windows): bursts 0.1676 → 0.0865
+   (1 s 0.4258 → 0.0868), on/off 0.0953 → 0.0921, steady 0.0717 → 0.0689,
+   ramp 0.0548 → 0.0530, sparse 0.0460 → 0.0454. `tfbench -exact`'s burst
+   lines, a burst of n touches read in a 1 s window, go from a spread
+   (10 read as 5–10, 2,000 as 915–2,000) to the count itself (min = max)
+   for every n from 10 to 2,000.
+6. Holds: the digest of `Seen`, `Upper` and `Saturated` over the workload's
+   1.2 M answers is the base's in all three modes, and the strict limiter's
+   decisions are the base's request for request (1 s/5: 569,035 admitted;
+   5 s/20: 752,886).
+7. Holds: with `TF_EAR=2` the short suite fails one test, plain, with
+   `TF_BG=1` and with `TF_CT=1`: `TestConformance`, whose vectors pin a
+   `Count` on a window that cuts the newest bucket (32 operations of two
+   vectors, each reading 1 higher and within `Upper`). The attack tests
+   pass, the single-owner fuzzer passes (1.36e8 operations, 35.3 M answers
+   checked), the soak reads no low answer (271 M operations) and the
+   concurrent fuzzer fails no case (5 minutes, 1,121 cases, 746 M
+   operations). A first build kept a hot entry's onset in an array beside
+   the table; `TestSnapshot` caught it (1 answer of 1,545,412 changed by a
+   restore), and the onset moved into the top 4 bits of the entry's
+   bucket-0 word, which a snapshot carries.
+
+What it costs: a 16-byte CAS, or a hold, at every unit change (clause 4);
+no demotion without a 16-byte CAS; a format change (the vectors' counts, a
+snapshot of one mode read by the other, and for a port the choice between a
+16-byte CAS and a hold on every touch that starts a unit). The memory is
+unchanged: 18.8 B per key. It is the largest step toward target 7 on
+record that costs no bits (0.0779 → 0.0671; E48's 14 freed bits read
+0.0637), and the two stack. Not read, as the rule says: a model of the
+slot protocol without the epoch.

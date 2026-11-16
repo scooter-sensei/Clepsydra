@@ -80,10 +80,10 @@ func (z *Resizable) settle(now uint64) {
 func (z *Resizable) move(h, now uint64) {
 	fp, tg := fingerprint(h), tag(h)
 	f, o := z.cur, z.old
-	if i, _, _ := f.lookupStable(h, fp, tg, false); i >= 0 {
+	if i, _, _ := f.lookupStable(h, fp, tg, now, false); i >= 0 {
 		return
 	}
-	i, w0, w1 := o.lookupStable(h, fp, tg, false)
+	i, w0, w1 := o.lookupStable(h, fp, tg, now, false)
 	if i < 0 || w1>>tagShift == tagBusy || isHot(w1) || age(now, lastOf(w0, now)) > o.horizon {
 		return
 	}

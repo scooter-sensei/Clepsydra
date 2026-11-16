@@ -25,7 +25,7 @@ func TestMergeKeepsOwnStash(t *testing.T) {
 		g.TouchAt(k, 0, uint64(110+i))
 	}
 	evict := func(now uint64) { // as claimAt's eviction does
-		i, w0, w1 := f.lookupStable(k, fingerprint(k), tag(k), false)
+		i, w0, w1 := f.lookupStable(k, fingerprint(k), tag(k), now, false)
 		if i < 0 {
 			t.Fatal("not found")
 		}

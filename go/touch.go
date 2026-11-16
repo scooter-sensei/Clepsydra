@@ -53,7 +53,7 @@ func (f *Filter) estimateAt(h, w1, last, drip, now, window uint64, sat bool) Res
 		if r, ok := f.estimate(id, w1, last, drip, now, window, sat); ok {
 			return r
 		}
-		i, w0, nw1 := f.lookupStable(h, fp, tg, false)
+		i, w0, nw1 := f.lookupStable(h, fp, tg, now, false)
 		if i < 0 {
 			break
 		}
@@ -107,7 +107,7 @@ func (f *Filter) read(h, now uint64, i0 int) (w0, w1 uint64, src int) {
 	m := f.moveOf(tg)
 	for {
 		b, d := m.begun.Load(), m.done.Load()
-		i, w0, w1 := f.lookupStable(h, fp, tg, true)
+		i, w0, w1 := f.lookupStable(h, fp, tg, now, true)
 		s0, s1, src := f.recall(h, fp, tg, now, false)
 		if src == srcRetry {
 			continue
@@ -130,7 +130,7 @@ func (f *Filter) read(h, now uint64, i0 int) (w0, w1 uint64, src int) {
 // reaches the stash. A miss is trusted only if no such move of a key on h's
 // tag stripe (moveOf) began or ended around the scan. Moves never wait on a
 // lookup, so the retry loop ends.
-func (f *Filter) lookupStable(h, fp, tg uint64, both bool) (i int, w0, w1 uint64) {
+func (f *Filter) lookupStable(h, fp, tg, now uint64, both bool) (i int, w0, w1 uint64) {
 	m := f.moveOf(tg)
 	for {
 		b, d := m.begun.Load(), m.done.Load()
@@ -141,7 +141,7 @@ func (f *Filter) lookupStable(h, fp, tg uint64, both bool) (i int, w0, w1 uint64
 			i, fpd = f.locateAt(h, fp, tg)
 		}
 		if i >= 0 {
-			if w0, w1, ok := f.slotWords(i, fpd, tg, f.lastNow.Load()); ok { // no clock here: a recent caller's (lab/sw W5)
+			if w0, w1, ok := f.slotWords(i, fpd, tg, now); ok {
 				return i, w0, w1
 			}
 		} else if b == d && m.begun.Load() == b {
@@ -239,7 +239,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			held = &f.claimMu[h>>(64-claimStripeBits)]
 			held.Lock()
 			var w0 uint64
-			i, w0, _ = f.lookupStable(h, fp, tg, true)
+			i, w0, _ = f.lookupStable(h, fp, tg, now, true)
 			s0, s1, src := f.recall(h, fp, tg, now, true)
 			if i < 0 {
 				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src, pushed)
@@ -277,7 +277,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			m := f.moveOf(tg)
 			b, d := m.begun.Load(), m.done.Load()
 			var w0 uint64
-			if i, w0, _ = f.lookupStable(h, fp, tg, false); i < 0 {
+			if i, w0, _ = f.lookupStable(h, fp, tg, now, false); i < 0 {
 				s0, s1, src := f.recall(h, fp, tg, now, true)
 				if src == srcRetry || src == 0 && !f.settled(m, b, d) {
 					mu.Unlock()

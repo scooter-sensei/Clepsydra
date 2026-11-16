@@ -57,7 +57,7 @@ func (f *Filter) Merge(g *Filter) error {
 		vg, _ := g.viewOf(id, w1, last)
 		mu := &f.claimMu[h>>(64-claimStripeBits)]
 		mu.Lock()
-		j, fw0, fw1 := f.lookupStable(h, fp, tg, false)
+		j, fw0, fw1 := f.lookupStable(h, fp, tg, now, false)
 		if j >= 0 {
 			vf, _ := f.viewOf(id, fw1, lastOf(fw0, now))
 			nw1, over := sumRegisters(vf, vg, tg)

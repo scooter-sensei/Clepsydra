@@ -22,6 +22,7 @@ import (
 	"errors"
 	"hash/maphash"
 	"math"
+	"math/bits"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -159,7 +160,9 @@ type Filter struct {
 	_           [64]byte
 	cursor      atomic.Uint64 // ContinuousDecay progress, in lines
 	lastNow     atomic.Uint64 // a recent caller's tick (a decay step's, a first touch's): what stored ticks are read against where no clock is at hand (lab/sw W5)
-	_           [48]byte
+	doneAt      atomic.Uint64 // every stored tick was visited at or after it (W5b: the wrap's deadline)
+	_           [40]byte
+	catchMu     sync.Mutex    // one catch-up at a time (W5b)
 	coarse      atomic.Uint64 // cached tick for CoarseClock
 	stop        chan struct{}
 	stopOnce    sync.Once
@@ -263,6 +266,9 @@ func New(cfg Config) (*Filter, error) {
 	if horizon >= MaxTick { // no tick could age a key past it
 		return nil, errors.New("temporalfilter: Horizon too large for Resolution (MaxTick ticks or more)")
 	}
+	if wrapOn && horizon > keepBound { // lab/sw W5b: a live tick must stay within reach of the wrap
+		return nil, errors.New("temporalfilter: Horizon too large for Resolution (more than 2^31 ticks, with the wrapped last touch)")
+	}
 	if cfg.Load <= 0 {
 		cfg.Load = 0.85
 	}
@@ -335,6 +341,15 @@ func New(cfg Config) (*Filter, error) {
 			}(time.NewTicker(max(cfg.CoarseClock, 10*time.Microsecond)))
 			f.clock = f.coarse.Load
 		}
+	}
+	if wrapOn { // an empty table is swept as of its clock's tick (W5b)
+		now := f.clock()
+		if hi, lo := bits.Mul64(now, f.lines); hi < f.horizon {
+			c, _ := bits.Div64(hi, lo, f.horizon)
+			f.cursor.Store(c)
+		}
+		f.doneAt.Store(now)
+		f.lastNow.Store(now)
 	}
 	return f, nil
 }
@@ -556,6 +571,7 @@ func (f *Filter) Restored() uint64 { return f.restored.Load() }
 
 // Occupancy returns the number of slots holding a key live at now. O(table).
 func (f *Filter) Occupancy(now uint64) int {
+	f.keepUp(now) // W5b
 	n := 0
 	for i := 0; i < len(f.words); i += 2 {
 		w0 := atomic.LoadUint64(&f.words[i])

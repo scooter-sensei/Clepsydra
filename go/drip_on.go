@@ -13,6 +13,6 @@ const (
 	dripMask  = 1<<dripBits - 1
 	dripV     = 1 << dripBits // the log's valid bit, above its field (W4c)
 	dripWord  = (dripMask | dripV) << dripShift
-	wrapOn    = false // W5b: the last touch wraps
-	maxTick   = tsMask
+	wrapOn    = true // W5b: the stored last touch wraps; callers' clocks keep 46 bits
+	maxTick   = 1<<46 - 1
 )

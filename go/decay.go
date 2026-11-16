@@ -32,8 +32,11 @@ func (f *Filter) decayStep(now uint64, budget uint64) int {
 	}
 	checkTick(now) // past it, every slot would read expired (only a step that sweeps gets here)
 	start := c
-	if target-start > f.lines { // fell behind by over a lap: skip ahead, lazy expiry covered it
+	if target-start > f.lines && !wrapOn { // fell behind by over a lap: skip ahead, lazy expiry covered it (not with a wrapped last touch, W5b)
 		start = target - f.lines
+	}
+	if wrapOn && now > f.doneAt.Load()+keepBound/2 {
+		budget = max(budget, 64) // halfway to the wrap's deadline: sweep faster (W5b)
 	}
 	n := min(target-start, budget)
 	if !f.cursor.CompareAndSwap(c, start+n) {
@@ -44,6 +47,12 @@ func (f *Filter) decayStep(now uint64, budget uint64) int {
 	}
 	for l := start; l < start+n; l++ {
 		f.sweepLine(l%f.lines, now)
+		if wrapOn {
+			f.sweepSetsAt(l%f.lines, now, now)
+		}
+	}
+	if wrapOn {
+		f.noteDone(start + n)
 	}
 	return int(n)
 }
@@ -64,11 +73,15 @@ func (f *Filter) decayStep(now uint64, budget uint64) int {
 // live may move word0 on during it (the sweep then puts word1 back), and
 // its count, finding word1 busy, looks the key up again. That lookup must
 // not miss the slot and put the key in a second one.
-func (f *Filter) sweepLine(line, now uint64) {
+func (f *Filter) sweepLine(line, now uint64) { f.sweepLineRef(line, now, now) }
+
+// sweepLineRef is sweepLine with the line's stored ticks read against ref
+// (a catch-up's, W5b).
+func (f *Filter) sweepLineRef(line, now, ref uint64) {
 	base := int(line * wordsPerLine)
 	for s := 0; s < wordsPerLine; s += 2 {
 		w0 := atomic.LoadUint64(&f.words[base+s])
-		if w0 == 0 || age(now, lastOf(w0, now)) <= f.horizon {
+		if w0 == 0 || age(now, lastOf(w0, ref)) <= f.horizon {
 			continue
 		}
 		if testHookSweepSeen != nil {

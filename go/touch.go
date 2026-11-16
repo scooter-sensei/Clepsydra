@@ -70,6 +70,7 @@ func (f *Filter) estimateAt(h, w1, last, drip, now, window uint64, sat bool) Res
 // where a lookup just found h (warm): the first look reads it instead of
 // scanning, and a miss is concluded only from a scan.
 func (f *Filter) read(h, now uint64, i0 int) (w0, w1 uint64, src int) {
+	f.keepUp(now) // W5b
 	fp, tg := fingerprint(h), tag(h)
 	if !f.ct {
 		// lookupStable, inline: one scan whether the key is found or not.
@@ -217,6 +218,7 @@ func (f *Filter) addSketch(r *Result, h, window, now uint64) {
 // entry, which leaves word1 as it was, and the reset dropped that event
 // (claims A30).
 func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
+	f.keepUp(now) // W5b
 	ct := i0 == ctInside
 	if !ct {
 		if h&decayEvery == 0 {

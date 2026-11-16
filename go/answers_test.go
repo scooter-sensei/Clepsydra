@@ -78,7 +78,7 @@ func TestAnswerDigest(t *testing.T) {
 		case "bg":
 			cfg.Background = true
 		}
-		now := uint64(1)
+		now := uint64(1) + digestTickOffset() // lab/sw W5b: TF_TICK_OFFSET translates every tick
 		cfg.Clock = func() uint64 { return now }
 
 		f, err := New(cfg)

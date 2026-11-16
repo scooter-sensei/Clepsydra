@@ -10,6 +10,7 @@ import (
 // order of hs, a chunk at a time with the chunk's cache misses overlapped
 // (see warm). out must be at least len(hs).
 func (f *Filter) CheckAndTouchBatch(hs []uint64, window, now uint64, out []bool) {
+	f.keepUp(now) // W5b
 	out = out[:len(hs)]
 	var at [batchChunk]int
 	for lo := 0; lo < len(hs); lo += batchChunk {
@@ -25,6 +26,7 @@ func (f *Filter) CheckAndTouchBatch(hs []uint64, window, now uint64, out []bool)
 // overlapped misses of CheckAndTouchBatch. seen and counts must be at least
 // len(hs).
 func (f *Filter) TouchAndCountBatch(hs []uint64, window, now uint64, seen []bool, counts []int) {
+	f.keepUp(now) // W5b
 	seen, counts = seen[:len(hs)], counts[:len(hs)]
 	var at [batchChunk]int
 	for lo := 0; lo < len(hs); lo += batchChunk {
@@ -40,6 +42,7 @@ func (f *Filter) TouchAndCountBatch(hs []uint64, window, now uint64, seen []bool
 // VelocityCountBatch is VelocityCountAt over many pre-hashed keys, with the
 // overlapped misses of CheckAndTouchBatch. counts must be at least len(hs).
 func (f *Filter) VelocityCountBatch(hs []uint64, window, now uint64, counts []int) {
+	f.keepUp(now) // W5b
 	counts = counts[:len(hs)]
 	var at [batchChunk]int
 	for lo := 0; lo < len(hs); lo += batchChunk {

@@ -30,14 +30,17 @@ func (f *Filter) Merge(g *Filter) error {
 		return errors.New("temporalfilter: Merge with hot entries in use")
 	}
 	now := uint64(0)
+	ref := max(f.lastNow.Load(), g.lastNow.Load()) // stored ticks are read against it (lab/sw W5)
 	for _, x := range [2]*Filter{f, g} {
 		for i := 0; i < len(x.words); i += 2 {
-			now = max(now, atomic.LoadUint64(&x.words[i])&tsMask)
+			if w := atomic.LoadUint64(&x.words[i]); w != 0 {
+				now = max(now, lastOf(w, ref))
+			}
 		}
 	}
 	for i := 0; i < len(g.words); i += 2 {
 		w0, w1 := atomic.LoadUint64(&g.words[i]), atomic.LoadUint64(&g.words[i+1])
-		last := w0 & tsMask
+		last := lastOf(w0, now)
 		if w0 == 0 || w1>>tagShift == tagBusy || age(now, last) > g.horizon {
 			continue
 		}
@@ -56,14 +59,14 @@ func (f *Filter) Merge(g *Filter) error {
 		mu.Lock()
 		j, fw0, fw1 := f.lookupStable(h, fp, tg, false)
 		if j >= 0 {
-			vf, _ := f.viewOf(id, fw1, fw0&tsMask)
+			vf, _ := f.viewOf(id, fw1, lastOf(fw0, now))
 			nw1, over := sumRegisters(vf, vg, tg)
 			sat := (fw0 | w0) & satBit
 			if over {
 				sat = satBit
 			}
 			atomic.StoreUint64(&f.words[j+1], nw1)
-			atomic.StoreUint64(&f.words[j], fw0&^(tsMask|satBit|dripWord)|sat|max(last, fw0&tsMask)) // a summed history: its drip log says nothing
+			atomic.StoreUint64(&f.words[j], fw0&^(tsMask|satBit|dripWord)|sat|tsOf(max(last, lastOf(fw0, now)))) // a summed history: its drip log says nothing
 		} else {
 			// f may hold the key's evicted history in its stash: take it and
 			// sum it in. Background is refused, so recall finds nothing or
@@ -72,14 +75,14 @@ func (f *Filter) Merge(g *Filter) error {
 			nw1, sat, stamp := w1, w0&satBit, w0&(tsMask|dripWord) // g's history as it is, its drip log with it
 			s0, s1, src := f.recall(h, fp, tg, now, true)
 			if src == srcStash {
-				vf, _ := f.viewOf(id, s1, s0&tsMask)
+				vf, _ := f.viewOf(id, s1, lastOf(s0, now))
 				var over bool
 				nw1, over = sumRegisters(vf, vg, tg)
 				sat = (s0 | w0) & satBit
 				if over {
 					sat = satBit
 				}
-				stamp = max(last, s0&tsMask) // summed: its drip log says nothing
+				stamp = tsOf(max(last, lastOf(s0, now))) // summed: its drip log says nothing
 			}
 			placed := false
 			for range 8 {

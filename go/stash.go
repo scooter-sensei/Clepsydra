@@ -91,7 +91,7 @@ func (f *Filter) roomGet(p *stashTable, id, now uint64, mv *moveCount) (w0, w1 u
 				busyNow = true
 				break
 			}
-			if age(now, e.w0&tsMask) > f.horizon {
+			if age(now, lastOf(e.w0, now)) > f.horizon {
 				if take { // a fresh insert follows: the placer mustn't install this one too
 					f.stashWrite(p, e, stashEntry{})
 				}
@@ -169,7 +169,7 @@ func (f *Filter) placeRoomKey(p *stashTable, e stashEntry) {
 		m.done.Add(1)
 		return ok
 	}
-	f.claimAt([2]uint64{pl, f.alt(pl, fp)}, [2]uint64{e.w0 &^ deferMark, e.w0 | dispBit}, e.w1, e.w0&tsMask, noStripe, claimFull, put)
+	f.claimAt([2]uint64{pl, f.alt(pl, fp)}, [2]uint64{e.w0 &^ deferMark, e.w0 | dispBit}, e.w1, lastOf(e.w0, f.lastNow.Load()), noStripe, claimFull, put)
 }
 
 // bgKick (Background) starts the placer goroutine unless it is running.
@@ -326,24 +326,24 @@ func (f *Filter) stashPutAs(id, w0, w1, now uint64, wait bool) {
 			// An evictor holding an older snapshot of the same key (it was
 			// evicted, restored and evicted again meanwhile) must not
 			// overwrite the newer one.
-			if e.w0&tsMask > w0&tsMask || e.w0&tsMask == w0&tsMask && f.mass(e.id, e.w1, e.w0&tsMask, now) >= f.mass(id, w1, w0&tsMask, now) {
+			if el, l := lastOf(e.w0, now), lastOf(w0, now); el > l || el == l && f.mass(e.id, e.w1, el, now) >= f.mass(id, w1, l, now) {
 				mu.Unlock()
 				return
 			}
 			way, least, full = i, 0, false
 			break
 		}
-		if e.id == 0 || age(now, e.w0&tsMask) > f.horizon {
+		if e.id == 0 || age(now, lastOf(e.w0, now)) > f.horizon {
 			way, least, full = i, 0, false
 			break
 		}
-		if m := f.mass(e.id, e.w1, e.w0&tsMask, now); m < least {
+		if m := f.mass(e.id, e.w1, lastOf(e.w0, now), now); m < least {
 			way, least = i, m
 		}
 	}
 	var out stashEntry // the history that leaves the stash, if any
 	if full {
-		if least > f.mass(id, w1, w0&tsMask, now) {
+		if least > f.mass(id, w1, lastOf(w0, now), now) {
 			f.spill(id, w0, w1, now)
 			mu.Unlock()
 			return
@@ -361,7 +361,7 @@ func (f *Filter) stashPutAs(id, w0, w1, now uint64, wait bool) {
 	}
 	f.stashWrite(f.stash.Load(), &set[way], stashEntry{id, w0, w1})
 	if !wait { // a waiting key moves no gate: see stashWait
-		f.raiseStashUntil((w0 & tsMask) + f.horizon)
+		f.raiseStashUntil(lastOf(w0, now) + f.horizon)
 	}
 	mu.Unlock()
 }
@@ -394,7 +394,7 @@ func (f *Filter) stashWait(id, w0, w1, now uint64) bool {
 	mu.Lock()
 	defer mu.Unlock()
 	for i := range set {
-		if e := &set[i]; e.w1>>tagShift != tagBusy && (e.id == 0 || e.id == id || age(now, e.w0&tsMask) > f.horizon) {
+		if e := &set[i]; e.w1>>tagShift != tagBusy && (e.id == 0 || e.id == id || age(now, lastOf(e.w0, now)) > f.horizon) {
 			f.stashWrite(p, e, stashEntry{id, w0&^dispBit | deferMark, w1})
 			return true
 		}
@@ -446,7 +446,7 @@ func (f *Filter) tableGet(p *stashTable, id, now uint64, take bool) (w0, w1 uint
 		if e.id != id {
 			continue
 		}
-		if age(now, e.w0&tsMask) > f.horizon {
+		if age(now, lastOf(e.w0, now)) > f.horizon {
 			return 0, 0, false
 		}
 		w0, w1 = e.w0, e.w1

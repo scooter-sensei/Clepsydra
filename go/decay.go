@@ -39,6 +39,9 @@ func (f *Filter) decayStep(now uint64, budget uint64) int {
 	if !f.cursor.CompareAndSwap(c, start+n) {
 		return 0 // another caller took this step
 	}
+	if f.lastNow.Load() < now {
+		f.lastNow.Store(now)
+	}
 	for l := start; l < start+n; l++ {
 		f.sweepLine(l%f.lines, now)
 	}
@@ -65,7 +68,7 @@ func (f *Filter) sweepLine(line, now uint64) {
 	base := int(line * wordsPerLine)
 	for s := 0; s < wordsPerLine; s += 2 {
 		w0 := atomic.LoadUint64(&f.words[base+s])
-		if w0 == 0 || age(now, w0&tsMask) <= f.horizon {
+		if w0 == 0 || age(now, lastOf(w0, now)) <= f.horizon {
 			continue
 		}
 		if testHookSweepSeen != nil {

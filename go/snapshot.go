@@ -401,7 +401,7 @@ func (f *Filter) fromV2(w0, w1 uint64) (uint64, uint64) {
 	if w0 == 0 || w1 == 0 || w1>>tagShift == tagBusy || isHot(w1) {
 		return w0, w1
 	}
-	u := f.unitOf(w0 & tsMask)
+	u := f.unitOf(lastOf(w0, f.lastNow.Load()))
 	d := (u - int64(w1>>onsetShift)) & onsetMask
 	if d > onsetMask/2 {
 		d -= onsetMask + 1
@@ -413,7 +413,7 @@ func (f *Filter) fromV2(w0, w1 uint64) (uint64, uint64) {
 			w0 |= satBit
 		}
 	case e > u:
-		w0 = w0&^tsMask | uint64(e)*f.unit
+		w0 = w0&^tsMask | tsOf(uint64(e)*f.unit)
 	}
 	return w0, w1&^(onsetMask<<onsetShift|regMask) | r.pack()
 }

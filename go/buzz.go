@@ -88,10 +88,10 @@ type buzzBlock struct {
 	e   [buzzWays]buzzEntry
 }
 
-func (e *buzzEntry) before() uint64 { return e.meta & tsMask }
-func (e *buzzEntry) n() int         { return int(e.meta >> buzzNShift & 31) }
-func (e *buzzEntry) head() int      { return int(e.meta >> buzzHShift & 15) }
-func (e *buzzEntry) units() uint64  { return e.meta >> buzzUShift & 31 }
+func (e *buzzEntry) before(ref uint64) uint64 { return lastOf(e.meta, ref) }
+func (e *buzzEntry) n() int                   { return int(e.meta >> buzzNShift & 31) }
+func (e *buzzEntry) head() int                { return int(e.meta >> buzzHShift & 15) }
+func (e *buzzEntry) units() uint64            { return e.meta >> buzzUShift & 31 }
 
 func (e *buzzEntry) step(k int) uint64 { return e.ev[k/4] >> (16 * (k % 4)) & 0xFFFF }
 
@@ -111,7 +111,7 @@ func (e *buzzEntry) stepAt(k int, rq uint64) uint64 {
 // step ends before the window starts. A step s ends at (s+1)q - 1, so it
 // reaches the window's start from exactly when s >= from/q.
 func (e *buzzEntry) count(now, window, q uint64) int {
-	rq := max(now, e.w0&tsMask) / q
+	rq := max(now, lastOf(e.w0, now)) / q
 	fq := (now - min(now, window)) / q
 	n, head := 0, e.head()
 	for k := range e.n() {
@@ -124,7 +124,7 @@ func (e *buzzEntry) count(now, window, q uint64) int {
 
 // covers: every event the log may miss is outside [now-window, now].
 func (e *buzzEntry) covers(now, window uint64) bool {
-	return now >= window && e.before() < now-window
+	return now >= window && e.before(now) < now-window
 }
 
 // log records an admitted event at tick t. Events a horizon old (their step
@@ -132,8 +132,8 @@ func (e *buzzEntry) covers(now, window uint64) bool {
 // oldest step, and the log may from then on miss events up to that step's
 // end.
 func (e *buzzEntry) log(t, q, horizon uint64) {
-	before, n, head := e.before(), e.n(), e.head()
-	rq := max(t, e.w0&tsMask) / q
+	before, n, head := e.before(t), e.n(), e.head()
+	rq := max(t, lastOf(e.w0, t)) / q
 	if t >= horizon+q { // else no step can be a horizon old
 		for fq := (t - horizon) / q; n > 0; n-- {
 			if e.stepAt((head-n)&15, rq) >= fq {
@@ -269,7 +269,7 @@ func (f *Filter) touchIfBuzz(h, window, limit, now uint64) (Result, bool) {
 		}
 	}
 	w0, w1, src := f.read(h, now, -1)
-	last := w0 & tsMask
+	last := lastOf(w0, now)
 	live := src != 0 && age(now, last) <= f.horizon
 	var r Result
 	if live {
@@ -332,7 +332,7 @@ func (f *Filter) touchIfBuzz(h, window, limit, now uint64) (Result, bool) {
 	if refuse {
 		if e == nil && f.uncertain(plain, r, w1, last, now, win, over, limit) {
 			for i := range b.ids {
-				if b.ids[i] == 0 || age(now, b.e[i].w0&tsMask) > b.e[i].units()*f.unit {
+				if b.ids[i] == 0 || age(now, lastOf(b.e[i].w0, now)) > b.e[i].units()*f.unit {
 					units := min(31, (win+f.unit-1)/f.unit+8)
 					t.used[k>>6].Or(1 << (k & 63))
 					b.ids[i], b.e[i] = id, buzzEntry{w0: w0, w1: w1, meta: max(now, last) | units<<buzzUShift}

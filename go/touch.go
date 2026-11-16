@@ -20,8 +20,8 @@ func (f *Filter) count(h, window, now uint64, i0 int) Result {
 	}
 	w0, w1, src := f.read(h, now, i0)
 	var r Result
-	if src != 0 && age(now, w0&tsMask) <= f.horizon {
-		r = f.estimateAt(h, w1, w0&tsMask, dripOf(w0), now, window, w0&satBit != 0)
+	if src != 0 && age(now, lastOf(w0, now)) <= f.horizon {
+		r = f.estimateAt(h, w1, lastOf(w0, now), dripOf(w0), now, window, w0&satBit != 0)
 		r.Seen = r.Count > 0
 	} else {
 		r.Degraded = f.lostRecently(now)
@@ -57,10 +57,10 @@ func (f *Filter) estimateAt(h, w1, last, drip, now, window uint64, sat bool) Res
 		if i < 0 {
 			break
 		}
-		if w0&tsMask >= last {
+		if lastOf(w0, now) >= last {
 			drip = dripOf(w0)
 		}
-		w1, last, sat = nw1, max(last, w0&tsMask), w0&satBit != 0
+		w1, last, sat = nw1, max(last, lastOf(w0, now)), w0&satBit != 0
 	}
 	return Result{Count: 1, Upper: 1, Saturated: true}
 }
@@ -84,7 +84,7 @@ func (f *Filter) read(h, now uint64, i0 int) (w0, w1 uint64, src int) {
 			if try > 0 || i < 0 {
 				i, fpd = f.locateAt(h, fp, tg)
 			}
-			if w0, w1, ok := f.slotWords(i, fpd, tg); ok {
+			if w0, w1, ok := f.slotWords(i, fpd, tg, now); ok {
 				return w0, w1, srcTable
 			}
 			may := f.stashMay(h, fp, tg, now)
@@ -141,7 +141,7 @@ func (f *Filter) lookupStable(h, fp, tg uint64, both bool) (i int, w0, w1 uint64
 			i, fpd = f.locateAt(h, fp, tg)
 		}
 		if i >= 0 {
-			if w0, w1, ok := f.slotWords(i, fpd, tg); ok {
+			if w0, w1, ok := f.slotWords(i, fpd, tg, f.lastNow.Load()); ok { // no clock here: a recent caller's (lab/sw W5)
 				return i, w0, w1
 			}
 		} else if b == d && m.begun.Load() == b {
@@ -258,7 +258,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			fpd = w0 >> 47
 		}
 		if first && !ct && i0 >= 0 { // (slotWords of no slot is no match: skip the call)
-			if _, _, ok := f.slotWords(i0, fp<<1, tg); ok { // warm finds a key undisplaced in its primary line
+			if _, _, ok := f.slotWords(i0, fp<<1, tg, now); ok { // warm finds a key undisplaced in its primary line
 				i, fpd = i0, fp<<1
 			}
 		}
@@ -301,7 +301,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 		if w0>>47 != fpd {
 			continue // slot was reclaimed, or handed to another key, between find and load; retry
 		}
-		last := w0 & tsMask
+		last := lastOf(w0, now)
 		stale := age(now, last) > f.horizon
 		var w1, ref uint64
 		var over, ok bool
@@ -353,7 +353,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 		if wantCount {
 			var drip uint64
 			if dripOn { // the drip log the slot holds at max(now, ref)
-				if x := atomic.LoadUint64(&f.words[i]); x>>47 == fpd && x&tsMask == max(now, ref) {
+				if x := atomic.LoadUint64(&f.words[i]); x>>47 == fpd && lastOf(x, now) == max(now, ref) {
 					drip = dripOf(x)
 				}
 			}
@@ -429,7 +429,7 @@ func (f *Filter) stamp(i int, w0, p, tg, now uint64) bool {
 // slot changed meanwhile.
 func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64) (w1 uint64, over, ok bool) {
 	checkTick(now)
-	if old>>tagShift != tg || isHot(old) && age(now, w0&tsMask) <= f.horizon {
+	if old>>tagShift != tg || isHot(old) && age(now, lastOf(w0, now)) <= f.horizon {
 		return 0, false, false
 	}
 	if cpu.HasCAS2 {
@@ -448,7 +448,7 @@ func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64)
 	if testHookStamped != nil {
 		testHookStamped()
 	}
-	last := w0 & tsMask
+	last := lastOf(w0, now)
 	w1, over = f.nextRegU(old, tg, last, now, lu, nu, age(now, last) > f.horizon)
 	if over {
 		if pw, ok := f.promoteHeld(i, w0, old, tg, last, now); ok {
@@ -470,12 +470,12 @@ func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64)
 // its entry first and publishes it by the same CAS, and closes it again if
 // the CAS fails.
 func (f *Filter) realign2(i int, w0, old, tg, now uint64) (w1 uint64, over, ok bool) {
-	return f.realign2U(i, w0, old, tg, now, f.unitOf(now), f.unitOf(w0&tsMask))
+	return f.realign2U(i, w0, old, tg, now, f.unitOf(now), f.unitOf(lastOf(w0, now)))
 }
 
 // realign2U is realign2 with now's unit nu and the last touch's, lu.
 func (f *Filter) realign2U(i int, w0, old, tg, now uint64, nu, lu int64) (w1 uint64, over, ok bool) {
-	last := w0 & tsMask
+	last := lastOf(w0, now)
 	n0 := f.next0(w0, now)
 	w1, over = f.nextRegU(old, tg, last, now, lu, nu, age(now, last) > f.horizon)
 	var idx, id uint64

@@ -30,8 +30,8 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 	w1, _ := f.nextReg(0, tg, now, now, true) // first event, published with the key
 	last, sat := now, uint64(0)
 	hotRestore, recalled := false, false
-	if src != 0 && age(now, s0&tsMask) <= f.horizon && !f.hotGone(f.stashID(h, fp, tg), s1) {
-		last, recalled = s0&tsMask, true
+	if src != 0 && age(now, lastOf(s0, now)) <= f.horizon && !f.hotGone(f.stashID(h, fp, tg), s1) {
+		last, recalled = lastOf(s0, now), true
 		if isHot(s1) { // it keeps its hot entry; the touch is counted once it is installed
 			w1, hotRestore = s1, true
 		} else {
@@ -51,7 +51,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 	// with the older clock, a later window starting between the two would
 	// miss the history's newest event.
 	stamp := max(now, last)
-	low := stamp // the installed word0's last touch, and its drip log
+	low := tsOf(stamp) // the installed word0's last touch, and its drip log
 	if dripOn {
 		if recalled && pushed && now <= last {
 			low = s0 & (tsMask | dripWord) // this touch's event is in it already (W4d)
@@ -145,7 +145,7 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 			base := int(line * wordsPerLine)
 			for s := 0; s < wordsPerLine; s += 2 {
 				w0 := atomic.LoadUint64(&f.words[base+s])
-				if w0 == 0 || age(now, w0&tsMask) > f.horizon {
+				if w0 == 0 || age(now, lastOf(w0, now)) > f.horizon {
 					if testHookOpenSeen != nil {
 						testHookOpenSeen(base + s)
 					}
@@ -185,7 +185,7 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 			base := int(line * wordsPerLine)
 			for s := 0; s < wordsPerLine; s += 2 {
 				w0 := atomic.LoadUint64(&f.words[base+s])
-				ts := w0 & tsMask
+				ts := lastOf(w0, now)
 				vw1 := atomic.LoadUint64(&f.words[base+s+1])
 				// Read after the slot: a copy goes in only once its move is
 				// counted, so a key whose move is under way is left alone. A
@@ -389,7 +389,7 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 	}
 	for s := 0; s < wordsPerLine; s += 2 {
 		d0 := atomic.LoadUint64(&f.words[base+s])
-		if d0 != 0 && age(now, d0&tsMask) <= f.horizon {
+		if d0 != 0 && age(now, lastOf(d0, now)) <= f.horizon {
 			continue
 		}
 		m.begun.Add(1)

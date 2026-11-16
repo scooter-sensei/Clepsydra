@@ -253,7 +253,7 @@ func (s *sketch) estimate(id, window, now uint64, full bool) (r Result, ok bool)
 // treats it: hotGone), or its history was already spilled or is back in a
 // slot, so nothing of it is left here, with the overflow table or without.
 func (f *Filter) spill(id, w0, w1, now uint64) {
-	last := w0 & tsMask
+	last := lastOf(w0, now)
 	if age(now, last) > f.horizon {
 		return
 	}

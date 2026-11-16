@@ -32,10 +32,10 @@ func dripOf(w0 uint64) uint64 { return w0 >> dripShift & (dripMask | dripV) }
 // next0 is word0 w0 after an event at now: the last touch moves to now if
 // now is later, and the drip log takes the event's gap.
 func (f *Filter) next0(w0, now uint64) uint64 {
-	last := w0 & tsMask
+	last := lastOf(w0, now)
 	if !dripOn {
 		if now > last {
-			return w0&^tsMask | now
+			return w0&^tsMask | tsOf(now)
 		}
 		return w0
 	}
@@ -54,12 +54,12 @@ func (f *Filter) next0(w0, now uint64) uint64 {
 			d = dripV | d<<1&dripMask
 		}
 	}
-	return w0&^(tsMask|dripWord) | d<<dripShift | max(now, last)
+	return w0&^(tsMask|dripWord) | d<<dripShift | tsOf(max(now, last))
 }
 
 // dripFresh is a new key's word0 low bits at now: its last touch, and a
 // drip log that holds no older event.
-func dripFresh(now uint64) uint64 { return dripWord | now }
+func dripFresh(now uint64) uint64 { return dripWord | tsOf(now) }
 
 // dripCount is Count's estimate from the register view v (at the unit of
 // last), the last touch and the drip log d (non-zero): the count in
@@ -153,3 +153,21 @@ func (f *Filter) dripForget(i int, fpd uint64) {
 		}
 	}
 }
+
+// lastOf is the tick a stored last touch (a slot's word0, or a copy of it in
+// the stash, the wait room or a buzz entry) holds, read against ref, a tick
+// within 2^(tsBits-1) of it: the reading call's clock, or a tick it is
+// compared with. Without the wrap (W5b) the word keeps the whole tick.
+func lastOf(w0, ref uint64) uint64 {
+	if !wrapOn {
+		return w0 & tsMask
+	}
+	d := (w0 - ref) & tsMask
+	if d >= 1<<(tsBits-1) {
+		return ref - (1<<tsBits - d)
+	}
+	return ref + d
+}
+
+// tsOf is tick t as a stored last touch keeps it.
+func tsOf(t uint64) uint64 { return t & tsMask }

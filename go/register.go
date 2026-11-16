@@ -243,7 +243,7 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 		if old>>tagShift != tg || w0>>47 != fpd {
 			return 0, 0, false, false
 		}
-		ref = w0 & tsMask
+		ref = lastOf(w0, now)
 		if isHot(old) {
 			id := f.slotID(uint64(i/wordsPerLine), w0, old)
 			if !reset {
@@ -311,7 +311,7 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 // read at that unit. ok is false if a word changed: look again.
 func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64) (w1, ref uint64, ok bool) {
 	if cpu.HasCAS2 {
-		ref = w0 & tsMask
+		ref = lastOf(w0, now)
 		w1, _ = f.nextRegU(old, tg, ref, now, f.unitOf(ref), nu, true)
 		return w1, ref, cpu.CAS2(&f.words[i], w0, old, w0, w1)
 	}
@@ -325,7 +325,7 @@ func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64) (w1, ref
 		atomic.StoreUint64(&f.words[i+1], old)
 		return 0, 0, false
 	}
-	ref = w0 & tsMask
+	ref = lastOf(w0, now)
 	w1, _ = f.nextRegU(old, tg, ref, now, f.unitOf(ref), nu, true)
 	atomic.StoreUint64(&f.words[i+1], w1)
 	return w1, ref, true

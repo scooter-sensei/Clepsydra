@@ -73,7 +73,7 @@ func (f *Filter) moveOf(tg uint64) *moveCount { return &f.moves[tg&(1<<claimStri
 // word0 is read again after word1: a realign between the two loads would
 // pair the old last touch with the new register, whose epoch is read
 // against it.
-func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
+func (f *Filter) slotWords(i int, fpd, tg, now uint64) (w0, w1 uint64, ok bool) {
 	if i < 0 {
 		return 0, 0, false
 	}
@@ -83,7 +83,7 @@ func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 	if w0>>47 != fpd || w1>>tagShift != tg {
 		return w0, w1, false
 	}
-	if a := atomic.LoadUint64(&w[0]); a != w0 && f.unitOf(a&tsMask) != f.unitOf(w0&tsMask) {
+	if a := atomic.LoadUint64(&w[0]); a != w0 && f.unitOf(lastOf(a, now)) != f.unitOf(lastOf(w0, now)) {
 		return w0, w1, false
 	}
 	return w0, w1, true

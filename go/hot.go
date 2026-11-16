@@ -248,7 +248,7 @@ func (f *Filter) demoteSlot(slot *uint64, p, nw uint64, u int64) bool {
 	p0 := (*uint64)(unsafe.Add(unsafe.Pointer(slot), -8))
 	if cpu.HasCAS2 {
 		w0 := atomic.LoadUint64(p0)
-		return f.unitOf(w0&tsMask) == u && cpu.CAS2(p0, w0, p, w0, nw)
+		return f.unitOf(lastOf(w0, uint64(u)*f.unit)) == u && cpu.CAS2(p0, w0, p, w0, nw)
 	}
 	m := f.moveOf(p >> tagShift)
 	m.begun.Add(1)
@@ -256,7 +256,7 @@ func (f *Filter) demoteSlot(slot *uint64, p, nw uint64, u int64) bool {
 	if !atomic.CompareAndSwapUint64(slot, p, busy) {
 		return false
 	}
-	if f.unitOf(atomic.LoadUint64(p0)&tsMask) != u {
+	if f.unitOf(lastOf(atomic.LoadUint64(p0), uint64(u)*f.unit)) != u {
 		atomic.StoreUint64(slot, p)
 		return false
 	}

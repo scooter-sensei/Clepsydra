@@ -12,4 +12,6 @@ const (
 	dripMask  = 0
 	dripV     = 0
 	dripWord  = 0
+	wrapOn    = false
+	maxTick   = tsMask
 )

@@ -158,7 +158,8 @@ type Filter struct {
 
 	_           [64]byte
 	cursor      atomic.Uint64 // ContinuousDecay progress, in lines
-	_           [56]byte
+	lastNow     atomic.Uint64 // a recent caller's tick (a decay step's, a first touch's): what stored ticks are read against where no clock is at hand (lab/sw W5)
+	_           [48]byte
 	coarse      atomic.Uint64 // cached tick for CoarseClock
 	stop        chan struct{}
 	stopOnce    sync.Once
@@ -373,7 +374,7 @@ func (f *Filter) Now() uint64 { return f.clock() }
 // ContinuousDecay panic past it. A hit or a count doesn't check, to keep
 // those paths as they are: a clock that passes MaxTick after its keys were
 // inserted gets wrong answers for them until the next insert panics.
-const MaxTick = tsMask
+const MaxTick = maxTick
 
 var errTick = errors.New("temporalfilter: tick past MaxTick (2^46-1): see Config.Resolution")
 
@@ -509,7 +510,7 @@ func (f *Filter) ContainsAt(h, window, now uint64) bool {
 		return f.CountAt(h, window, now).Seen
 	}
 	w0, _, src := f.read(h, now, -1)
-	if src != 0 && age(now, w0&tsMask) <= min(window, f.horizon) {
+	if src != 0 && age(now, lastOf(w0, now)) <= min(window, f.horizon) {
 		return true
 	}
 	if !f.sketchLive(now) {
@@ -558,7 +559,7 @@ func (f *Filter) Occupancy(now uint64) int {
 	n := 0
 	for i := 0; i < len(f.words); i += 2 {
 		w0 := atomic.LoadUint64(&f.words[i])
-		if w0 != 0 && age(now, w0&tsMask) <= f.horizon {
+		if w0 != 0 && age(now, lastOf(w0, now)) <= f.horizon {
 			n++
 		}
 	}

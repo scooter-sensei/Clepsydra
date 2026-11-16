@@ -84,7 +84,7 @@ func (z *Resizable) move(h, now uint64) {
 		return
 	}
 	i, w0, w1 := o.lookupStable(h, fp, tg, false)
-	if i < 0 || w1>>tagShift == tagBusy || isHot(w1) || age(now, w0&tsMask) > o.horizon {
+	if i < 0 || w1>>tagShift == tagBusy || isHot(w1) || age(now, lastOf(w0, now)) > o.horizon {
 		return
 	}
 	mu := &f.claimMu[h>>(64-claimStripeBits)]

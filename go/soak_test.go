@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -31,7 +32,8 @@ func TestStressSoak(t *testing.T) {
 	const capacity = 4096
 	workers := max(4, 2*runtime.GOMAXPROCS(0))
 	var clock atomic.Uint64
-	clock.Store(1)
+	sbase, _ := strconv.ParseUint(os.Getenv("TF_STRESS_CLOCK_BASE"), 10, 64) // lab/sw W5d
+	clock.Store(sbase + 1)
 	// Hot entries for every heavy key (8 per worker) and most of the pool's
 	// keys that pass a register's 31 events in a unit, so their answers are
 	// checked rather than Saturated (refused promotions are the fuzzer's
@@ -58,7 +60,7 @@ func TestStressSoak(t *testing.T) {
 				return
 			default:
 			}
-			clock.Store(1 + uint64(time.Since(t0)/(20*time.Microsecond)))
+			clock.Store(sbase + 1 + uint64(time.Since(t0)/(20*time.Microsecond)))
 			time.Sleep(20 * time.Microsecond)
 		}
 	}()

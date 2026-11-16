@@ -3,10 +3,12 @@ package temporalfilter
 // lab/sw-2026-11, arm W5b: the wrapped last touch's checks.
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand/v2"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -106,6 +108,7 @@ func TestWrapTranslateDiverge(t *testing.T) {
 	K := digestTickOffset()
 	base, _ := strconv.ParseUint(os.Getenv("TF_TICK_BASE"), 10, 64) // fa's offset (0: none)
 	K -= base
+	speed, _ := strconv.Atoi(os.Getenv("TF_TICK_SPEED"))
 	key := [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 	mk := func(off uint64) (*Filter, *uint64) {
 		now := 1 + off
@@ -129,6 +132,11 @@ func TestWrapTranslateDiverge(t *testing.T) {
 		if r.IntN(1000) < 3+phase*4 {
 			*na++
 			*nb++
+		}
+		if speed > 0 { // TF_TICK_SPEED: a faster clock, so keys expire and sweeps clear them mid-run
+			d := uint64(r.IntN(speed))
+			*na += d
+			*nb += d
 		}
 		w := wins[r.IntN(len(wins))]
 		var h uint64
@@ -201,4 +209,103 @@ func TestWrapTranslateDiverge(t *testing.T) {
 		}
 	}
 	t.Logf("no divergence in 400,000 operations at K = %d", K)
+}
+
+// TestWrapDeadlineEntries (W5d): the entry points W5b's per-call check
+// missed. A ticker's ContinuousDecay after a suspend longer than a wrap, and
+// a snapshot restored a wrap later, must leave a key touched before them
+// unseen; a snapshot restored a moment later must answer as the writer.
+func TestWrapDeadlineEntries(t *testing.T) {
+	if !wrapOn {
+		t.Skip("the wrapped last touch is tfdrip's (lab/sw W5b)")
+	}
+	const wrap = uint64(1) << tsBits
+	t0 := uint64(5_000_000)
+	t.Run("continuous decay", func(t *testing.T) {
+		var clock atomic.Uint64
+		clock.Store(t0)
+		f, err := New(Config{Capacity: 8, Horizon: time.Minute, Resolution: time.Millisecond, Clock: clock.Load})
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := mix64(9)
+		for range 3 {
+			f.TouchAt(k, 0, t0)
+		}
+		clock.Store(t0 + wrap + 500)
+		for range 20_000 { // a ticker laps the tiny table up to the clock before any other call
+			f.ContinuousDecay()
+		}
+		if r := f.CountAt(k, 60_000, t0+wrap+500); r.Seen || r.Count != 0 {
+			t.Errorf("after the ticker: %+v, want unseen", r)
+		}
+	})
+	t.Run("snapshot", func(t *testing.T) {
+		mk := func(at uint64) *Filter {
+			f, err := New(Config{Capacity: 1000, Horizon: time.Minute, Resolution: time.Millisecond, Clock: func() uint64 { return at }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}
+		a := mk(t0)
+		var ks []uint64
+		for i := range 200 {
+			k := mix64(uint64(i) + 1<<44)
+			ks = append(ks, k)
+			for j := range 1 + i%5 {
+				a.TouchAt(k, 0, t0+uint64(j)*700)
+			}
+		}
+		now := t0 + 4*700
+		var buf bytes.Buffer
+		if _, err := a.WriteTo(&buf); err != nil {
+			t.Fatal(err)
+		}
+		b := mk(now + 10)
+		if _, err := b.ReadFrom(bytes.NewReader(buf.Bytes())); err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range ks {
+			if ra, rb := a.CountAt(k, 60_000, now+10), b.CountAt(k, 60_000, now+10); ra != rb {
+				t.Fatalf("restored a moment later: %+v, the writer %+v", rb, ra)
+			}
+		}
+		c := mk(now + wrap + 500)
+		if _, err := c.ReadFrom(bytes.NewReader(buf.Bytes())); err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range ks {
+			if r := c.CountAt(k, 60_000, now+wrap+500); r.Seen || r.Count != 0 {
+				t.Fatalf("restored a wrap later: %+v, want unseen", r)
+			}
+		}
+	})
+}
+
+// TestWrapCatchUpStall (TF_EXP=1, W5d, reported): the largest call, a
+// catch-up of a 1M-key table filled to its design load, after an idle gap
+// past the deadline.
+func TestWrapCatchUpStall(t *testing.T) {
+	if !wrapOn || os.Getenv("TF_EXP") != "1" {
+		t.Skip("tfdrip and TF_EXP=1")
+	}
+	f, err := New(Config{Capacity: 1 << 20, Horizon: time.Minute, Resolution: time.Microsecond, Clock: func() uint64 { return 1 }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := uint64(1_000_000)
+	for i := range 1 << 20 {
+		f.TouchAt(mix64(uint64(i)), 0, t0+uint64(i))
+	}
+	for _, gap := range []uint64{keepBound + 1, 3 * keepBound} {
+		now := t0 + (1 << 20) + gap
+		start := time.Now()
+		r := f.CountAt(mix64(7), 1_000_000, now)
+		t.Logf("idle %d ticks: the first call took %v (%+v); lines %d", gap, time.Since(start), r, f.lines)
+		for i := range 1 << 20 { // fill again for the next gap
+			f.TouchAt(mix64(uint64(i)), 0, now+uint64(i))
+		}
+		t0 = now
+	}
 }

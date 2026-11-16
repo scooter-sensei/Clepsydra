@@ -18,7 +18,11 @@ const (
 // arithmetically on every access); it only frees slots and keeps occupancy
 // honest. touch calls it inline on 1/64 of operations; calling it from a
 // ticker as well is optional. Returns lines swept.
-func (f *Filter) ContinuousDecay() int { return f.decayStep(f.clock(), 4) }
+func (f *Filter) ContinuousDecay() int {
+	now := f.clock()
+	f.keepUp(now) // W5d: a ticker that resumes after a long suspend must not lap the table past aliased ticks
+	return f.decayStep(now, 4)
+}
 
 func (f *Filter) decayStep(now uint64, budget uint64) int {
 	hi, lo := bits.Mul64(now, f.lines)

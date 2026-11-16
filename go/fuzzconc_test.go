@@ -87,8 +87,9 @@ func cfuzzCase(seed uint64) (res fuzzResult) {
 		capacity = min(capacity, 4096)
 		cfg.Capacity = capacity
 	}
-	var clock, newest atomic.Uint64 // the clock callers read; the newest any call has used
-	clock.Store(1 + rng.Uint64N(1<<30))
+	var clock, newest atomic.Uint64                                         // the clock callers read; the newest any call has used
+	cbase, _ := strconv.ParseUint(os.Getenv("TF_CFUZZ_CLOCK_BASE"), 10, 64) // lab/sw W5d: a clock that crosses a wrap
+	clock.Store(cbase + 1 + rng.Uint64N(1<<30))
 	newest.Store(clock.Load())
 	cfg.Clock = clock.Load
 	mode := rng.IntN(5)
@@ -224,6 +225,9 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 		if rng.Float64()*perH < 0.1 {
 			clock.Add(1 + rng.Uint64N(3*H))
 		}
+		if cfuzzJump && rng.Float64()*perH < 0.001 { // lab/sw W5d: an idle gap past the wrap's deadline
+			clock.Add(1<<31 + rng.Uint64N(1<<30))
+		}
 		now := clock.Load()
 		if maxLag > 0 && rng.IntN(4) == 0 {
 			now -= rng.Uint64N(maxLag + 1)
@@ -338,3 +342,7 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 	}
 	return res
 }
+
+// cfuzzJump (TF_CFUZZ_JUMP=1, lab/sw W5d): workers now and then move the
+// clock on by 2^31 ticks or more, an idle gap past the wrap's deadline.
+var cfuzzJump = os.Getenv("TF_CFUZZ_JUMP") == "1"

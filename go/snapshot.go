@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"math/bits"
 	"time"
 )
 
@@ -375,6 +376,15 @@ func (f *Filter) ReadFrom(r io.Reader) (int64, error) {
 	if s.err == nil {
 		if _, err := s.r.ReadByte(); err != io.EOF {
 			s.fail("trailing bytes")
+		}
+	}
+	if s.err == nil && wrapOn { // W5d: the stored ticks are the writer's; its cursor says when they were last swept
+		c := f.cursor.Load()
+		f.doneAt.Store(0)
+		f.noteDone(c)
+		if hi, lo := bits.Mul64(c, f.horizon); hi < f.lines {
+			t, _ := bits.Div64(hi, lo, f.lines)
+			f.lastNow.Store(t)
 		}
 	}
 	if s.err == nil && f.ownClock {

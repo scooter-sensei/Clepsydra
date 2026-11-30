@@ -1,0 +1,7 @@
+//go:build tfdrip
+
+package temporalfilter
+
+// regrowOn is the constant the mend's guards lead with, which e46c0d6's library does not have. This stub lets
+// drip_regrow_test.go build and run on that library, where nothing regrows.
+const regrowOn = true

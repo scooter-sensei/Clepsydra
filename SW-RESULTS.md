@@ -4893,3 +4893,1057 @@ loss differ little, as predicted.
   - the revival itself, and a fix of the gap-0 push.
 
 Target 7's status is the user's.
+
+## W15: dead drip logs regrown
+
+**Written after W12b's reading**, which found the one loss that puts target
+7's metric over 0.050 to be the dead logs'. At `stall:1000` (1% of events up
+to a second late) `tfdrip` reads 0.0502 to 0.0512 on W12's five seeds; the
+dead logs carry 0.959 to 0.969 of the gross loss there, 86 to 89% of their
+part in logs dead 10 s or more, since a log revives only after 1.56 to 1.88 s
+with no event, which a key of about 6 events a second seldom sees. W15
+changes the library, under a build tag of its own, so that a dead log
+regrows from the events after its death instead of waiting for quiet. It
+follows the mend form of W4b to W4e: the mend written before the rule,
+earlier clauses read again on the new tree, correctness gates beside the
+metric, and sights shown to fail without the mend. Target 7's status is the
+user's either way. Independent reviews of the design (four), and of the
+build, piece by piece and whole, are folded in; a choice that came from one
+is marked (a review's).
+
+**Choices** (the user's unless marked):
+
+- The mend: a dead log regrows (below). Set aside:
+  - never killing: writing a late event into the field where its count
+    lands, with `dripForget` moving a raced touch's code inside the field
+    to match the sequential order, and a hot key's case after the count.
+    No dead logs, but a late event mistimed by up to its delay, a code move
+    on the concurrent path and a hot-key case decided after the count, the
+    paths where W9's and leg 5's double pushes were found;
+  - reading the regrowing field before it is whole (proposed, taken: left
+    out). Sound by the same argument, but it changes `estimate` and
+    `dripCount`, and could win back at most W12b's young age bins (under
+    1 s, 0.9 to 1.5% of the dead part at `stall:1000`; 1 to 2.5 s, 2.3 to
+    3.8%);
+  - hot keys only: their dead part is 0.000235 to 0.000415 by seed, under
+    the 0.0012 and 0.0008 that (2026, 41) and (2026, 43) need back;
+  - reviving after less quiet: an all-ones field claims no event within 11
+    quanta, and a shorter wait would make it claim what is not so.
+- The tag: `tfregrow`, built only with `tfdrip`. `tfdrip` alone stays W4e's
+  library, which W12 to W14 and W12b read, so all three builds (default,
+  `tfdrip`, `tfdrip,tfregrow`) run on one tree and pair query for query.
+  `-tags tfregrow` without `tfdrip` fails with an error that says why.
+- The judging: target 7's metric at `stall:1000` with `tfregrow`, at most
+  0.050 on every one of W12's five seeds. Gates, which must hold before it
+  is read: the default build unchanged; every reading without lag
+  reproduced exactly; no harm at any of W12's nine delays (`tfregrow`'s
+  mean at most `tfdrip`'s on each seed, no window more than 1% above it).
+  The mean has no tolerance, kept after a review showed its thinnest
+  points (Predictions). The dead logs' share and W12b's split on the mended
+  build are reported, not judged: any mend lowers the dead share by
+  construction.
+- The cut's two gaps, which W4b's mend left for valid logs and a regrowing
+  log would inherit, are mended here, under `tfregrow` (a review's
+  finding): a history copied between a late count and its cut, and
+  `miss`'s W4d branch, which has no cut. Recording them as not covered was
+  set aside.
+- How the first gap is closed: each step that counts an event at a later
+  unit than its own cuts the log in the same atomic step (a 16-byte CAS of
+  both words, or else under a hold of word1, as `unpoint` and `stamp`
+  change the two words together, and `promote` checks word0 under its hold
+  of word1). Set aside: `dripForget` following the key to wherever it went,
+  which has to reach every place a copy can be (an alternate slot, a
+  relocation in flight, an eviction on its way to the stash, the stash and
+  the wait room).
+- Readers too (after a review found the pairing below): under `tfregrow`,
+  `slotWords` returns a snapshot of both words, so that no read pairs the
+  old log with the cut's count. Its form: the three loads retried in place
+  while word0 changes within its unit, never a false return while the key
+  holds the slot, then today's pair once the attempts are spent; 4 attempts
+  (proposed, and taken). A hand-over of the slot within the unit is tried
+  again too, and ends in today's false return on the next attempt, the
+  caller looking again. The sight's hook sits in the snapshot's own
+  function, so the default and `tfdrip` builds' `slotWords` is as it was.
+  Set aside: keeping the reader's pairing as a transient; returning the
+  re-read word0 (it closes the cut's pairing in one read but returns a
+  fresh push beside the register that does not count it yet); once the
+  attempts are spent, returning the re-read word0 instead of today's pair;
+  on a hand-over, returning today's pair at once (it would reopen the
+  pairing when a cut and a hand-over both land between the loads).
+- Production hardening, after a review of these choices for production
+  use: the default and `tfdrip` builds' compiled code is checked unchanged,
+  not only their answers (step 0), since W15 edits six of the default
+  build's hot-path files behind a constant guard and no answer gate would
+  see a change in what is inlined or how fast it runs; the holds the mend
+  adds follow written rules ("Inside a hold"), and the record says why the
+  cut loop under a hold ends, since on arm64, which has no CAS2, every cut
+  takes the hold; leg B's shared keys run again with CAS2 off
+  (`TF_NOCAS2=1`), the audit at their gates, so that the hold arm64 takes
+  is read under real concurrency too; what the race detector cannot see is
+  recorded (Not covered); what stands before the drip log could ship is
+  named ("Before the drip log could ship"), and clause 5's pass is read
+  against it.
+- The gates read again:
+  - equality, where nothing dies: the default build's `tfbench -exact` and
+    answer digest; `tfregrow`'s `tfbench -exact`, answer digest with Count,
+    W4b's periodic and sustained-burst workloads and W12's leg A at `none`
+    against `tfdrip`'s on the same tree, and `tfdrip`'s against the record;
+    `TestConformance` pinned at 11 and 162 differing ops and `TestMerge`'s
+    1 s bar at 50,202 against 16,537;
+  - correctness: W4e's clause 5 set (the suites in four modes,
+    `TestSlotUnitRaces` plain and under `-race`, `TestDripPushOnce` 5,000
+    rounds and 500 under `-race`, `TestBackgroundConcurrentCounts` 200 runs
+    and 20 under `-race`, the soak and the concurrent fuzzer under `-race`
+    5 minutes each); W13's push count on the head; W12's leg B. Of these,
+    the ones that reach the mend's concurrent path are `TestSlotUnitRaces`
+    and leg B's shared keys (a review's finding), beside the mend's own
+    race and gap sights;
+  - not read again, since nothing in them dies: W6's fresh seeds (one
+    goroutine, no lag), W7's both-ways check (one owner per key, ticks
+    rising), W14 (load without lag).
+- Proposed, and taken (each checked by the reviews):
+  - an event an earlier unit behind restarts a log that says nothing too (a
+    merged log under lag then regrows); merges and file snapshots still
+    write 0, so `TestMerge` is unchanged;
+  - the cut follows where the count lands: a hot entry's add (at the
+    event's own unit) cuts nothing, `promote`'s count at the last touch's
+    unit cuts, a hot restore keeps its log. `tfdrip`'s `dripForget` cuts a
+    hot key's log in the race needlessly; this is not the "hot keys only"
+    change set aside, which would spare a hot key's log on a late event in
+    one goroutine;
+  - where `bump`'s register branch changes nothing (a full register), the
+    cut still goes in, by a CAS of word0 alone, as `dripForget` cuts;
+  - after the CAS2 or the hold, `bump` skips its `strayed` recheck (a
+    review's): the count is certainly the key's there, and the recheck
+    could only count the event twice on a same-tag hand-over right after
+    it;
+  - `promote`'s cut has a sight of its own, and each cut and the snapshot a
+    mutation switch, so that no part of the mend is judged without a
+    reading that can fail (a review's);
+  - the gap sights use only the tree's own relocation and eviction code
+    and hooks e46c0d6 has, so that they run on e46c0d6's library;
+  - the compiled-code check: `-m=2`'s positions mapped to their enclosing
+    functions and compared per function, `-S`'s every TEXT symbol with only
+    its instruction lines' positions stripped, the added functions read
+    from the output; the build pinned (`GOTOOLCHAIN=local` with Go 1.24.7,
+    `GOAMD64=v1`, `CGO_ENABLED=0`, no `-race`) and compiled again for
+    arm64;
+  - every guard leads with its constant (`if regrowOn`, `regrowOn && x`,
+    `!regrowOn && x`, `dripOn && !regrowOn && x`), and none goes through a
+    local: Go 1.24.7's noder folds a constant only in an `if` or `for`
+    condition, and only where it settles the condition from the left
+    (`noder/writer.go:1545`, `:1581`, `:3124`, `:2847-2860`), so a local
+    or a trailing constant would leave code that `-m=2` charges
+    (`inline/inl.go:745-747`) (a review's);
+  - the audit at leg B's gates, judged 0 under `tfregrow` (a review's
+    change): without it the cut under real concurrency would be judged by
+    fixed interleavings alone. It costs leg B with `tfdrip` again, for the
+    audit's baseline;
+  - the suites run under `tfdrip` alone too, so that clause 3 compares
+    failures on one tree; W13's steps on 23f03b6 (its sight on W4d's
+    library and the fuzzer's power leg) are not run again: they read W4d's
+    library, not this one.
+
+**From the code** (e46c0d6; not a reading):
+
+- In leg A a log dies only by an event an earlier unit behind its key's last
+  touch: `next0`'s second case sets the log to 0 (`drip.go:50-51`). The
+  touch then counts it (`bump`, which returns the last touch as `ref`), and
+  `touch.go:372`'s test holds, so `dripForget` runs; it finds the log's
+  valid bit clear and returns (`drip.go:151`). A mend that leaves a valid
+  log there (a gap-0 push) would be undone by it; the marker leaves the
+  valid bit clear, so in one goroutine it survives (a review's
+  correction).
+- The race's cut changes with the mend. `TestSlotUnitRaces`' stamp and
+  unpoint subtests require the raced slot's words and answers to equal a
+  sequential order's (`slotunit_race_test.go:90-95`), and both sequential
+  orders end with a touch an earlier unit behind (`:142`, `:169`). In the
+  race, `dripForget` clears a valid log to 0 after the count lands a unit
+  later: 0 (says nothing, never regrows) against the sequential order's
+  bare marker; and it returns early on a regrowing field, which can hold
+  the raced touch's event. W4b killed the log in `next0` so that the
+  sequential order dies as the race does.
+- The cut's two gaps (checked against the code):
+  - a copy made between the late count and the cut. A relocation copies
+    the slot's words while they are as read (`cuckoo.go:376-386`), installs
+    the copy hidden, and takes the source by `install`'s CASes of both
+    words (`cuckoo.go:338-351`, called from `:405`). If that comes after
+    `bump`'s count (`register.go:292`) and before `dripForget`'s load, the
+    copy carries the event logged at its own quantum and counted a unit
+    later, and `dripForget` finds another key's words and returns
+    (`drip.go:148-155`). An eviction to the stash in the same window does
+    the same. `promote` counts an event from an earlier unit at the last
+    touch's unit too (`hot.go:441-442`), and `unpoint` starts a register at
+    word0's unit (`register.go:312-330`); both were covered only by the
+    same after-the-fact `dripForget`;
+  - `miss`'s W4d branch keeps a recalled history that already holds this
+    touch's event (`cuckoo.go:63-64`), and `nextReg` counts the touch at the
+    recalled last touch's unit (`cuckoo.go:46`); if that unit is later than
+    the touch's, the event is logged a unit away from where it is counted,
+    and nothing cuts the log. A hot restore is not affected: its entry
+    counts the event at the event's own unit (`hot.go:212-218`).
+- A register counts a late event at the last touch's unit (`nextRegU`,
+  `register.go:184-197`); a hot entry counts it at its own
+  (`hot.go:212-218`). `next0` sees word0 alone, so it cannot tell the two
+  apart. A dead log claims nothing, so it is right for both.
+- Every reader of the log checks its valid bit first: `estimate`
+  (`register.go:509`) and `next0`'s pushes (`drip.go:47`, `:53`); so do the
+  audits (`drip_probe_test.go:28`, `countcheck_test.go:105`). A dead log's
+  11 field bits are read by nothing, and are free to hold the regrowing
+  field.
+- Nothing dies on traffic without lag in one goroutine: W12's and W12b's
+  runs at `none` read no dead query, the answer digest's clock only steps
+  forward (`answers_test.go:126`), and so does every conformance
+  scenario's touch. A mend confined to dead logs moves none of those
+  readings.
+- W7's scenario tells a lost log by a field of 0 (`dripcount_test.go:264`);
+  a cut log under `tfregrow` reads 1, and would show as Count high or low
+  instead. W7's kinds are not judged here: its scenario runs in step 4 for
+  W13's push counts, and its `TestDripConcurrentCounts` passing is read as
+  a regression check.
+- Most concurrent gates never reach the race's cut (a review's finding):
+  `TestDripPushOnce` and `TestBackgroundConcurrentCounts` give each key one
+  worker, whose ticks rise (`drip_probe_test.go:107-109`,
+  `background_test.go:97-99`), so nothing in them dies; W7 likewise; the
+  fuzzer's own keys lag up to two units (`fuzzconc_test.go:170`,
+  `:362-363`), so their logs die and regrow there, but its at-rest log
+  check skips the shared and straggler keys (`:39-46`, `:283`), the only
+  keys with two touchers, and on its own keys `logHigh` checks the log
+  against the key's events, not the register (`countcheck_test.go:96-141`).
+  Leg B's shared keys reach the race (`ovlu` 1 to 96 a delayed run,
+  `lab/w12/b-drip.txt`).
+- Readers take both words through `slotWords` (`slots.go:76-90`): word0,
+  word1, word0 again. A re-read in another unit returns false (a realign
+  between the loads would pair the old last touch with the new register);
+  one that differs within the unit returns the first word0. Its callers:
+  `read` (`touch.go:87`), and through it `count` (`CountAt` and the batched
+  counts, `batch.go:49`), `touchIfBuzz` (`buzz.go:271`) and `ContainsAt`
+  (`filter.go:512`); `lookupStable` (`touch.go:144`), and through it
+  `estimateAt`'s retry (`:55-62`), the miss and ConstantTime paths, Merge
+  (`merge.go:57`) and Resizable's move (`resize.go:83`, `:86`); and touch's
+  warm check (`touch.go:276`, `ok` alone). On a false return with the slot
+  found, `read` calls `stashMay` and loops, and `lookupStable` loops on
+  `runtime.Gosched()` (`touch.go:87-99`, `:143-150`): a false return for a
+  change within the unit would spin the readers of a busy key. Copies do
+  not read through it: `relocate` refuses on any change of word0
+  (`cuckoo.go:384-385`), and `install` compares both words (`:339-347`).
+- word0 can come back to a value it held (ABA): `markSat` turns the
+  saturated bit on and off (`slots.go:98-113`), with touches between whose
+  push changes nothing (`touch.go:358` skips `n0 == w0`); and under
+  `tfregrow` a log cut to the bare marker regrows by 11 gap-0 pushes to
+  `dripV|0` under the same last touch. No write moves the last touch back:
+  `next0` keeps `max(now, last)` (`drip.go:57`), realign and stamp move it
+  to a later unit, and a merge keeps the later of the two (and needs both
+  filters quiescent, `merge.go:16`). Under one last touch `next0` pushes
+  only zeros (`drip.go:53-54`); a one needs a later last touch.
+- A hand-over changes word0 within its unit too: `install` takes word1
+  busy, writes the new occupant's word0, then its word1
+  (`cuckoo.go:337-349`), for a relocation's hand-off (`:405`), an eviction
+  (`:269`) and the Background placer (`stash.go:161`, `:172`). A reader
+  that loaded the key's two words before the hold and re-reads the new
+  occupant's word0 in the same unit gets the key's own pair
+  (`slots.go:86-89`). The placer is a goroutine of its own
+  (`stash.go:176-180`), running only while a key waits for a slot
+  (`cuckoo.go:76-88`).
+- Leg B's queries are taken at rest: the main goroutine reads after each
+  gate, with the workers idle (`swlag_test.go:370-382`). The concurrent
+  fuzzer reads its shared keys beside their touches
+  (`fuzzconc_test.go:372-384`); the soak's workers read only their own keys
+  (`soak_test.go:83-122`). In ConstantTime a reader and its key's touches
+  take the key's stripe (`touch.go:104-106`, `:249-251`), so no read there
+  straddles a touch. The fuzzer's shared-key check is `r.Upper < exact`
+  (`fuzzconc_test.go:391`); Upper is `max(n, upper)` (`register.go:513`),
+  so a log paired with the wrong count can only raise it. No check in the
+  fuzzer reads the reader's pairing.
+
+**The mend** (`tfregrow`; the default build and `tfdrip` alone unchanged).
+Every change is an `if regrowOn && …` block added beside e46c0d6's
+unchanged statements, none through a local; the one existing condition
+rewritten is `touch.go:372`'s, whose constants fold back to e46c0d6's in
+the default and `tfdrip` builds. In those builds Go 1.24.7's noder leaves
+no node for a folded block (`noder/reader.go:1643-1646`, `:1666`), and
+step 0 found their compiled code equal to e46c0d6's (Before the rule).
+
+- **The encoding.** The valid bit and the 11-bit field keep their places.
+  Valid set: the log as before. Valid clear and the field 0: the log says
+  nothing (a merge, a word written without the log), until a gap of 11
+  quanta. Valid clear and the field not 0: a log regrowing; its highest set
+  bit is a marker, and the bits below it are the codes pushed since it
+  restarted. `drip.go`'s header comment says so; its sentence "Upper never
+  reads it." is kept as it was (Upper's sentence is an open decision).
+- **`next0`** (`drip.go`). An event an earlier unit behind the last touch
+  restarts the field below a marker (the field 1, valid clear), whatever
+  its state. An event after the last touch: a gap of 11 quanta or more sets
+  all ones and valid, as before; a valid log takes the gap as before; a
+  regrowing one takes it the same way, its marker moving up by the code's
+  length (`dripRegrow`), and once the marker has left the 11 bits every bit
+  is a code pushed since the restart, and the log is valid. An event at or
+  behind the last touch in its unit pushes a gap of 0 into a valid or
+  regrowing log. A log that says nothing takes no push. The added cases:
+
+  ```go
+  } else if regrowOn && d != 0 { // case now > last, after the valid case
+      d = dripRegrow(d<<(g+1) | (1<<g - 1))
+  }
+  …
+  if regrowOn { // case f.unitOf(now) < f.unitOf(last), after d = 0
+      d = 1
+  }
+  …
+  } else if regrowOn && d != 0 { // default, after the valid case
+      d = dripRegrow(d << 1)
+  }
+
+  func dripRegrow(x uint64) uint64 { // valid once the marker has left the field
+      if x > dripMask {
+          return dripV | x&dripMask
+      }
+      return x
+  }
+  ```
+
+- **The cut, with the count.** A step that counts an event at a later unit
+  than the event's own cuts the log to the bare marker (1, valid clear) in
+  the same atomic step, so that no copy or relocation carries the count
+  without the cut, and, with the reader's snapshot, no read pairs the count
+  with the uncut log, within the snapshot's attempts. `dripCut(w0)` is
+  word0 with its log cut where `dripOf(w0) > 1`, tested on all 12 bits
+  (`dripV|0` and `dripV|1` are valid logs, and the second can hold the
+  event; a review's). The steps:
+  - `bump`'s register branch (`register.go`, a block before the plain
+    count's `nw == old`), when `refU > nu` and `dripOf(w0) > 1`: where the
+    count changes nothing (a full register), a CAS of word0 alone to
+    `dripCut(w0)`, returning as the plain branch does then, word1 not
+    stored and no `testHookBumped`; otherwise the count's word1 and
+    `dripCut(w0)` together, by `cpu.CAS2` of both words where it exists,
+    else by `cutHeld`, a hold of word1 in a function of its own (its move
+    counted begun at its top and done by `defer`: in `bump`'s retry loop a
+    `defer` would run only when `bump` returns, leaving `begun` ahead of
+    `done` across retries; a review's). Either landed: `testHookBumped`,
+    then return, with no `strayed` recheck. Any failure: `reset = false`
+    and the loop again, as the plain CAS's failure (a concurrent touch may
+    have reset the register, so the retry merges). The hold is taken after
+    `testHookBumping` returns, or a touch run inside the hook would wait on
+    the busy word1 forever. `bump`'s doc comment still describes the
+    word1-alone CAS; the branch's own block comment covers it (left so, so
+    that the mutation patch's base stays as checked). When the log is
+    already cut (`dripOf(w0) <= 1`), as in one goroutine after `next0`'s
+    restart, the branch is the plain CAS of word1;
+  - `unpoint` (`register.go`), where the fresh register lands at word0's
+    unit and that is later than the event's: `dripCut(w0)` in place of
+    `w0` as the new word0 of its `CAS2`; under its hold, `cutWord0` before
+    word1 is stored, and on false word1 back and the step refused;
+  - `promote` (`hot.go`), where `hotEntryFor` counts the event at the last
+    touch's unit (`unitOf(now) < unitOf(last)`): under its hold, after its
+    word0 check, `cutWord0` before word1 is published, and on false word1
+    back, the entry closed and the promotion refused;
+  - `cutWord0` (`register.go`), the holds' word0 loop: re-read word0,
+    return false if it is no longer the key's (`>>47`), true if its log is
+    already cut (`dripOf <= 1`), else CAS it to `dripCut` of what was read
+    until the CAS lands;
+  - `miss`'s W4d branch (`cuckoo.go`), where the recalled history is a
+    register (not a hot restore) whose last touch's unit is later than the
+    touch's: `low` cut before `claim` installs it, so the history goes in
+    (or waits) already cut. A hot restore keeps its log: its entry counts
+    the event at its own unit.
+
+  Under `tfregrow` the `dripForget` call at `touch.go:372` is skipped
+  (`if dripOn && !regrowOn && …`): the count did the cut. `hotAdd` counts
+  at the event's own unit and cuts nothing. `testHookBumped` fires after
+  word1 is stored in every branch that stores it. W13's tally does not note
+  the cut as a push's store. These four are the only steps that count an
+  event at a later unit than its own (a review's reading): `nextRegU`
+  counts at `max(refU, nu)` and `bump` never sees `nu > refU`;
+  `hotEntryFor` counts later only from `bump`; `hotAdd`, the hot entry's
+  add and demotion count at the event's own unit; the batches,
+  `TouchIfUnder` and buzz count through `touch`; merge, resize, the stash,
+  the wait room and ConstantTime's put-back copy words without counting.
+  With `tfdrip` alone every one of these steps, and `dripForget`, is as
+  before.
+
+  **Inside a hold** (the rules for the holds W15 adds or changes: `bump`'s
+  `cutHeld`, and `cutWord0` in `unpoint`'s and `promote`'s; the library's
+  other holds do not meet them: `realign`'s calls a hook and takes the hot
+  table's lock, `install`'s and the sweep's call hooks). Between taking
+  word1 busy and storing it, such a hold runs only atomic loads, CASes and
+  stores and arithmetic on what it read: no hook, no lock, no reachable
+  panic. `bump`'s and `promote`'s counts are computed before the hold;
+  `unpoint`'s under it, from word0 read there, arithmetic alone. Its move
+  is counted begun before the hold and done by `defer` in the hold's own
+  function. A busy word1 left behind would hide the key from every lookup
+  (`find` matches word1's tag, `slots.go:152`); the rules keep "a caller
+  that recovers keeps a usable filter" (`touch.go:286-288`) true of the new
+  holds.
+
+  The word0 loop under a hold ends. While word1 is busy no new touch finds
+  the slot, and `bump` refuses the busy word1 (`register.go:243`). The
+  writers of word0 during a hold are three, and each writes once: a touch
+  that found the slot before the hold and pushes (its count then fails on
+  the busy word1, its next lookup waits out the counted hold, and W4c's
+  gate keeps it from pushing again); `bump`'s word0-alone cut of a full
+  register, by a touch that read word1 before the hold; and `markSat`
+  setting the saturated bit (`slots.go:110`; a clear reads word1 and
+  stops). None moves word0's unit, and each of the loop's failed CASes is
+  one of those writes. On arm64 (`cas2_other.go`: no CAS2) every cut takes
+  the hold.
+- **The reader's snapshot** (`slots.go`). After `slotWords`' no-slot check
+  (`i < 0`: `read` passes -1 on every miss), `if regrowOn { return
+  f.slotWordsSnap(i, fpd, tg) }`. `slotWordsSnap` makes up to 4 attempts,
+  each loading word0, calling `testHookSlotWords(i)` if set, loading
+  word1, and loading word0 again:
+  - a fingerprint, displaced bit or tag that no longer match (a busy word1
+    among them): false, as before;
+  - the re-read equal to the first load: the two words, which held
+    together when word1 was loaded;
+  - the re-read in another unit: false, as before (the realign
+    protection);
+  - the re-read different within the unit: the next attempt; on the
+    fourth, that attempt's first word0 with its word1, today's pair.
+
+  It never returns false while the key holds the slot. A hand-over within
+  the unit now ends with the next attempt failing identity and returning
+  false; the caller looks again and finds the key at its copy, whose words
+  differ only in the displaced bit, or in the stash, which holds the
+  evicted pair: no answer moves, and the false comes once per hand-over.
+  What it closes: a CAS2 changes both words at once, so a read straddling
+  it re-reads a changed word0 and tries again; under a hold word1 reads
+  busy, and the hold stores word1 after cutting word0, so a word1 that
+  counts the event comes with a word0 already cut. Where word0 left and
+  came back between the loads (`markSat`'s toggle, a regrowth to
+  `dripV|0`), the pair is the one `slotWords` returns for the same loads;
+  none of those can bring back a word0 whose log places the cut event at
+  its own quantum (such a log is valid with a one below the event's zero;
+  under one last touch a cut log regrows by zeros alone, valid again only
+  as `dripV|0`; every copy carries the cut). So no read pairs the old log
+  with the cut's count, unless word0 changes within its unit on all four
+  attempts and the cut lands in the last. What remains, as before, is what
+  holds at one instant: between a touch's push and its count the log
+  holds an event the register does not count yet. The cost: up to three
+  more attempts, three loads each, on a key whose word0 changes while it is
+  read; nothing for a key at rest. `testHookSlotWords` is declared and
+  documented beside it; `filter.go` is unchanged.
+- **The tag.** `regrow_on.go` (`tfdrip && tfregrow`: `regrowOn = true`),
+  `regrow_off.go` (`!tfregrow`: false), a constant in both, as `dripOn` is;
+  `regrow_needs_drip.go` (`tfregrow && !tfdrip`) defines `regrowOn` false,
+  so that nothing else fails, and names the undefined
+  `tfregrow_needs_tfdrip`, the one error. `estimate`, `dripCount`, merges,
+  file snapshots, resizes, relocation, eviction, the stash and the wait
+  room are unchanged.
+- **Why a regrown log's claims hold.** Every zero in it is a delivered
+  event at its quantum: the first code after the restart ends on the last
+  touch at the restart, an event, and every later one on the touch before
+  it. The events it does not hold (the late one, and all delivered before
+  the restart) are at or before the last touch at the restart, so the cut
+  code at the field's end bounds them as a full log's does. An event an
+  earlier unit behind while it regrows restarts it again; one behind in its
+  unit is pushed at the last touch's quantum, as in a valid log (the off
+  logs' mistiming, not mended here).
+- **Both orders still die alike.** In `TestSlotUnitRaces`' stamp and
+  unpoint subtests both the sequential and the raced order end at the bare
+  marker, slot and answers equal: in the race the cut comes with D's count
+  (stamp: `bump`'s register branch after E's demotion and A's realign;
+  unpoint: `unpoint` at T's unit). Demote has no late touch and ends all
+  ones, valid, in both.
+- **The rule the mend keeps.** A log and the register that counts its
+  events change together: no step leaves an event counted at a later unit
+  than the log places it. That is the slot protocol's own rule for word0's
+  unit and word1's register (`TestSlotUnitRaces`, SlotUnit.tla), extended
+  to the log, and, through the snapshot, to its readers within four
+  attempts. A transient remains: between a touch's push and its count, the
+  log holds an event the register does not yet count; a copy made then
+  carries it uncounted, and the touch's count, failing on the changed
+  words, looks again and counts it at the copy, with the cut if the copy's
+  unit is later.
+
+**The mend's tests.** Each check logs a line `W15 case <name>: ok=<true|false>
+…`, `<name>` being `t.Name()` and the check's own name (a realign mode
+before the check: `TestDripRegrowRace/valid/cas2/inhook`), so that clause
+1's lists are written by name. Under `TF_NOCAS2` the `cas2` names are not
+run, never read as passed.
+
+- `go/drip_regrow_test.go` (`tfdrip`; it names only `regrowOn` of the
+  mend's identifiers, and only hooks e46c0d6 has, so that it compiles there
+  with the stub `lab/w15-stub_test.go.txt`, `regrowOn = true`): each test
+  asserts W4e's behaviour under `tfdrip` and the mend's where `regrowOn`.
+  - `TestDripRegrowNext`: `next0` on hand-made words, 23 cases: a valid log
+    in order, at a gap of 11, behind in its unit, an earlier unit behind;
+    the bare marker after a gap of 0, 1, 5 and 10; a regrowing field whose
+    marker stays in the field, reaches bit 11 exactly, passes it, and a
+    marker at bit 10 pushed by a gap of 10 (no bit above the field); a
+    regrowing field at a gap of 11, an earlier unit behind, behind in its
+    unit; a log that says nothing in order, at a gap of 11, behind in its
+    unit, an earlier unit behind, then three in-order pushes regrowing it.
+  - `TestDripRegrowSight` (touches): a key touched in order, then an
+    earlier unit behind (dead: the field 1 under `tfregrow`, 0 under
+    `tfdrip`), then at gaps of one quantum within one unit: under
+    `tfregrow` grow until the sixth touch and valid at it (field `0x555`),
+    its field the in-order field of its deliveries, and its Count at 250 ms
+    3, that of a key given the same deliveries in order (Count only: the
+    late event sits in the late key's bucket 0, so its Upper is one
+    higher); under `tfdrip` still dead, Count 2.
+  - `TestDripRegrowRace` (the race W4b's `dripForget` mends, now cut with
+    the count), on `newMinuteFilter`, under `realignModes` (A's realign by
+    `realign2U` and by the hold): a register's touch D in its last touch's
+    unit, and in D's count (`testHookBumping`, first call only) a touch A
+    in the next unit, so that D's event stays in the field and D's count
+    lands at A's unit. The raced slot's words and answers must equal the
+    sequential order's (A, then D an earlier unit behind). Three variants:
+    a valid log; a regrowing log (where `regrowOn`), restarted at L0 with
+    `q(A) - q(L0) <= 8`, so that the marker stays at bit 10 or below after
+    A's push (a review's); `promote`'s cut: inside the hook, A and 30 more
+    touches at A's unit, so that bucket 0 is full and D's retried count
+    promotes. Inside the hook the test asserts the hook ran once and the
+    field's state with D's event in it; after D's touch, that D's count
+    retried with `ref` at A's tick, and in the third that it promoted.
+    `Race/regrowing/*/answers` fails in no setting (where the two logs
+    differ neither is valid, so `estimate` reads the equal registers): a
+    regression check.
+  - `TestDripRegrowMoved` (the first gap's sight): the race, and in
+    `testHookBumped` a relocation of the key's slot to its alternate line by
+    the tree's own `relocate` (`TestCountThenMoveCountsOnce`'s layout, the
+    pick asserted by `testHookPicked`), the new occupant of another tag.
+    The key's words at its new slot and its answers must equal the
+    sequential order's (A, D an earlier unit behind, the same relocation).
+    Under `tfdrip` the copy keeps D's event, valid, against the sequential
+    order's 0. Both `realignModes`.
+  - `TestDripRegrowRecall` (the second gap's sight): a register key K and a
+    touch T in its last touch's unit; in T's count a touch A moves K into
+    the next unit, and an insert of N evicts K to the stash, so that T's
+    count fails, T looks again, and `miss` recalls K through its W4d branch
+    and counts T at A's unit; T's install then evicts N, with one event
+    (the other keys carry 4 events or more, so that the sequential order's
+    eviction takes K, not a tie). K's state as `f.read` gives it must equal
+    the sequential order's field by field, and its answers through
+    `CountAt`. Under `tfdrip` the installed log keeps T's event at its own
+    quantum.
+- `go/drip_regrow_cut_test.go` (`tfdrip && tfregrow`, head only: it names
+  `dripCut`, `cutWord0` and `testHookSlotWords`):
+  - `TestDripRegrowCut`: `dripCut` on hand-made words, valid (among them
+    `dripV|0` and `dripV|1`), regrowing, the bare marker, saying nothing,
+    each cut once and again; the rest of word0 unchanged.
+  - `TestDripRegrowHoldLoop` (the hold's word0 loop must end, leaving a
+    regrowing field): `cutWord0` against the writers a hold meets. K's
+    word1 taken busy by hand; 8 goroutines each push one gap-0 event into
+    word0 (`next0` at the last
+    touch, from a fresh load, by a CAS retried until it lands), as a touch
+    that found the slot before the hold pushes once; they count themselves
+    ready and spin on a flag. The test waits, by atomic loads of word0
+    alone, until at least j pushes have landed (each adds a trailing zero
+    to the valid field; `seen` is the count its last load read), j running
+    from 0 to 8 over the rounds, then calls `cutWord0` while at most 8 -
+    seen may still race it: the cut starts after at least j pushes by
+    construction, and whether a push lands after it is chance. Every round
+    must end with the cut made, word0's log the bare marker regrown by the
+    k pushes that landed after the cut (the field `1<<k`, valid clear, `k
+    <= 8 - seen`), and the rest of word0 as it was. 1,000 rounds (100 under
+    `-short`; `TF_W15_ROUNDS`). Reported, not judged: rounds by k; among
+    the rounds with j = 0 (the cut called at once, the test's form before
+    the rule), those with a push before the cut; the rounds with pushes on
+    both sides of the cut; and those with a push landed after the test's
+    last load of word0 and before the cut landed (`raced`), the bound on
+    the rounds in which a push could have met the loop. No count tells a
+    push between `cutWord0`'s load and its CAS (the loop's retry) from one
+    before its first load: the record does not claim the retry seen.
+  - `TestDripRegrowRead` (the reader's sight): `TestDripRegrowRace`'s valid
+    variant with D's touch in a goroutine of its own, parked inside its
+    `testHookBumping` after A's touch (one goroutine cannot place a
+    reader's first load after A's realign and before D's count). The test
+    reads K through `f.read(k, now, -1)`, with `testHookSlotWords` acting
+    on K's slot's first call only: in it the test loads word0, lets D go
+    on, and waits until D's touch has returned. Two named checks: the
+    straddle (at the hook word0 holds a valid log with a zero at bit g =
+    q(A) - q(D) and g ones below it, 1 <= g <= 10; at rest the bare marker;
+    both with A's tick as the last touch) and the pairing (the two raw
+    words `read` returned equal the slot's words at rest). The hook's calls
+    are reported, not judged: 2 on the head, 1 with `bump`'s cut or the
+    snapshot switched out. Both `realignModes`. `TestDripRegrowRead` cannot
+    run on e46c0d6, which has no hook inside `slotWords`: the snapshot is
+    read by its sight on the head and by the fifth switch alone.
+  - `TestDripRegrowReadBound` (a key pushed on every attempt of the
+    snapshot must still be read, after 4 attempts): K touched once (field
+    `0x7ff`); the hook, on every call, CASes a gap-0 push into K's word0,
+    so that every attempt's re-read differs within the unit. `f.read(k,
+    last, -1)` must return K's words from the table, the hook run 4 times,
+    the returned word0 the one the fourth attempt loaded first (`0xff8`).
+  - `TestDripRegrowReadAbsent` (a key with no slot must never reach the
+    snapshot, which would slice below the table): `CountAt` of a key never
+    touched (Count 0, Seen false, no panic), and a key evicted to the stash
+    read through `f.read` from the stash.
+- **The mutation sights** (`lab/w15-cut.patch`, applied by the runner to a
+  worktree of the head): `TF_W15_OFF=<site>` takes one part out, the count
+  alone as in e46c0d6's code and `dripForget` still skipped: `bump` (its
+  CAS2, hold and full-register paths alike), `unpoint` (both paths),
+  `promote`, `miss`, and `snap` (`slotWordsSnap` returning after its first
+  attempt as `slotWords` does, its hook still firing). One switch at a
+  time, under `tfdrip,tfregrow`, over the `TestDripRegrow*` tests and
+  `TestSlotUnitRaces` (whose stamp, unpoint and demote leaves log no case
+  line and are read from `go test -v`'s `--- PASS`/`--- FAIL` lines).
+
+**The probe** (`go/swregrow_test.go` with `swregrow_drip_test.go` and
+`swregrow_nodrip_test.go`, `TF_EXP=1`, three builds; W12's and W12b's test
+files called, not changed).
+
+- **The runs.** W12's leg A on (9, 9) and (2026, 41) to (2026, 44) at W12's
+  nine delays, each build once: 45 runs a build, W12's line for each, the
+  build named `default`, `tfdrip` or `tfregrow`, and a `W15 run:` line.
+  Leg B in both drip builds: (9, 9), nine delays, plain, Background and
+  ConstantTime, owned keys once (they must equal leg A query for query)
+  and shared keys three times; under `-race`, `jitter:1000`, plain, the
+  shared keys once; and leg B's shared keys again under `TF_NOCAS2=1`:
+  nine delays, plain and Background, three times each. With CAS2 off every
+  cut takes the hold, the path arm64 takes in production; every other
+  concurrent run of the reading leaves CAS2 on. ConstantTime is left out
+  there (it serializes a key's touches, so no cut races), and so are owned
+  keys (one toucher each).
+- **The audit at leg B's gates.** At every gate of a shared run, the
+  workers idle and the filter at rest, `dripAudit` (no bucket holds more
+  logged events than the register counts there) on the keys touched that
+  tick; counted per run and printed beside the run's W12 line, judged 0
+  under `tfregrow`, reported under `tfdrip`. Its power is partial: it sees
+  a missing cut only where the event's own bucket ends with more logged
+  events than counted.
+- **The class.** W12b's (none, no log, dead, clean, off, with the hot bit),
+  and grow: valid clear with codes below a marker. A dead query is valid
+  clear with the field 0 or the bare marker. Both answer as the default
+  build's.
+- **The model.** The probe's own `next0` with the marker's cases, compared
+  with the slot's 12 bits after every delivery (`modelmism`, judged 0),
+  checked against hand-worked logs and an independent fold.
+- **Dead since.** As W12b's: from the delivery that turned the log from
+  valid to not valid, kept until it reads valid again; a dead or grow
+  query's age is now less that.
+- **The per-query file.** W12b's, its version 2: the build 0, 1 or 2, the
+  class with grow. 240,000 queries a run, 135 files, about 500 MB in
+  `~/lab-sw-out/w15-q/`, not committed (the runs replay).
+- **The join** (`TestShortWindowRegrowJoin`, no filter). For each seed and
+  delay, the three builds' files and the same seed's three with no delay.
+  It checks each header against the file it is read as, its trailer, CRC
+  and record count; the queries agreeing in key, window and exact count
+  across the builds and against none; a `tfdrip` dead query answering as
+  the default build's (`deadmism`), and a `tfregrow` dead or grow query
+  likewise (`growmism`); no record classed impossibly (`badcls`). It
+  prints integers: W12b's split per class and window for each drip build
+  against the default build; and per `tfdrip` class, each class's queries,
+  exact sums and the error sums of all three builds, so that what
+  `tfregrow` wins back is read query for query, by class, hot and register,
+  and age bin.
+- **Sight** (`TestShortWindowRegrowSight`, hand-made states, three builds):
+  W12b's fifteen states as they read in `tfdrip`, and under `tfregrow` the
+  dead ones read dead or grow as the mend makes them; a late event, then
+  six pushes one quantum apart (grow, then clean); a late event while
+  regrowing (back to dead); a late event in its unit while regrowing (grow,
+  then off once valid); a late event, then a push into the next unit, on a
+  register and on a hot entry: 26 states. In the default build every
+  touched key reads no log.
+
+**The runner** (`lab/w15.sh`) and **the joiner** (`lab/w15.py`). The runner
+refuses an uncommitted tree, a revision that does not resolve, and a
+per-query directory other than a direct child of `~/lab-sw-out` named
+`w15*-q` (a scratch clone's `dry15*-q`, never the reading's own); every
+override (`W15_Q`, `W15_STEPS`, `W15_DELAYS`, the `-run` patterns) is
+refused unless `W15_LAB` names a scratch clone. Outputs in `lab/w15/`.
+Steps:
+
+0. the base: the library's files that differ from e46c0d6's are exactly
+   `go/cuckoo.go`, `go/drip.go`, `go/hot.go`, `go/register.go`,
+   `go/slots.go`, `go/touch.go` and the three tag files; W12's three test
+   files equal 073d7da's and `swsplit_test.go` b9dd783's; `go vet` clean in
+   the six tag sets (none, `tfpush`, `tfdrip`, `tfdrip,tfregrow`,
+   `tfdrip,tfpush`, `tfdrip,tfpush,tfregrow`), judged by the runner alone
+   (a failure leaves step 0 without its done line); `go vet -tags tfregrow
+   .`'s one message. The compiled code: four trees (e46c0d6's; the head;
+   e46c0d6's with a comment line inside `touch` and inside `bump`; the head
+   with `touch.go:372`'s guard written with `!regrowOn` last), each built
+   with a fresh `GOCACHE`, `go build -gcflags=-m=2` and `-gcflags=-S`, for
+   amd64 (`GOAMD64=v1`) and arm64; `lab/w15-code.py` compares them (in each
+   `-m=2` output every position mapped to its enclosing function, read from
+   that tree's source, the added functions' lines set apart; every `-S` TEXT
+   symbol compared with only its instruction lines' `(file:line)` stripped;
+   data symbols not compared, those only the head has listed; the
+   references to added symbols from symbols both trees have counted):
+   `gate-<arch>-<build>` (e46c0d6 against the head, default and `tfdrip`),
+   `shift-amd64-<build>` (e46c0d6 against its shifted copy), `mend-<arch>`
+   (the head's `tfdrip` against its `tfdrip,tfregrow`), `guard-amd64-tfdrip`;
+1. the sights: `drip_regrow_test.go` and the stub on a worktree of e46c0d6,
+   `tfdrip`; the mend's tests on the head under `tfdrip` and
+   `tfdrip,tfregrow`; the five switches on the patched worktree of the
+   head; the probe's sight in three builds;
+2. equality: the default build's `tfbench -exact` and digest against
+   `verify/expected/`; `tfdrip`'s `tfbench -exact` against
+   `lab/w4e/exact-drip.txt`; `tfregrow`'s `tfbench -exact`, digest with
+   Count, and `TestShortWindowRobust`'s periodic and sustained lines
+   against `tfdrip`'s on this tree; `TestConformance` in both drip builds;
+3. correctness, `tfdrip` and `tfdrip,tfregrow`: the suites (`go test -short
+   ./...`) in four modes; under `tfdrip,tfregrow`: `TestSlotUnitRaces`,
+   `TestDripRegrowRace`, `TestDripRegrowMoved`, `TestDripRegrowRecall` and
+   `TestDripRegrowRead`, plain and under `-race`; `TestDripPushOnce` (5,000
+   rounds, 500 under `-race`); `TestBackgroundConcurrentCounts` (200 runs,
+   20 under `-race`, one binary run at a time); the soak and the concurrent
+   fuzzer under `-race`, 5 minutes each;
+4. W13's head runs, copied from `lab/w13.sh` (which is not rerun), with
+   `tfdrip,tfpush,tfregrow`, outputs in `lab/w15/w13/`: the legs and paths
+   (plain and under `-race`), the race (200,000 rounds; 20,000 under
+   `-race`), W11's legs and W4e's test, W7's scenario (Background, spread,
+   20,000 rounds), and the fuzzer's three head legs (as it is,
+   `TF_CFUZZ_STRAGGLE=1`, `TF_CFUZZ_TAGS=8`), 60 minutes each;
+5. the probe: leg A in three builds, the join; leg B in both drip builds;
+   its `-race` run; its shared keys under `TF_NOCAS2=1`; the plain, `-race`
+   and `TF_NOCAS2` runs kept apart by file name (`b-`, `brace-`,
+   `bnocas2-<build>.txt`), since their W12 lines share every field;
+6. the joiner, whose exit is folded into the runner's.
+
+The timeouts: 30 minutes for a sight, a conformance run or a W13 leg, 60
+for a suite, a digest, a robust run, the join or a run under `-race`, 120
+for leg A a build; none for leg B, the soak, the fuzzers and W7's scenario.
+Of the capped runs, none before the rule, nor W4e's, W12's or W13's, came
+within a twentieth of its cap (the nearest a digest, 72 s against 60
+minutes). A step logs its done line only if
+every run in it has its expected lines; a package that did not build is no
+run. The joiner reads each line's build, seed and delay from its fields
+(only the kind of a leg B run from its file's name); a clause with nothing
+to read is NOTHING READ, and one read on part of its list NOTHING READ (in
+part), never a pass.
+
+**Before the rule** (not a reading).
+
+- The pieces were built and each read by a fresh reviewer, then the whole.
+  Fixed from them, before any run: a guard through a local, which would
+  have stayed in the default build's code (now every change an added block
+  led by its constant); a cut whose failure skipped `reset = false`; a
+  `-S` split at TEXT symbols alone, which would have put every data symbol
+  in the last function, and a count of calls among the added functions
+  (now data set apart and only calls from symbols both trees have
+  counted); `-m=2` lines at Go's own positions compared by a path that
+  depends on the tree's depth (now grouped apart, the path made
+  independent); a class above grow left uncounted in the join (now
+  `badcls`, with W12b's conditions); a joiner that let a twice round in
+  W13's race pass, read a suite crashed after W4e's failures as held, and
+  read a missing `-race` or `TF_NOCAS2` file as held (now each fails or
+  reads NOTHING READ (in part)); a runner whose scratch trial could clear
+  the reading's own per-query directory (now refused); no override
+  reaching step 3's suites, so that a trial would have run them before the
+  rule (now `W15_RUN_UNIT`, scratch only); HoldLoop's pushers parked on a
+  channel, so that the cut met no push (then spinning ready; see below).
+- No filter: `TestDripRegrowNext` and `TestDripRegrowCut` pass (43 case
+  lines under `tfdrip,tfregrow`, 23 under `tfdrip`);
+  `TestShortWindowRegrowModel` (the model against hand-worked logs and 200
+  random sequences against the fold) and `TestShortWindowRegrowFile` (the
+  file's refusals, and the join on hand-made triples through every branch)
+  pass in three builds; `lab/w15-code-test.sh`, 25 hand-made pairs, each
+  as expected; `lab/w15.py` on 24 fabricated sets (`~/lab-sw-out/fab15`,
+  each read as its `expect.txt` names it): a set meant to hold holds, exit
+  0; one planted failure a clause (an e46c0d6 case passing, a `tfregrow`
+  exact line differing, an audit `bad=1`, a `modelmism=1`, (2026, 41)
+  `stall:1000` at 0.0501, a window at 1.0101 times `tfdrip`'s) fails that
+  clause alone, clause 5 printing not read beside it; fifteen more, for the
+  joiner's ties and guards: a skipped leaf, a twice round, a crashed, cut
+  or killed suite, an orphan audit, a class above grow, a join's sums
+  untied, a fuzzer kind low or missing, and a mean one event over each fail
+  their clause; a `tfdrip` window of 0 fails clauses 4 and 6; a missing
+  `-race` or `TF_NOCAS2` file and a `TF_NOCAS2` run with `ovlu` 0 read
+  NOTHING READ (in part); an empty set reads NOTHING READ,
+  one missing (2026, 43) NOTHING READ (in part), exit 1. Vet clean in
+  the six tag sets; `-tags tfregrow` alone its one message;
+  `drip_regrow_test.go` with the stub compiles on an e46c0d6 archive.
+- At the user's word, on a scratch clone (`~/lab-sw-out/dry15`, the twenty
+  files equal to the lab's, committed there; outputs in
+  `~/lab-sw-out/dry15-checks`, per-query files in `~/lab-sw-out/dry15-q`),
+  through the runner (`W15_LAB`, `W15_Q`, `W15_STEPS`, `W15_DELAYS=none`)
+  and by hand:
+  - step 0 (1 min 38 s): the base as above; vet clean in the six sets,
+    `-tags tfregrow` alone its one message; 13 builds, each `-m=2` and `-S`
+    exit 0. The four gates equal on both halves, `calls_to_added=0`: the
+    default and `tfdrip` builds compile to e46c0d6's code on amd64 and
+    arm64. The added functions (`dripCut`, `dripRegrow`, `cutHeld`,
+    `cutWord0`, `slotWordsSnap`) are compiled and called by none of
+    e46c0d6's. The shifted line: equal on both halves. The guard with its
+    constant last: `-m=2` differs in `touch` alone, `-S` equal. The mend:
+    `-m=2` and `-S` differ in exactly seven functions, on both arches
+    alike: `next0`, `bump`, `unpoint`, `promote`, `miss`, `touch` and
+    `slotWords`. `read` and `lookupStable` had been predicted too,
+    as inlining `slotWords`; `slotWords` inlines in neither drip build
+    (cost 134 under `tfdrip`, 84 under `tfregrow`, the budget 80), so they
+    call it and are unchanged: the prediction's defect, corrected in
+    `lab/w15.py` and its fabricated sets (all 24 again as expected);
+  - step 1 (18 s): on e46c0d6 with the stub, 97 cases, 44 failing, exactly
+    those predicted (clause 1); on the head every case passes, 83
+    under `tfdrip` and 140 under `tfregrow`; each switch fails exactly the
+    checks listed for it (clause 1) and every other check passes, the
+    demote leaves among them; `TestDripRegrowRead`'s hook calls 2 on the
+    head; `TestDripRegrowReadBound` 4 calls, returning the fourth attempt's
+    first load; the probe's sight 26 states as made in each build;
+  - by hand, every `TestDripRegrow*` test on the head in the four mode
+    settings (plain, `TF_CT=1`, `TF_BG=1`, `TF_NOCAS2=1`) and both drip
+    builds, so that the reading's suites are not the first to meet them:
+    all pass, 83 cases under `tfdrip` (62 under `TF_NOCAS2`, its `cas2`
+    names not run) and 140 under `tfregrow` (106), no data race, no panic;
+  - HoldLoop, as built then (the cut called at once after the flag):
+    a push landed before the cut in 2 rounds of 5,000 (one plain run and
+    the runner's, 1 each; 0 in the other three modes), so the sight hardly
+    reached the loop under a push: the sight's defect, by its own reviews'
+    measure. Mended before the rule, in the test alone (the wait for j
+    pushes above; no library file, so the patch, the stub and the
+    compiled-code gate stand as checked), reviewed (one fix round: the
+    count the wait's last load saw kept, so that the field's bound and
+    `raced` are exact), and run again at the user's word, the runner's step
+    1 and the eight runs by hand: every check as before; HoldLoop ok in all
+    ten runs (the five switch runs among them), pushes on both sides of the
+    cut in 310 to 546 rounds of 1,000, `raced` 1 to 14 a run (51 of 10,000
+    rounds), and among the rounds that cut at once (j = 0) a push before
+    the cut in 20 to 46 of 112 (the test's one load of word0 before the cut
+    now delays it);
+  - step 2 (5 min 18 s): every keyed line IDENTICAL (the default exact and
+    digest to `verify/expected/`, `tfdrip`'s exact to W4e's, `tfregrow`'s
+    exact and digest to `tfdrip`'s); the periodic and sustained lines equal
+    across the drip builds; `TestConformance` failing in both on the same
+    ops, 11 and 162 in all;
+  - step 5 with no delay (9 min): leg A in three builds, five seeds, equal
+    to `swRecord` query for query, `tfregrow`'s every field `tfdrip`'s
+    (target 7's metric 0.0447 to 0.0452; the default build 0.0668 to
+    0.0671), no dead or grow query; the join on five triples, every count
+    0; leg B's owned keys equal to leg A; every audit bad 0 (about 11.7
+    million logs audited with CAS2 and 7.8 million under `TF_NOCAS2`, per
+    build), `ovlu` 0 (nothing reaches the hold with no delay); the `-race`
+    runs, at no delay too (`W15_DELAYS` sets their delay), no data race;
+  - `lab/w15.py` on those outputs: clauses 1 and 2 hold; clause 4 NOTHING
+    READ (in part), every line read as wanted; clause 6 NOTHING READ (in
+    part), the means equal at the five points read; clause 3 FAILS on the
+    `-race` lines alone, at no delay where its lists hold `jitter:1000`
+    (the shape of a run with no delay, not a defect: without them it
+    reads NOTHING READ (in part), every audit 0); clause 5 not read;
+  - the runner refused the clone with `lab/w15.py` changed and uncommitted
+    (exit 2, nothing cleared); with a pattern matching no test in each
+    test's place (its own per-query directory, `dry15t-q`), it logged its
+    overrides and NOT DONE at each of steps 1 to 5 and exited 1, with no
+    case, sight, run, audit or W13 line in its outputs (only `tfbench
+    -exact` ran a filter). Steps 0 and 6 have no stand-in: their NOT DONE
+    paths (a failed vet, build or comparison; fewer than six clause lines)
+    go through the same done-line check, read from the script.
+- Not read before the rule: no delayed run, no suite, no W13 step, no
+  fuzzer.
+- Sizing: step 0 2 minutes; step 1 under 1; step 2 5.5; step 3 about 35
+  (W4e's suites 2.5 minutes a build, `TestBackgroundConcurrentCounts` 17,
+  the soak and fuzzer 10); step 4 about 3 hours (the fuzzer's legs 180
+  minutes); step 5 about 75 (leg B 10 to 12 s a run, 117 runs a build; the
+  `TF_NOCAS2` runs 10 to 14 s, 54 a build); the reading about 5 hours.
+
+**Predictions** (from the code and W12b; none judged):
+
+- Clauses 1, 2 and 4 as read before the rule, at every delay too.
+- Clause 3 holds. Nothing dies without lag, and the race leaves the bare
+  marker in both orders (stamp, unpoint). Its concurrent gates other than
+  `TestSlotUnitRaces`, the fuzzer's own lagging keys and leg B never kill a
+  log, so they read the mend only as a regression check.
+- Leg B's shared runs under `TF_NOCAS2` reach the hold (`ovlu` above 0 at
+  the delayed runs, as with CAS2 in `lab/w12/b-drip.txt`) and the audit
+  finds 0 under `tfregrow` there too: the hold's end state equals the
+  CAS2's.
+- Nothing in leg A or leg B relocates or evicts a velocity key (Capacity
+  200,000; W14 read 34 of 6.5 million touches leaving the table at a load
+  of 1.15, none without load), so the gap mends move no reading of the
+  metric; they are read by their sights and, where the fuzzer meets them,
+  by its checks.
+- The reader's snapshot moves no answer read in one goroutine or at rest:
+  nothing but the Background placer writes a queried key's slot there, and
+  the placer runs only while a key waits for a slot, which leg A and leg B
+  (2,000 keys at Capacity 200,000) never meet. So leg B's owned keys still
+  equal leg A. Concurrent readers' answers can move only where a read
+  straddles a cut, the fuzzer's shared keys outside ConstantTime, and no
+  check there reads it.
+- Under `tfregrow` a hot key's log is no longer cut in the race (its entry
+  counts the event at its own unit, and `dripForget` is skipped): a hot key
+  keeps its log a little more often than under `tfdrip`.
+- Dead queries at `stall:1000` fall from 26,872 to 29,816 to a few
+  thousand, most of them grow: a key at about 6 events a second regrows its
+  11 bits in about a second. The dead part falls by about 95% (W12b's bins
+  under 2.5 s hold 3.3 to 5.2% of it).
+- Clause 5 leans to hold on all five seeds. W12b's estimate, `tfdrip` less
+  the dead part, is 0.0451 to 0.0456, under 0.050 by 0.0044 or more; a
+  regrown log answers with its own error, which W12b could not size. The
+  weakest seed is (2026, 41) (0.0512, estimated 0.0456).
+- Clause 6 leans to hold. Its weak points are the seed-delays with few dead
+  queries, where the mean has no tolerance and a regrown log answering
+  worse on a handful of queries would fail it. The thinnest: (2026, 42)
+  `jitter:1`, 2 dead queries, both 15 s, error 0 in `tfdrip`; (2026, 41)
+  `stall:10`, 1 dead query, 60 s, error 0 (`lab/w12b/join.txt`): there any
+  answer the regrown log moves is a loss with no 1 s gain to offset it (a
+  review's). `jitter:1000` looks a smaller risk: off logs already beat the
+  register in the 1 s window ((9, 9): 2,678 against 2,972) and lose only
+  slightly at 15 s (+35 on about 81,000). `jitter:1000` stays far over
+  0.050 (W12b's estimate 0.083 to 0.087).
+- W13's counts move where a dead log now takes a push: some touches go from
+  silent to once. The fuzzer's at-rest log check reads more logs (86 to
+  88% of the logs it met at rest said nothing or were absent in W13's
+  run).
+
+**Rule (before the reading).** W15 holds if:
+
+1. Sight:
+   - on e46c0d6's library, with `drip_regrow_test.go` and the stub under
+     `tfdrip`, exactly these 44 checks fail, every other of its 97 passing:
+     `TestDripRegrowNext`'s `valid-earlier-unit-behind`,
+     `bare-marker-gap-0`, `-1`, `-5`, `-10`, `marker-stays-in-field`,
+     `marker-reaches-bit-11`, `marker-passes-bit-11`, `marker-10-gap-10`,
+     `regrowing-earlier-unit-behind`, `regrowing-behind-in-unit`,
+     `nothing-earlier-unit-behind`, `nothing-restart` and
+     `nothing-restart-then-push-1` to `-3`; `TestDripRegrowSight`'s
+     `dead`, `push-1` to `push-6`, `in-order` and `count`;
+     `TestDripRegrowRace`'s `valid/<mode>/log`, `promote/<mode>/log` and
+     `regrowing/<mode>/restart`, `inhook` and `log`; `TestDripRegrowMoved`'s
+     `<mode>/words`, `log` and `answers` (the copy keeps D's event); and
+     `TestDripRegrowRecall`'s `state`, `log` and `answers` (the recall
+     keeps T's), `<mode>` each of `cas2` and `hold`;
+   - on the head every check passes, in both drip builds
+     (`drip_regrow_cut_test.go`'s under `tfdrip,tfregrow` alone);
+   - with each part of the mend taken out in turn, these checks fail and
+     every other check and `TestSlotUnitRaces` leaf passes:
+     - `bump`: `TestDripRegrowRace`'s `valid/<mode>/words`, `log` and
+       `answers` and `regrowing/<mode>/words` and `log`;
+       `TestDripRegrowMoved`'s `<mode>/words`, `log` and `answers`;
+       `TestDripRegrowRead`'s `<mode>/straddle`; `TestSlotUnitRaces/stamp`'s
+       `cas2` and `hold` leaves;
+     - `unpoint`: `TestSlotUnitRaces/unpoint`'s `cas2` and `hold` leaves
+       alone;
+     - `promote`: `TestDripRegrowRace`'s `promote/<mode>/words`, `log` and
+       `answers`;
+     - `miss`: `TestDripRegrowRecall`'s `state`, `log` and `answers`;
+     - the snapshot (`snap`): `TestDripRegrowRead`'s `<mode>/pairing`, and
+       `TestDripRegrowReadBound`'s `calls` and `returned`;
+   - the probe's sight reads its 26 states as made in three builds.
+2. Equality: the default build's `tfbench -exact` and digest equal
+   `verify/expected/`'s; `tfdrip`'s `tfbench -exact` equals
+   `lab/w4e/exact-drip.txt`; `tfregrow`'s `tfbench -exact`, digest with
+   Count, periodic and sustained lines equal `tfdrip`'s on this tree; leg A
+   at `none` equals `swRecord` query for query in three builds, and
+   `tfregrow`'s every field but `build=` equals `tfdrip`'s;
+   `TestConformance` fails in both drip builds on the same ops, 11 and 162
+   in all.
+3. Correctness (`tfdrip,tfregrow`): the suites in four modes fail what
+   `tfdrip`'s fail on this tree and no more, and those are W4e's
+   (`TestConformance`, `TestUnitOfMatchesDivision`,
+   `TestCountsLastTouchWhole`; `TestMerge` plain and with `TF_NOCAS2` on
+   its 1 s bar alone, 50,202 against 16,537), each suite run ending
+   whole; `TestSlotUnitRaces`, `TestDripRegrowRace`, `TestDripRegrowMoved`,
+   `TestDripRegrowRecall` and `TestDripRegrowRead` pass, plain and under
+   `-race`; `TestDripPushOnce` 0 keys in 5,000 rounds and in 500 under
+   `-race`; `TestBackgroundConcurrentCounts` 0 of 200 runs and 0 of 20
+   under `-race`; the soak and the fuzzer under `-race` pass; W13's steps:
+   the legs and paths read as W13 read them on the head, in the race every
+   round's push class tells its log class, no touch stores twice (twice 0
+   in every count, cases with a touch twice 0), no data race, the fuzzer's
+   failing answers and logs 0 by every kind, and `TestDripConcurrentCounts`
+   passing in W7's scenario (its kinds not judged); leg B's owned keys
+   equal leg A query for query in three modes at nine delays, in both drip
+   builds; the audit at leg B's gates finds 0 under `tfregrow` in every
+   shared run, with CAS2 and under `TF_NOCAS2=1` alike, and the `TF_NOCAS2`
+   runs reach the hold (`ovlu` above 0 at a delayed run; else NOTHING READ
+   for the hold); the `-race` run, at `jitter:1000`, reports no data race.
+4. The harness: the base unchanged; the default and `tfdrip` builds'
+   compiled code equal e46c0d6's on amd64 and arm64 (`gate-*`: `-m=2` and
+   `-S` equal, no call to an added symbol), the shifted line seen as equal,
+   the mend seen in exactly `next0`, `bump`, `unpoint`, `promote`, `miss`,
+   `touch` and `slotWords` on both arches (`mend-*`), the guard with its
+   constant last seen by `-m=2` in `touch` alone with `-S` equal
+   (`guard-amd64-tfdrip`), and `-tags tfregrow` alone failing with its one
+   message; 45 runs a build, a W12 and a W15 line for each build, seed and
+   delay; `tfdrip`'s and the default build's W12 lines equal `lab/w12/`'s
+   integer fields at every delay; `lastbad`, `modelmism`, `clsmism` and
+   `qmoved` 0 and 240,000 records at every run; the join reads 45 triples,
+   refuses none, its queries agreeing, `badcls` 0; a dead query answers as
+   the default build's in `tfdrip`, and a dead or grow query in
+   `tfregrow`; the join's sums equal the W12 lines'.
+5. Judged: with `tfregrow`, target 7's metric at `stall:1000` at most 0.050
+   on each of the five seeds (its W12 line's mean).
+6. No harm: at each of the 45 seeds and delays, `tfregrow`'s mean at most
+   `tfdrip`'s, and no window's error more than 1.01 times `tfdrip`'s, each
+   computed from the W12 lines' integer `es` and `xs` sums as exact
+   fractions, so that equal sums read as a tie. The mean has no tolerance.
+
+Clause 5 is read only where clauses 1 to 4 and 6 hold; else the joiner
+prints it NOT READ and the record reads the failing clause against the code
+first: the mend's defect, or the probe's, said as such. A point not read is
+NOTHING READ (in part), never a pass. A run cut by its cap, or one that
+hangs, is the probe's fault, not a reading: its lines are reported, and its
+points stand as not read until it is mended and run under a rule of its
+own. If clause 5 holds, the mend brings the one reading over 0.050 under it
+on this workload, and says nothing of the rest (below); it removes the 1 s
+weakness only for builds that accept `MaxTick` 2^34-1, and what stands
+before the drip log could ship stands as it did. If it fails, the record
+names the seeds, and the split says where the remaining loss sits (dead,
+grow, off, clean). Target 7's status is the user's either way.
+
+**Reported, not judged:** each build's five windows and mean at every
+delay and seed, beside 0.050; W12b's split on `tfregrow` (dead, grow,
+clean, off, none), per window; what `tfregrow` wins back on each of
+`tfdrip`'s classes, by hot and register and by dead age; dead and grow
+queries per delay; leg B's shared keys against `lab/w12/b-drip.txt`, with
+CAS2 and under `TF_NOCAS2`, and the audit's counts under `tfdrip`; W13's
+counts beside W13's reading; the fuzzer's logs checked at rest;
+HoldLoop's and `TestDripRegrowRead`'s counts; times.
+
+**Not covered:**
+
+- concurrency beyond leg B's form and the fuzzer: the cut under real
+  concurrency is judged by the mend's tests' fixed interleavings and leg
+  B's audit, of partial power; the hold's word0 loop meeting a push
+  between its load and its CAS is argued, not seen;
+- the reader's snapshot under real contention (its one reading is
+  `TestDripRegrowRead`'s fixed interleaving, `TestDripRegrowReadBound` and
+  the fifth switch: no check in the fuzzer reads the pairing), and a reader
+  past its four attempts;
+- a TLA+ model of the one-step cut (SlotUnit.tla and DripPush.tla would
+  need the two-word step in `bump`'s register branch, `promote`'s and
+  `miss`'s cuts, the marker and the snapshot);
+- lag with load; delays over 1 s; other Horizons and Resolutions; the
+  gap-0 push (off); speed, the cost under contention of the two-word step
+  and of the snapshot's retries included;
+- the slot protocol under `-race`, on either path: the race detector hands
+  every `sync/atomic` call to its runtime as an atomic
+  (`runtime/race_amd64.s:207-215`), and atomics never race with atomics;
+  CAS2 is assembly (`internal/cpu/cas2_amd64.s`), which it does not
+  instrument; and the library's only plain accesses to the slot words are
+  `New`'s and `ReadFrom`'s, before the filter is shared (`filter.go:347`,
+  `snapshot.go:272`). Most `-race` runs take the CAS2 path; only
+  `realignModes`' hold subtests take the holds. So `-race` reads data races
+  off the slot words and no interleaving of the slot protocol;
+- file snapshots across the drip builds: `tfdrip` and `tfregrow` read each
+  other's logs harmlessly (`tfdrip` reads a regrowing field as dead,
+  `tfregrow` reads `tfdrip`'s dead 0 as saying nothing).
+
+**Before the drip log could ship** (open decisions of the user's; W15
+inherits them and changes none, and a pass of clause 5 is read with them):
+
+- `MaxTick` is 2^34-1 under `tfdrip` (`drip_on.go`, `filter.go:377`): at
+  the default Resolution (1 µs) and the built-in clock (time since New),
+  4.8 hours; at 1 ms, 199 days. It is the library's own failure past its
+  MaxTick, documented at 2^46-1 (`filter.go:369-376`), reached sooner:
+  hits and counts don't check the tick, and `next0` ORs it into word0
+  unmasked (`drip.go:57`), so past 2^34 a hit writes over the log and its
+  valid bit, past 2^46 over the flags and the fingerprint, and the answers
+  are wrong until an insert or a register key's first touch in a later
+  unit (a realign) panics; a hot key inside its horizon is moved by
+  `stamp`, which checks no tick. `Config`'s doc and the error still say
+  2^46-1 (`filter.go:39-42`, `:379`). The wrap (W5b to W5d) failed.
+- File snapshots name no layout (`snapshot.go:12-35`: the magic, version
+  3, the Config's shape). A rollback, a drip build's snapshot read by the
+  default build, corrupts silently: it reads the log's 12 bits as the top
+  of a 46-bit last touch, so every key whose log holds anything (a new
+  key's is all ones) is touched 2^34 ticks or more in the future, and
+  `ReadFrom` checks only the clock anchor (`snapshot.go:265-267`); stash
+  entries alike. An upgrade, the default build's snapshot read by a drip
+  build, is harmless with the built-in clock: below 2^34 those bits are 0,
+  a log that says nothing, and past it the continued clock is refused;
+  only a caller's `Clock` past 2^34 goes in unchecked, where the drip
+  build is past its own limit already.
+- The ports and the specification have no drip log (`rust/`, `cpp/`,
+  `spec/`), and the conformance vectors' Counts differ under it
+  (`TestConformance`, 11 and 162 ops).
+- Upper's sentence: `drip.go:16` says Upper never reads the log;
+  `register.go:513` takes `max(n, upper)`, so a valid or a regrown log can
+  raise Upper (never lower it: "never below the truth" holds, a promise of
+  a tight Upper would not).
+- Unmeasured or unmodelled: ConstantTime's timing with the log
+  (`dripCount`'s loop runs over the log's codes, and the snapshot can
+  retry); `tfregrow`'s speed (the cut's CAS2 and holds, every cut a hold on
+  arm64, the snapshot's retries); a TLA+ model of the one-step cut and the
+  snapshot.

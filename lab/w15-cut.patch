@@ -1,0 +1,82 @@
+diff --git a/go/cuckoo.go b/go/cuckoo.go
+index 301e325..0138d96 100644
+--- a/go/cuckoo.go
++++ b/go/cuckoo.go
+@@ -62,7 +62,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
+ 	if dripOn {
+ 		if recalled && pushed && now <= last {
+ 			low = s0 & (tsMask | dripWord) // this touch's event is in it already (W4d)
+-			if regrowOn && !hotRestore && f.unitOf(now) < f.unitOf(last) {
++			if regrowOn && w15Off != "miss" && !hotRestore && f.unitOf(now) < f.unitOf(last) {
+ 				low = dripCut(low) // the register counts it at the last touch's unit, not its own (W15)
+ 			}
+ 		} else if recalled {
+diff --git a/go/hot.go b/go/hot.go
+index 231b1cd..01cf93a 100644
+--- a/go/hot.go
++++ b/go/hot.go
+@@ -397,7 +397,7 @@ func (f *Filter) promote(i int, w0, old, tg, last, now uint64) (w1 uint64, ok bo
+ 		f.hotClose(idx, id)
+ 		return 0, false
+ 	}
+-	if regrowOn && f.unitOf(now) < f.unitOf(last) && !f.cutWord0(i, w0>>47) {
++	if regrowOn && w15Off != "promote" && f.unitOf(now) < f.unitOf(last) && !f.cutWord0(i, w0>>47) {
+ 		// The entry counts the event at the last touch's unit, not its own:
+ 		// the log is cut before the pointer is published (W15).
+ 		atomic.StoreUint64(&f.words[i+1], old)
+diff --git a/go/register.go b/go/register.go
+index 4203728..cc8fcc0 100644
+--- a/go/register.go
++++ b/go/register.go
+@@ -286,7 +286,7 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
+ 		if testHookBumping != nil {
+ 			testHookBumping(i)
+ 		}
+-		if regrowOn && refU > nu && dripOf(w0) > 1 {
++		if regrowOn && w15Off != "bump" && refU > nu && dripOf(w0) > 1 {
+ 			// Counted at a later unit than the event's, which the drip log
+ 			// holds at its own tick: the count and the log cut to the bare
+ 			// marker go in by one atomic step, so that no copy of the slot
+@@ -343,7 +343,7 @@ func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64) (w1, ref
+ 	if cpu.HasCAS2 {
+ 		ref = w0 & tsMask
+ 		w1, _ = f.nextRegU(old, tg, ref, now, f.unitOf(ref), nu, true)
+-		if regrowOn && f.unitOf(ref) > nu { // the register counts the event at a later unit: its log goes in cut (W15)
++		if regrowOn && w15Off != "unpoint" && f.unitOf(ref) > nu { // the register counts the event at a later unit: its log goes in cut (W15)
+ 			return w1, ref, cpu.CAS2(&f.words[i], w0, old, dripCut(w0), w1)
+ 		}
+ 		return w1, ref, cpu.CAS2(&f.words[i], w0, old, w0, w1)
+@@ -360,7 +360,7 @@ func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64) (w1, ref
+ 	}
+ 	ref = w0 & tsMask
+ 	w1, _ = f.nextRegU(old, tg, ref, now, f.unitOf(ref), nu, true)
+-	if regrowOn && f.unitOf(ref) > nu && !f.cutWord0(i, fpd) { // counted at a later unit: the log is cut before the register goes in (W15)
++	if regrowOn && w15Off != "unpoint" && f.unitOf(ref) > nu && !f.cutWord0(i, fpd) { // counted at a later unit: the log is cut before the register goes in (W15)
+ 		atomic.StoreUint64(&f.words[i+1], old)
+ 		return 0, 0, false
+ 	}
+diff --git a/go/slots.go b/go/slots.go
+index 5a97cb0..d28538b 100644
+--- a/go/slots.go
++++ b/go/slots.go
+@@ -137,7 +137,7 @@ func (f *Filter) slotWordsSnap(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
+ 		if f.unitOf(a&tsMask) != f.unitOf(w0&tsMask) {
+ 			return w0, w1, false // a realign between the loads, as in slotWords
+ 		}
+-		if try == 3 {
++		if try == 3 || w15Off == "snap" {
+ 			return w0, w1, true // the attempts are spent: slotWords' pair, the first word0 with its word1
+ 		}
+ 	}
+diff --git a/go/w15off.go b/go/w15off.go
+new file mode 100644
+index 0000000..a88f60d
+--- /dev/null
++++ b/go/w15off.go
+@@ -0,0 +1,6 @@
++package temporalfilter
++
++import "os"
++
++// w15Off names the mend part the mutation patch (lab/w15-cut.patch) takes out: bump, unpoint, promote, miss or snap.
++var w15Off = os.Getenv("TF_W15_OFF")

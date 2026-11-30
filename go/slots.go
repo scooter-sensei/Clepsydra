@@ -77,6 +77,9 @@ func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 	if i < 0 {
 		return 0, 0, false
 	}
+	if regrowOn {
+		return f.slotWordsSnap(i, fpd, tg) // a snapshot of both words (W15)
+	}
 	w := f.words[i : i+2 : i+2] // one bounds check for the three loads
 	w0 = atomic.LoadUint64(&w[0])
 	w1 = atomic.LoadUint64(&w[1])
@@ -87,6 +90,57 @@ func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 		return w0, w1, false
 	}
 	return w0, w1, true
+}
+
+// testHookSlotWords, if set, is called with slot i's word index in each of
+// slotWordsSnap's attempts, between its loads of word0 and word1: the tests'
+// place to land a write between the two. slotWords without the build tag
+// tfregrow holds no call of it.
+var testHookSlotWords func(i int)
+
+// slotWordsSnap is slotWords under the build tag tfregrow (W15), for a slot
+// (i >= 0): a snapshot of its two words. A count at a later unit than its
+// event's goes in with the drip log cut to the bare marker, by one 16-byte
+// CAS of both words or under a hold of word1 that stores word1 after the
+// cut. slotWords, whose re-read of word0 may differ within its unit, would
+// return the first word0 with the word1 loaded after such a cut: the log
+// that still holds the event beside the register that counts it at another
+// unit, a pair that never held. Here a re-read that differs within the unit
+// is tried again, the three loads in place, up to 4 attempts. A re-read
+// equal to the first load returns the two words, which held together when
+// word1 was loaded. A fingerprint, displaced bit or tag that no longer
+// match (a busy word1 among them), or a re-read in another unit, return
+// false, as slotWords does, and the caller looks again; a hand-over of the
+// slot within the unit meets the first on the attempt after it, once, since
+// the key has left the slot. Once the attempts are spent, the last
+// attempt's first word0 is returned with its word1, the pair slotWords
+// returns for the same loads: a false return there would refuse a key that
+// still holds the slot, and its readers (read, lookupStable) would spin on
+// a key whose word0 keeps changing. So the old log is paired with the cut's
+// count only if word0 changes within its unit on all four attempts and the
+// cut lands in the last.
+func (f *Filter) slotWordsSnap(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
+	w := f.words[i : i+2 : i+2] // one bounds check for every load
+	for try := 0; ; try++ {
+		w0 = atomic.LoadUint64(&w[0])
+		if testHookSlotWords != nil {
+			testHookSlotWords(i)
+		}
+		w1 = atomic.LoadUint64(&w[1])
+		if w0>>47 != fpd || w1>>tagShift != tg {
+			return w0, w1, false
+		}
+		a := atomic.LoadUint64(&w[0])
+		if a == w0 {
+			return w0, w1, true
+		}
+		if f.unitOf(a&tsMask) != f.unitOf(w0&tsMask) {
+			return w0, w1, false // a realign between the loads, as in slotWords
+		}
+		if try == 3 {
+			return w0, w1, true // the attempts are spent: slotWords' pair, the first word0 with its word1
+		}
+	}
 }
 
 // markSat sets (on) or clears the saturated bit of the slot at word index i

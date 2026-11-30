@@ -397,6 +397,13 @@ func (f *Filter) promote(i int, w0, old, tg, last, now uint64) (w1 uint64, ok bo
 		f.hotClose(idx, id)
 		return 0, false
 	}
+	if regrowOn && f.unitOf(now) < f.unitOf(last) && !f.cutWord0(i, w0>>47) {
+		// The entry counts the event at the last touch's unit, not its own:
+		// the log is cut before the pointer is published (W15).
+		atomic.StoreUint64(&f.words[i+1], old)
+		f.hotClose(idx, id)
+		return 0, false
+	}
 	atomic.StoreUint64(&f.words[i+1], w1)
 	f.promoted.Add(1)
 	return w1, true

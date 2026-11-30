@@ -62,6 +62,9 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 	if dripOn {
 		if recalled && pushed && now <= last {
 			low = s0 & (tsMask | dripWord) // this touch's event is in it already (W4d)
+			if regrowOn && !hotRestore && f.unitOf(now) < f.unitOf(last) {
+				low = dripCut(low) // the register counts it at the last touch's unit, not its own (W15)
+			}
 		} else if recalled {
 			low = f.next0(s0, now) & (tsMask | dripWord)
 		} else {

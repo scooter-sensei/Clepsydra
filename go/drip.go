@@ -15,13 +15,24 @@ import "sync/atomic"
 // and each bucket's other events are spread below the bound (claims-to-be
 // in SW-RESULTS.md, W1-W3). Upper never reads it.
 //
-// A fresh key's field is all ones: no older event within dripBits quanta.
-// 0 says nothing (a merge, a snapshot of a filter without the log, or
-// dripBits+1 events in one quantum, whose field holds only zero codes); it
-// stays so until a gap of dripBits quanta or more, after which all ones is
-// true again, and Count reads the register and onset alone meanwhile. An
-// event behind the last touch (a caller whose clock lags) is pushed as a gap
-// of 0.
+// A log is valid only while its valid bit, above the field, is set (W4c);
+// Count reads the register and the onset alone for a log that is not. A
+// fresh key's log is valid and all ones: no older event within dripBits
+// quanta. A log that is not valid and whose field is 0 says nothing (a
+// merge, a snapshot of a filter without the log, or an event an earlier unit
+// behind the last touch, which the register counts at the last touch's unit
+// and not its own, W4b); it stays so until a gap of dripBits quanta or more,
+// after which the log is valid and all ones again. An event behind the last
+// touch in its unit (a caller whose clock lags) is pushed as a gap of 0.
+//
+// With the build tag tfregrow (W15) a log that is not valid and whose field
+// is not 0 is a log regrowing: its highest set bit is a marker, and the bits
+// below it are the codes pushed since the log restarted. An event an earlier
+// unit behind the last touch restarts the field at the bare marker, the
+// field 1, whatever the log held; a later event shifts the marker up by the
+// code's length, and once the marker has left the field's bits every bit is
+// a code pushed since the restart, and the log is valid. A log that says
+// nothing takes no push.
 
 // quantum is the drip log's quantum index of tick t: floor(16 t / unit).
 func (f *Filter) quantum(t uint64) int64 { return f.unitOf(t << 4) }
@@ -46,15 +57,42 @@ func (f *Filter) next0(w0, now uint64) uint64 {
 			d = dripV | dripMask // valid again: no event within the field's reach (W4c)
 		} else if d&dripV != 0 {
 			d = dripV | (d<<(g+1)|(1<<g-1))&dripMask
+		} else if regrowOn && d != 0 {
+			d = dripRegrow(d<<(g+1) | (1<<g - 1)) // a log regrowing takes the gap below its marker
 		}
 	case f.unitOf(now) < f.unitOf(last):
 		d = 0 // the register counts it at the last touch's unit, not its own (W4b): says nothing
+		if regrowOn {
+			d = 1 // the field restarts below a marker (W15)
+		}
 	default:
 		if d&dripV != 0 { // at or behind the last touch in its unit: a gap of 0
 			d = dripV | d<<1&dripMask
+		} else if regrowOn && d != 0 {
+			d = dripRegrow(d << 1)
 		}
 	}
 	return w0&^(tsMask|dripWord) | d<<dripShift | max(now, last)
+}
+
+// dripRegrow is a regrowing field x after a push: valid once its marker has
+// left the field's bits.
+func dripRegrow(x uint64) uint64 {
+	if x > dripMask {
+		return dripV | x&dripMask
+	}
+	return x
+}
+
+// dripCut is word0 w0 with its log cut to the bare marker (the field 1, not
+// valid) where the log holds more than the marker; a bare marker and a log
+// that says nothing are as they were. Without the build tag tfdrip dripOf is
+// 0 and w0 is returned.
+func dripCut(w0 uint64) uint64 {
+	if dripOf(w0) > 1 {
+		return w0&^dripWord | 1<<dripShift
+	}
+	return w0
 }
 
 // dripFresh is a new key's word0 low bits at now: its last touch, and a

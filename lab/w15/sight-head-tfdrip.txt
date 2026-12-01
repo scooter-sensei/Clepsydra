@@ -1,0 +1,114 @@
+=== RUN   TestDripRegrowNext
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/valid-in-order: ok=true regrow=false log 0xab5 -> 0xb57 want 0xb57, last touch 25469 want 25469, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/valid-gap-11: ok=true regrow=false log 0xab5 -> 0xfff want 0xfff, last touch 26719 want 26719, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/valid-behind-in-unit: ok=true regrow=false log 0xab5 -> 0xd6a want 0xd6a, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/valid-earlier-unit-behind: ok=true regrow=false log 0xab5 -> 0x0 want 0x0, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/bare-marker-gap-0: ok=true regrow=false log 0x1 -> 0x1 want 0x1, last touch 25101 want 25101, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/bare-marker-gap-1: ok=true regrow=false log 0x1 -> 0x1 want 0x1, last touch 25157 want 25157, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/bare-marker-gap-5: ok=true regrow=false log 0x1 -> 0x1 want 0x1, last touch 25782 want 25782, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/bare-marker-gap-10: ok=true regrow=false log 0x1 -> 0x1 want 0x1, last touch 26563 want 26563, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/marker-stays-in-field: ok=true regrow=false log 0x15 -> 0x15 want 0x15, last touch 25313 want 25313, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/marker-reaches-bit-11: ok=true regrow=false log 0x555 -> 0x555 want 0x555, last touch 25101 want 25101, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/marker-passes-bit-11: ok=true regrow=false log 0x2a5 -> 0x2a5 want 0x2a5, last touch 25313 want 25313, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/marker-10-gap-10: ok=true regrow=false log 0x400 -> 0x400 want 0x400, last touch 26563 want 26563, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/regrowing-gap-11: ok=true regrow=false log 0x2b -> 0xfff want 0xfff, last touch 26719 want 26719, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/regrowing-earlier-unit-behind: ok=true regrow=false log 0x2b -> 0x0 want 0x0, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/regrowing-behind-in-unit: ok=true regrow=false log 0x2b -> 0x2b want 0x2b, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/nothing-in-order: ok=true regrow=false log 0x0 -> 0x0 want 0x0, last touch 25469 want 25469, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/nothing-gap-11: ok=true regrow=false log 0x0 -> 0xfff want 0xfff, last touch 26719 want 26719, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/nothing-behind-in-unit: ok=true regrow=false log 0x0 -> 0x0 want 0x0, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/nothing-earlier-unit-behind: ok=true regrow=false log 0x0 -> 0x0 want 0x0, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:152: W15 case TestDripRegrowNext/nothing-restart: ok=true regrow=false log 0x0 want 0x0, last touch 25100 want 25100
+    drip_regrow_test.go:161: W15 case TestDripRegrowNext/nothing-restart-then-push-1: ok=true regrow=false gap 2 log 0x0 want 0x0, last touch 25313 want 25313
+    drip_regrow_test.go:161: W15 case TestDripRegrowNext/nothing-restart-then-push-2: ok=true regrow=false gap 0 log 0x0 want 0x0, last touch 25314 want 25314
+    drip_regrow_test.go:161: W15 case TestDripRegrowNext/nothing-restart-then-push-3: ok=true regrow=false gap 4 log 0x0 want 0x0, last touch 25938 want 25938
+--- PASS: TestDripRegrowNext (0.00s)
+=== RUN   TestDripRegrowSight
+    drip_regrow_test.go:303: W15 case TestDripRegrowSight/layout: ok=true unit 2500, quanta 550 and 537, K in [56]
+    drip_regrow_test.go:313: W15 case TestDripRegrowSight/dead: ok=true regrow=false log 0x0 want 0x0, last touch 86000 want 86000
+    drip_regrow_test.go:321: W15 case TestDripRegrowSight/push-1: ok=true regrow=false log 0x0 want 0x0 (valid false), last touch 86100 want 86100
+    drip_regrow_test.go:321: W15 case TestDripRegrowSight/push-2: ok=true regrow=false log 0x0 want 0x0 (valid false), last touch 86300 want 86300
+    drip_regrow_test.go:321: W15 case TestDripRegrowSight/push-3: ok=true regrow=false log 0x0 want 0x0 (valid false), last touch 86500 want 86500
+    drip_regrow_test.go:321: W15 case TestDripRegrowSight/push-4: ok=true regrow=false log 0x0 want 0x0 (valid false), last touch 86600 want 86600
+    drip_regrow_test.go:321: W15 case TestDripRegrowSight/push-5: ok=true regrow=false log 0x0 want 0x0 (valid false), last touch 86800 want 86800
+    drip_regrow_test.go:321: W15 case TestDripRegrowSight/push-6: ok=true regrow=false log 0x0 want 0x0 (valid false), last touch 86880 want 86880
+    drip_regrow_test.go:343: W15 case TestDripRegrowSight/in-order: ok=true regrow=false K's log 0x0, R's 0xd55 want 0xd55 (R in [72]), last touches 86880 and 86880 want 86880
+    drip_regrow_test.go:351: W15 case TestDripRegrowSight/count: ok=true regrow=false at 86880 over 250 ms: K's Count 2 want 2, R's 3 want 3 (K {Seen:true Count:2 Upper:8 Saturated:false Restored:false Degraded:false}, R {Seen:true Count:3 Upper:7 Saturated:false Restored:false Degraded:false})
+--- PASS: TestDripRegrowSight (0.00s)
+=== RUN   TestDripRegrowRace
+=== RUN   TestDripRegrowRace/valid
+=== RUN   TestDripRegrowRace/valid/cas2
+    drip_regrow_test.go:425: W15 case TestDripRegrowRace/valid/cas2/layout: ok=true unit 2500, quanta 554 557 561 537, units 34 34 35 33; K in [56], sequential [56]
+    drip_regrow_test.go:467: W15 case TestDripRegrowRace/valid/cas2/inhook: ok=true after A's touch: hook calls 1 want 1, last touch 87700 want 87700, log 0xeef want 0xeef (D's zero at bit 4; the field's top bit 10)
+    drip_regrow_test.go:481: W15 case TestDripRegrowRace/valid/cas2/retried: ok=true hook calls 2 want 2, last touch at the retry 87700 want A's 87700
+    drip_regrow_test.go:485: W15 case TestDripRegrowRace/valid/cas2/words: ok=true K in [56], raced 0x6600000000015694 0x3210000000000022, sequential 0x6600000000015694 0x3210000000000022
+    drip_regrow_test.go:491: W15 case TestDripRegrowRace/valid/cas2/log: ok=true regrow=false log 0x0 want 0x0, last touch 87700 want 87700
+    drip_regrow_test.go:493: W15 case TestDripRegrowRace/valid/cas2/answers: ok=true 0 of 21 answers differ
+=== RUN   TestDripRegrowRace/valid/hold
+    drip_regrow_test.go:425: W15 case TestDripRegrowRace/valid/hold/layout: ok=true unit 2500, quanta 554 557 561 537, units 34 34 35 33; K in [56], sequential [56]
+    drip_regrow_test.go:467: W15 case TestDripRegrowRace/valid/hold/inhook: ok=true after A's touch: hook calls 1 want 1, last touch 87700 want 87700, log 0xeef want 0xeef (D's zero at bit 4; the field's top bit 10)
+    drip_regrow_test.go:481: W15 case TestDripRegrowRace/valid/hold/retried: ok=true hook calls 2 want 2, last touch at the retry 87700 want A's 87700
+    drip_regrow_test.go:485: W15 case TestDripRegrowRace/valid/hold/words: ok=true K in [56], raced 0x6600000000015694 0x3210000000000022, sequential 0x6600000000015694 0x3210000000000022
+    drip_regrow_test.go:491: W15 case TestDripRegrowRace/valid/hold/log: ok=true regrow=false log 0x0 want 0x0, last touch 87700 want 87700
+    drip_regrow_test.go:493: W15 case TestDripRegrowRace/valid/hold/answers: ok=true 0 of 21 answers differ
+=== RUN   TestDripRegrowRace/regrowing
+    drip_regrow_test.go:384: tfdrip alone has no regrowing log
+=== RUN   TestDripRegrowRace/promote
+=== RUN   TestDripRegrowRace/promote/cas2
+    drip_regrow_test.go:425: W15 case TestDripRegrowRace/promote/cas2/layout: ok=true unit 2500, quanta 554 557 561 537, units 34 34 35 33; K in [56], sequential [56]
+    drip_regrow_test.go:467: W15 case TestDripRegrowRace/promote/cas2/inhook: ok=true after A's touch: hook calls 1 want 1, last touch 87700 want 87700, log 0xeef want 0xeef (D's zero at bit 4; the field's top bit 10)
+    drip_regrow_test.go:473: W15 case TestDripRegrowRace/promote/cas2/filled: ok=true after A and 30 more: hook calls 31 want 31, word1 0x321100000000003f (bucket 0 31 want 31, hot false), log 0x800 want 0x800 (valid, field 0), last touch 87700, promoted 0 want 0
+    drip_regrow_test.go:477: W15 case TestDripRegrowRace/promote/cas2/promoted: ok=true after D: hook calls 31 want 31 (the retried count promotes before the hook), promoted 1 want 1, word1 0x3210000000000020 hot true
+    drip_regrow_test.go:485: W15 case TestDripRegrowRace/promote/cas2/words: ok=true K in [56], raced 0x6600000000015694 0x3210000000000020, sequential 0x6600000000015694 0x3210000000000020
+    drip_regrow_test.go:491: W15 case TestDripRegrowRace/promote/cas2/log: ok=true regrow=false log 0x0 want 0x0, last touch 87700 want 87700
+    drip_regrow_test.go:493: W15 case TestDripRegrowRace/promote/cas2/answers: ok=true 0 of 21 answers differ
+=== RUN   TestDripRegrowRace/promote/hold
+    drip_regrow_test.go:425: W15 case TestDripRegrowRace/promote/hold/layout: ok=true unit 2500, quanta 554 557 561 537, units 34 34 35 33; K in [56], sequential [56]
+    drip_regrow_test.go:467: W15 case TestDripRegrowRace/promote/hold/inhook: ok=true after A's touch: hook calls 1 want 1, last touch 87700 want 87700, log 0xeef want 0xeef (D's zero at bit 4; the field's top bit 10)
+    drip_regrow_test.go:473: W15 case TestDripRegrowRace/promote/hold/filled: ok=true after A and 30 more: hook calls 31 want 31, word1 0x321100000000003f (bucket 0 31 want 31, hot false), log 0x800 want 0x800 (valid, field 0), last touch 87700, promoted 0 want 0
+    drip_regrow_test.go:477: W15 case TestDripRegrowRace/promote/hold/promoted: ok=true after D: hook calls 31 want 31 (the retried count promotes before the hook), promoted 1 want 1, word1 0x3210000000000020 hot true
+    drip_regrow_test.go:485: W15 case TestDripRegrowRace/promote/hold/words: ok=true K in [56], raced 0x6600000000015694 0x3210000000000020, sequential 0x6600000000015694 0x3210000000000020
+    drip_regrow_test.go:491: W15 case TestDripRegrowRace/promote/hold/log: ok=true regrow=false log 0x0 want 0x0, last touch 87700 want 87700
+    drip_regrow_test.go:493: W15 case TestDripRegrowRace/promote/hold/answers: ok=true 0 of 21 answers differ
+--- PASS: TestDripRegrowRace (0.00s)
+    --- PASS: TestDripRegrowRace/valid (0.00s)
+        --- PASS: TestDripRegrowRace/valid/cas2 (0.00s)
+        --- PASS: TestDripRegrowRace/valid/hold (0.00s)
+    --- SKIP: TestDripRegrowRace/regrowing (0.00s)
+    --- PASS: TestDripRegrowRace/promote (0.00s)
+        --- PASS: TestDripRegrowRace/promote/cas2 (0.00s)
+        --- PASS: TestDripRegrowRace/promote/hold (0.00s)
+=== RUN   TestDripRegrowMoved
+=== RUN   TestDripRegrowMoved/cas2
+    drip_regrow_test.go:568: W15 case TestDripRegrowMoved/cas2/layout: ok=true unit 2500, quanta 554 557 561 537, units 34 34 35 33; lines p 7 a 247 b 241, K in [56], N in [], occupancy 8, line a's empty slots 4; sequential K moved to [1976]
+    drip_regrow_test.go:607: W15 case TestDripRegrowMoved/cas2/inhook: ok=true after A's touch: hook calls 1 want 1, last touch 87700 want 87700, log 0xeef want 0xeef (D's zero at bit 4)
+    drip_regrow_test.go:610: W15 case TestDripRegrowMoved/cas2/retried: ok=true hook calls 2 want 2, last touch at the retry 87700 want A's 87700
+    drip_regrow_test.go:612: W15 case TestDripRegrowMoved/cas2/picked: ok=true relocate picked 1 times want 1, first slot 56 want K's 56
+    drip_regrow_test.go:614: W15 case TestDripRegrowMoved/cas2/moved: ok=true after D's count: hook acted 1 times want 1, N in [56] want [56], K in [1976] want a slot of line 247
+    drip_regrow_test.go:628: W15 case TestDripRegrowMoved/cas2/words: ok=true regrow=false K at 1976, sequential at 1976; raced 0x7100bbbc00015694 0x5a50000000000022 (log 0xeef), sequential 0x7100800000015694 0x5a50000000000022 (log 0x0)
+    drip_regrow_test.go:635: W15 case TestDripRegrowMoved/cas2/log: ok=true regrow=false the copy's log 0xeef want 0xeef, last touch 87700 want 87700
+    drip_regrow_test.go:637: W15 case TestDripRegrowMoved/cas2/answers: ok=true the gap at 87700, 100 ms: raced Count 1 want 1, sequential 2 want 2; 4 of 21 answers differ; first at 87700, 100 ms: raced {Seen:true Count:1 Upper:2 Saturated:false Restored:false Degraded:false}, sequential {Seen:true Count:2 Upper:2 Saturated:false Restored:false Degraded:false}
+=== RUN   TestDripRegrowMoved/hold
+    drip_regrow_test.go:568: W15 case TestDripRegrowMoved/hold/layout: ok=true unit 2500, quanta 554 557 561 537, units 34 34 35 33; lines p 7 a 247 b 241, K in [56], N in [], occupancy 8, line a's empty slots 4; sequential K moved to [1976]
+    drip_regrow_test.go:607: W15 case TestDripRegrowMoved/hold/inhook: ok=true after A's touch: hook calls 1 want 1, last touch 87700 want 87700, log 0xeef want 0xeef (D's zero at bit 4)
+    drip_regrow_test.go:610: W15 case TestDripRegrowMoved/hold/retried: ok=true hook calls 2 want 2, last touch at the retry 87700 want A's 87700
+    drip_regrow_test.go:612: W15 case TestDripRegrowMoved/hold/picked: ok=true relocate picked 1 times want 1, first slot 56 want K's 56
+    drip_regrow_test.go:614: W15 case TestDripRegrowMoved/hold/moved: ok=true after D's count: hook acted 1 times want 1, N in [56] want [56], K in [1976] want a slot of line 247
+    drip_regrow_test.go:628: W15 case TestDripRegrowMoved/hold/words: ok=true regrow=false K at 1976, sequential at 1976; raced 0x7100bbbc00015694 0x5a50000000000022 (log 0xeef), sequential 0x7100800000015694 0x5a50000000000022 (log 0x0)
+    drip_regrow_test.go:635: W15 case TestDripRegrowMoved/hold/log: ok=true regrow=false the copy's log 0xeef want 0xeef, last touch 87700 want 87700
+    drip_regrow_test.go:637: W15 case TestDripRegrowMoved/hold/answers: ok=true the gap at 87700, 100 ms: raced Count 1 want 1, sequential 2 want 2; 4 of 21 answers differ; first at 87700, 100 ms: raced {Seen:true Count:1 Upper:2 Saturated:false Restored:false Degraded:false}, sequential {Seen:true Count:2 Upper:2 Saturated:false Restored:false Degraded:false}
+--- PASS: TestDripRegrowMoved (0.00s)
+    --- PASS: TestDripRegrowMoved/cas2 (0.00s)
+    --- PASS: TestDripRegrowMoved/hold (0.00s)
+=== RUN   TestDripRegrowRecall
+    drip_regrow_test.go:673: W15 case TestDripRegrowRecall/layout: ok=true unit 2500, quanta 554 557 561 537, units 34 34 35 33; lines 2, occupancy 8, K in [14], N in []
+    drip_regrow_test.go:702: W15 case TestDripRegrowRecall/pushed: ok=true hook calls 1 want 1; in it word0's last touch 87100 want T's 87100, log 0xff7 want 0xff7 (T's push)
+    drip_regrow_test.go:705: W15 case TestDripRegrowRecall/evicted: ok=true N's insert: evictions +1 want +1, victims 1 want 1, K in [] want none, N in [14]; K read from 2 want the stash (2), last touch 87700 want 87700, log 0xeef want 0xeef (A's push, T's zero at bit 4)
+    drip_regrow_test.go:709: W15 case TestDripRegrowRecall/victim: ok=true testHookVictim calls 2 want 2 (N's insert, T's install)
+    drip_regrow_test.go:711: W15 case TestDripRegrowRecall/restored: ok=true T's look again: evictions +1 want +1 (N), restored +1 want +1; K in [14], N in []
+    drip_regrow_test.go:719: W15 case TestDripRegrowRecall/state: ok=true regrow=false raced from 1 (table 1): last touch 87700, log 0xeef, word1 0x5a50000000000022, saturated false; sequential from 2 (stash 2): 87700, 0x0, 0x5a50000000000022, false
+    drip_regrow_test.go:727: W15 case TestDripRegrowRecall/log: ok=true regrow=false log 0xeef want 0xeef, last touch 87700 want 87700
+    drip_regrow_test.go:729: W15 case TestDripRegrowRecall/answers: ok=true the gap at 87700, 100 ms: raced Count 1 want 1, sequential 2 want 2; 4 of 21 answers differ; first at 87700, 100 ms: raced {Seen:true Count:1 Upper:2 Saturated:false Restored:false Degraded:false}, sequential {Seen:true Count:2 Upper:2 Saturated:false Restored:false Degraded:false}
+--- PASS: TestDripRegrowRecall (0.00s)
+PASS
+ok  	github.com/scooter-sensei/clepsydra/go	0.009s

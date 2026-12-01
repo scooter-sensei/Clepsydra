@@ -1,0 +1,31 @@
+=== RUN   TestShortWindowRegrowSight
+    swregrow_test.go:815: W15 sight 1: build=default cls=nolog log=0x0 model=0xfb7 since=0 hot=false ok=true
+    swregrow_test.go:817: W15 sight 2: build=default cls=nolog log=0x0 model=0xffe since=0 hot=false ok=true
+    swregrow_test.go:819: W15 sight 3a: build=default cls=nolog log=0x0 model=0xffe since=0 hot=false ok=true
+    swregrow_test.go:821: W15 sight 3b: build=default cls=nolog log=0x0 model=0xff9 since=0 hot=false ok=true
+    swregrow_test.go:825: W15 sight 3c: build=default cls=nolog log=0x0 model=0x800 since=0 hot=false ok=true
+    swregrow_test.go:827: W15 sight 4a: build=default cls=nolog log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:829: W15 sight 4b: build=default cls=nolog log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:831: W15 sight 4c: build=default cls=nolog log=0x0 model=0xfff since=0 hot=false ok=true
+    swregrow_test.go:835: W15 sight 5a: build=default cls=nolog log=0x0 model=0x800 since=0 hot=true ok=true
+    swregrow_test.go:837: W15 sight 5b: build=default cls=nolog log=0x0 model=0x803 since=0 hot=true ok=true
+    swregrow_test.go:839: W15 sight 5c: build=default cls=nolog log=0x0 model=0x0 since=0 hot=true ok=true
+    swregrow_test.go:845: W15 sight 6: build=default cls=nolog log=0x0 model=0xfff since=0 hot=false ok=true
+    swregrow_test.go:850: W15 sight 7: build=default cls=nolog log=0x0 model=0x800 since=0 hot=false ok=true
+    swregrow_test.go:871: W15 sight 8: build=default cls=nolog log=0x0 model=0xbff since=0 hot=false ok=true
+    swregrow_test.go:872: W15 sight k8: build=default cls=none log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:883: W15 sight 9a: build=default cls=nolog log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:885: W15 sight 9b: build=default cls=nolog log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:887: W15 sight 9c: build=default cls=nolog log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:889: W15 sight 9d: build=default cls=nolog log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:891: W15 sight 10a: build=default cls=nolog log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:893: W15 sight 10b: build=default cls=nolog log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:895: W15 sight 11a: build=default cls=nolog log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:897: W15 sight 11b: build=default cls=nolog log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:899: W15 sight 11c: build=default cls=nolog log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:902: W15 sight 12: build=default cls=nolog log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:907: W15 sight 13: build=default cls=nolog log=0x0 model=0x0 since=0 hot=true ok=true
+    swregrow_test.go:908: W15 sight done: build=default states=26
+--- PASS: TestShortWindowRegrowSight (0.00s)
+PASS
+ok  	github.com/scooter-sensei/clepsydra/go	0.006s

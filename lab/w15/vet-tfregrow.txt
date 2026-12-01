@@ -1,0 +1,4 @@
+# github.com/scooter-sensei/clepsydra/go
+# [github.com/scooter-sensei/clepsydra/go]
+vet: ./regrow_needs_drip.go:11:9: undefined: tfregrow_needs_tfdrip
+exit=1

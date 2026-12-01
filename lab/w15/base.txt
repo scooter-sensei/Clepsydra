@@ -1,0 +1,1 @@
+W15 base: files=[go/cuckoo.go,go/drip.go,go/hot.go,go/register.go,go/regrow_needs_drip.go,go/regrow_off.go,go/regrow_on.go,go/slots.go,go/touch.go] w12=equal swsplit=equal committed=yes head=d4b10cf93b185e775b2c118abe18380134de3ee0

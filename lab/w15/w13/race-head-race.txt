@@ -1,0 +1,9 @@
+=== RUN   TestDripHotFreshRace
+    drip_hotfresh_test.go:522: W11b race: 9961 of 20000 rounds: log fresh, L promoted true, K looked again false
+    drip_hotfresh_test.go:522: W11b race: 10015 of 20000 rounds: log once, L promoted true, K looked again false
+    drip_hotfresh_test.go:522: W11b race: 24 of 20000 rounds: log once, L promoted true, K looked again true
+    drip_hotfresh_test.go:525: W13 race: 9961 of 20000 rounds: log fresh, push once afresh
+    drip_hotfresh_test.go:525: W13 race: 10039 of 20000 rounds: log once, push once
+--- PASS: TestDripHotFreshRace (22.51s)
+PASS
+ok  	github.com/scooter-sensei/clepsydra/go	23.537s

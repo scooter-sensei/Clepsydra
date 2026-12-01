@@ -5947,3 +5947,267 @@ inherits them and changes none, and a pass of clause 5 is read with them):
   retry); `tfregrow`'s speed (the cut's CAS2 and holds, every cut a hold on
   arm64, the snapshot's retries); a TLA+ model of the one-step cut and the
   snapshot.
+
+### W15's reading (d4b10cf's tree; `lab/w15.sh`, outputs in `lab/w15/`)
+
+`lab/w15.sh` ran end to end (18:02:01 to 22:36:58, Go 1.24.7, 4 h 35 min)
+and exited 0, and its joiner exited 0. Every step logged its done line. Its
+first check found the library's changed files exactly the nine the rule
+names, W12's three test files equal to 073d7da's and `swsplit_test.go` to
+b9dd783's, and the tree committed. The per-query files, 135 of them (495
+MB), are in `~/lab-sw-out/w15-q/`, not committed: the runs replay. The
+compiled code's 26 outputs (`-m=2` and `-S`, 69 MB) are in
+`~/lab-sw-out/w15-code/`, not committed (lab/w15/ is 1.2 MB without them):
+each comparison's line is in `lab/w15/code-<label>.txt`.
+
+1. **Holds.** Sight:
+   - on e46c0d6 with the stub, 44 of the 97 checks fail, exactly the 44 the
+     rule names, the two gap sights among them;
+   - on the head every check passes: 83 under `tfdrip`, 140 under
+     `tfdrip,tfregrow`;
+   - each switch fails exactly its checks and every other passes:
+     - `bump` 18 checks and `TestSlotUnitRaces/stamp`'s two leaves;
+     - `unpoint` the unpoint leaves alone;
+     - `promote` 6;
+     - `miss` 3;
+     - the snapshot 4;
+   - the probe's sight reads its 26 states as made in three builds.
+
+   `TestDripRegrowRead`'s hook calls were 2 in every run on the head
+   (the sight and the four race subtests). HoldLoop passed in the six runs
+   that print it. In 1,000
+   rounds each, pushes landed on both sides of the cut in 573 rounds on the
+   head and 337 to 364 under the switches. A push landed after the test's
+   last load and before the cut (`raced`) in 0 to 5 rounds a run.
+2. **Holds.** Equality:
+   - every keyed line IDENTICAL: the default build's exact output and digest
+     to `verify/expected/`, `tfdrip`'s exact to W4e's, `tfregrow`'s exact
+     and digest with Count to `tfdrip`'s;
+   - the periodic and sustained lines equal across the drip builds;
+   - `TestConformance` failing in both drip builds on the same 11 and 162
+     ops;
+   - leg A with no delay equal to `swRecord` query for query in three
+     builds, `tfregrow`'s every field `tfdrip`'s.
+3. **Holds.** Correctness.
+   - The suites:
+     - in four modes they fail what `tfdrip`'s fail and no more, in both
+       drip builds;
+     - those are W4e's: `TestConformance`, `TestUnitOfMatchesDivision` and
+       `TestCountsLastTouchWhole` in every mode, and `TestMerge` plain and
+       with `TF_NOCAS2` on its 1 s bar alone (50,202 against 16,537);
+     - each suite run ends whole.
+   - The concurrent tests:
+     - `TestSlotUnitRaces` and the four race sights pass, plain and under
+       `-race`;
+     - `TestDripPushOnce`: 0 of 160,000 keys in 5,000 rounds, and 0 of
+       16,000 in 500 under `-race`;
+     - `TestBackgroundConcurrentCounts`: 0 of 200 runs, and 0 of 20 under
+       `-race`;
+     - the soak (301 s) and the concurrent fuzzer (303 s) pass under
+       `-race`.
+   - W13's runs on the head:
+     - the legs and paths read as W13 read them;
+     - the race: every round's push class tells its log class, 929 rounds
+       of 200,000 logging once (looked again 93), and 10,039 of 20,000
+       under `-race` (looked again 24);
+     - no touch stores twice: twice 0 and bare 0 in all nine of the
+       fuzzer's leg and mode counts, and in W7's scenario;
+     - the fuzzer's failing answers and logs 0 by every kind;
+     - `TestDripConcurrentCounts` passes in W7's scenario: 172.8 million
+       calls, `missPlaced` 0;
+     - no data race in any file.
+   - Leg B:
+     - its owned keys equal leg A query for query in three modes at nine
+       delays, in both drip builds;
+     - the audit found 0 in every shared run, `tfregrow`'s 136 and
+       `tfdrip`'s 136 alike (with CAS2, under `-race` and under
+       `TF_NOCAS2`): over 11.6 million logs audited a delay with CAS2 and
+       7.7 million under `TF_NOCAS2`;
+     - the `TF_NOCAS2` runs meet the rule's measure of reaching the hold,
+       `ovlu` above 0 at a delayed run: 1, 9, 96 and 403 at `jitter:1` to
+       `jitter:1000`, and 2 and 11 at `stall:100` and `stall:1000`, as with
+       CAS2. `ovlu` counts the keys whose events at one gate went to two
+       workers in two units (`swlag_test.go:362-367`): the chances for the
+       cut's race in the schedule, the same in every run of a delay, not
+       the cuts the hold took;
+     - the `-race` run, at `jitter:1000`, reports no data race.
+4. **Holds.** The harness:
+   - the base as named;
+   - the default and `tfdrip` builds' compiled code equal to e46c0d6's on
+     amd64 and arm64, with no call to an added symbol;
+   - the shifted line seen as equal, the mend seen in exactly the seven
+     functions the rule names on both arches, the guard with its constant
+     last seen by `-m=2` in `touch` alone with `-S` equal;
+   - `-tags tfregrow` alone failing with its one message, and vet clean in
+     the six tag sets;
+   - 135 W12 and 135 W15 lines, one for each build, seed and delay;
+     `tfdrip`'s and the default build's W12 lines equal to `lab/w12/`'s at
+     every delay;
+   - `lastbad`, `modelmism`, `clsmism` and `qmoved` 0 and 240,000 records
+     at every run;
+   - the join's 45 triples, none refused, every mismatch count and `badcls`
+     0, a dead query answering as the default build's in `tfdrip` and a
+     dead or grow query in `tfregrow`, its sums equal to the W12 lines'.
+5. **Holds.** With `tfregrow`, target 7's metric at `stall:1000` is at most
+   0.050 on every seed:
+
+   | seed | default | `tfdrip` | `tfregrow` |
+   |---|---|---|---|
+   | (9, 9) | 0.0673 | 0.0502 | 0.0454 |
+   | (2026, 41) | 0.0671 | 0.0512 | 0.0456 |
+   | (2026, 42) | 0.0672 | 0.0503 | 0.0452 |
+   | (2026, 43) | 0.0671 | 0.0508 | 0.0454 |
+   | (2026, 44) | 0.0672 | 0.0503 | 0.0452 |
+
+   In the 1 s window `tfregrow` reads 0.0604 to 0.0629, against `tfdrip`'s
+   0.0853 to 0.0904 and 0.0585 to 0.0607 with no delay.
+6. **Holds.** No harm:
+   - at the 45 seeds and delays, `tfregrow`'s mean equals `tfdrip`'s at 19
+     (every seed with no delay, at `stall:1` and at `jitter:1`; (2026, 41)
+     at `jitter:10`; (2026, 41), (2026, 42) and (2026, 44) at `stall:10`)
+     and is below it at 26, as exact fractions;
+   - three windows lie above `tfdrip`'s, by 4, 2 and 1 events: (2026, 43)
+     `jitter:100` at 5 s (1.00015 times) and 15 s, and `jitter:1000` at 15
+     s;
+   - the thinnest points the rule named, (2026, 42) `jitter:1` and (2026,
+     41) `stall:10`, read equal: their dead queries are grow queries under
+     `tfregrow` (2 and 1), and every window's error sum there equals
+     `tfdrip`'s.
+
+**Target 7's metric at every delay** (each seed's mean, `tfdrip` then
+`tfregrow`; `lab/w15/clauses.txt` per window):
+
+- No delay, `jitter:1`, `stall:1`: equal, 0.0447 to 0.0452.
+- `jitter:10`, `stall:10`, `stall:100`: `tfregrow` equal or lower by at
+  most 0.00026; 0.0447 to 0.0452.
+- `jitter:100`: `tfdrip` 0.0481 to 0.0494, `tfregrow` 0.0445 to 0.0451:
+  the gain kept whole there.
+- `stall:1000`: as clause 5.
+- `jitter:1000`: `tfdrip` 0.0979 to 0.1012, `tfregrow` 0.0900 to 0.0919,
+  over 0.050 on every seed (the default build 0.1026 to 0.1048).
+
+**The dead and the regrowing at `stall:1000`.** `tfdrip`'s 26,872 to
+29,816 dead queries a seed become 219 to 405 dead and 469 to 536 grow under
+`tfregrow`. W12b's split on `tfregrow`, each class's part of the loss
+summed over the five windows:
+
+| seed | dead | grow | off | clean | dead and grow, of W12b's dead part |
+|---|---|---|---|---|---|
+| (9, 9) | 0.000027 | 0.000059 | 0.000285 | -0.000153 | 1.8% |
+| (2026, 41) | 0.000044 | 0.000051 | 0.000317 | -0.000225 | 1.7% |
+| (2026, 42) | 0.000036 | 0.000101 | 0.000259 | -0.000207 | 2.6% |
+| (2026, 43) | 0.000038 | 0.000043 | 0.000297 | -0.000220 | 1.5% |
+| (2026, 44) | 0.000047 | 0.000071 | 0.000319 | -0.000192 | 2.3% |
+
+The dead logs' part falls by 97.4 to 98.5%. The largest part left is the
+off logs' (the gap-0 push), 0.00026 to 0.00032 a seed.
+
+What `tfregrow` wins back on `tfdrip`'s dead queries at `stall:1000` is
+0.0048 to 0.0055 a seed, almost all of it in the 1 s window:
+
+- hot entries 0.00021 to 0.00042, registers the rest;
+- logs dead 10 s or more 0.0043 to 0.0049 of it.
+
+**Reported, at the other delays:**
+
+- **`jitter:100`.** Dead queries 18,828 to 22,012 fall to 185 to 424
+  dead and 1,327 to 1,667 grow. `tfregrow` wins back 0.0034 to 0.0043 a
+  seed.
+- **`jitter:1000`.**
+  - Dead queries 83,474 to 85,728 fall to 6,015 to 6,117 dead and 13,919
+    to 14,264 grow; `tfregrow` wins back 0.0075 to 0.0093.
+  - On `tfregrow` the off logs carry 0.0096 to 0.0111 of the loss, dead
+    and grow 0.0026 to 0.0028, clean -0.0037 to -0.0041.
+  - `tfregrow` reads 0.0900 to 0.0919, over W12b's estimate for this delay
+    (0.083 to 0.087), which took the dead part away and nothing else. What
+    was read: about 20,000 queries a seed are still dead or grow, and the
+    off part is 0.0096 to 0.0111, against 0.0039 to 0.0044 under `tfdrip`
+    (W12b's).
+- **`stall:100`.** Dead queries 800 to 1,390 fall to 4 to 85 dead and 25
+  to 71 grow.
+- **Leg B's shared keys.** With `tfregrow` they read as leg A at every
+  delay to four places (`stall:1000` 0.0454, `jitter:1000` 0.0908),
+  against `lab/w12/b-drip.txt`'s 0.0502 and 0.0999. `tfdrip`'s shared keys
+  read as W12's at every delay.
+- **W13's counts on the head** (`tfdrip,tfpush,tfregrow`, beside W13's
+  reading):
+  - more touches push: the once share of calls rises from 60.5% to 63.7%
+    (as is, plain), from 59.4% to 62.7% (straggler) and from 61.8% to
+    64.7% (tags 8), with the silent share falling by as much;
+  - fresh within 10% of W13's;
+  - twice 0 and bare 0 everywhere.
+- **The fuzzer's logs checked at rest.** 52,424,050 and 45,164,638 (as
+  is, straggler) in 12,572 and 12,248 cases. Of them 84.1% and 86.6% said
+  nothing or were absent, against W13's 86.2% and 88.4%: the logs it
+  checks with content rose by about a sixth a case (663 against 572, 495
+  against 424).
+- **Times:**
+  - step 0 1.6 min;
+  - step 1 10 s;
+  - step 2 5 min;
+  - step 3 33 min;
+  - step 4 3 h 2 min;
+  - step 5 54 min (leg A 30 s a build, leg B 17 to 18 min a build, the
+    `TF_NOCAS2` runs 8 min a build);
+  - a leg A run 0.3 to 0.4 s.
+
+**Against the predictions.**
+
+- Clauses 1 to 4 read as before the rule, at every delay, as predicted.
+- Leg B under `TF_NOCAS2` reached the hold, and the audit found 0 there,
+  as predicted.
+- Dead queries at `stall:1000` were predicted to fall to "a few thousand,
+  most of them grow". They fell further, to 751 to 908, most of them
+  grow.
+- The dead part was predicted to fall by about 95%. It fell by 97.4 to
+  98.5%.
+- Clause 5 was leaned to hold on all five seeds, with W12b's estimate
+  0.0451 to 0.0456. It read 0.0452 to 0.0456, within 0.0001 of the estimate
+  on every seed.
+- Clause 6 was leaned to hold, its thinnest points the few dead queries
+  at `jitter:1` and `stall:10`. Those read equal, and no mean rose.
+- `jitter:1000` was predicted to stay far over 0.050. It does, and reads
+  above W12b's estimate; the off part there more than doubled.
+- W13's counts moved as predicted (more once, less silent), and the
+  fuzzer's at-rest check read more logs.
+
+**What W15 leaves.**
+
+- With `tfregrow` the drip log brings target 7's metric under 0.050 at
+  every one of W12's delays but `jitter:1000`. That covers `stall:1000`,
+  the one reading over it under `tfdrip`, on all five seeds (0.0452 to
+  0.0456), and `jitter:100` (0.0445 to 0.0451). The default build and
+  `tfdrip` alone are unchanged, down to their compiled code.
+- What remains of the lag's loss at `stall:1000` is mostly the off logs'
+  (the gap-0 push): 0.00026 to 0.00032 a seed. At `jitter:1000` it is most
+  of the loss (0.0096 to 0.0111), and a jitter of a second stays beyond
+  this mend.
+- The one-step cut is read by fixed interleavings (its sights and the five
+  switches) and by leg B's audit, at 0 everywhere. The audit's reach is its
+  own: `ovlu` counts the schedule's chances for the cut's race, not the
+  cuts taken, so how often the hold cut under `TF_NOCAS2` is not counted.
+  The hold's loop meeting a push between its load and its CAS is bounded by
+  HoldLoop's `raced` count, not seen. The reader's snapshot under
+  contention has no reading beyond its sights.
+- **Before the drip log could ship** (the rule's list, unchanged by this
+  reading):
+  - `MaxTick` 2^34-1, which is 4.8 hours at 1 µs;
+  - file snapshots that name no layout (a rollback corrupts silently);
+  - the ports, the specification and the conformance vectors without the
+    log;
+  - Upper's sentence;
+  - the cost and timing unmeasured, and no TLA+ model of the cut or the
+    snapshot.
+- **As the rule named, not covered:**
+  - concurrency beyond leg B's form and the fuzzer;
+  - the snapshot under real contention, and past its four attempts;
+  - a TLA+ model of the one-step cut;
+  - lag with load;
+  - delays over 1 s;
+  - other Horizons and Resolutions;
+  - the gap-0 push;
+  - speed;
+  - the slot protocol under `-race`;
+  - file snapshots across the drip builds.
+
+Target 7's status is the user's.

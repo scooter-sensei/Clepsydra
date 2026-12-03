@@ -6211,3 +6211,559 @@ What `tfregrow` wins back on `tfdrip`'s dead queries at `stall:1000` is
   - file snapshots across the drip builds.
 
 Target 7's status is the user's.
+
+## W16: the drip log's guards, each taken out
+
+**Written after W15's reading**, from the second audit's item 3: the
+concurrent checks have no shown power over a double push on a busy key, and
+none at all on some keys, and no guard of the log has a mutation reading.
+Every pass from W7 to W15 rests on those checks. W16 takes each guard of the
+log out in turn and runs the checks the gates ran against it, to read
+whether the passes, as they were run, could have failed had the guard never
+been written. It changes no answer of the library: the switches and their
+counters sit behind build tags of their own, and the default, `tfdrip` and
+`tfdrip,tfregrow` builds compile to fe3dced's code. Line numbers are
+fe3dced's unless marked as the tree's. Target 7's status is the user's
+either way. Independent reviews of the build, piece by piece and whole, are
+folded in; a choice that came from one is marked (a review's).
+
+**Choices** (the user's unless marked):
+
+- The judging: a gate. W16 holds only if every guard is caught by at least
+  one counted check other than its own tests. Set aside: a power map judged
+  on the harness alone (which check catches which guard reported, not
+  judged); predictions judged (each guard's expected catchers written
+  before the rule, a catch or a miss against them failing it).
+- With the harness judged: each switch's reach counted in each check, each
+  switch shown live by its own tests, and the tree with no switch clean in
+  every check.
+- With predictions reported, not judged: each guard's expected catchers,
+  from the code, written before the rule (Predictions).
+- The counted checks: the sampling checks (the soak, the concurrent
+  fuzzer's legs, W7, `TestDripPushOnce`, `TestBackgroundConcurrentCounts`,
+  leg B's shared and owned keys with the audit, and W13's push count where
+  it runs inside them), the suites in four modes, and the fixed-interleaving
+  tests, less each guard's own tests. Set aside: the sampling checks alone.
+- Each guard's own tests (the guards' table). `TestSlotUnitRaces`' `stamp`
+  and `unpoint` subtests are the own tests of `bump`'s and `unpoint`'s
+  cuts, `dripForget` and `next0`'s kill, since they drive the race those
+  guards exist for (W4b wrote `dripForget` and the kill so that
+  `TestSlotUnitRaces` would pass; W15's cut keeps both its orders ending
+  alike). Its other subtests (`demote`) still count.
+- Unreached fails. A guard that no counted check reaches fails the gate,
+  recorded as "unreached", apart from "reached, not caught" (blind). A path
+  no check runs is a gap of the same weight; the remedy differs (a workload
+  that drives it, against a check that reads it). Set aside: NOTHING READ
+  for such a guard.
+- The budgets: the gates' own. Each check runs as W15's reading ran it,
+  stopping at its first catch of the switch where it runs in units, one
+  switch per launch. Set aside: a shorter fuzzer (15 minutes a leg), under
+  which a miss would partly reflect the budget (W13's power leg saw W9's
+  double push twice in 60 minutes); stopping each guard at its first catch
+  by any check (it saves little where guards stay uncaught, and loses the
+  map).
+- The switches: a build tag per switch, each setting a constant that takes
+  its guard out, the constant folding away without the tag. Set aside: a
+  runtime variable, as W15's `TF_W15_OFF` (a load and compare in hot paths
+  in every run, the control included, so the fuzzer would time other code
+  than the gates ran); one patch per guard (ten patches to keep in step
+  with the counters, and no one tree for the control).
+- Recorded outputs count. Checks that compare against a recorded output
+  count toward the gate, as the gates ran them: `tfbench -exact` and the
+  answer digest against their files, W12's lines against `lab/w12`, a
+  switched build's lines against its control's, `TestConformance`'s and
+  `TestMerge`'s pinned numbers. Set aside: property checks alone. The record
+  names each guard caught only by such a check, since a recorded output
+  catches any change from the tree it was recorded on, not the defect: had
+  the guard never been written, the record would have been made without it.
+- The push tally follows the switch. W13's tally restates each push-once
+  gate's condition rather than seeing what was stored: `touch.go:361`
+  passes `pushed && now <= last` to `pt.table`, which counts it a skip
+  (`push_on.go:65`, `case gate:`), and `cuckoo.go:110-111` notes the same
+  condition as `skipMiss`. Under `w4c` and `w4d` those two notes take the
+  switch, so that the tally follows what is stored, as a tally written
+  without the guard would: a push stored again goes to `store`, which
+  classes it twice (`last < now` false). Set aside: the tally as the gates
+  ran it, under which the second push is noted as a skip, the touch stays
+  "once", and W7's and the fuzzer's twice checks cannot fire for `w4c` or
+  `w4d` (blind by how the tally is written, not by what the check can see).
+  `placed` needs no such change: `pt.placed` notes the path and gates
+  nothing, and the touch's second store goes to `store` as W9's did (W13's
+  power leg).
+- The tree (proposed, and taken): fe3dced with the instrument committed in
+  the tree behind its tags (as W13's push count is behind `tfpush`), so
+  that the reading runs on a committed tree and the rule can cite it.
+- The ten guards (proposed, and taken; below). Left out: the read-side
+  guards (`estimate`'s valid-bit and unit test, `register.go:601`; the
+  revival after 11 quanta, `drip.go:56-57`); the restart under `tfregrow`
+  (`drip.go:65-66`), which `bump`'s cut repeats in a register's touch.
+- The builds (proposed, and taken): `dripForget` and the kill under
+  `tfdrip`, where they are live (`tfregrow` skips `dripForget`,
+  `touch.go:372`, and turns the kill into the restart); the other eight
+  under `tfdrip,tfregrow`, the candidate. The push-once guards' code is the
+  same in both builds.
+- The reach counts attempts (proposed, and taken): a counter counts where
+  the guard's condition held and taking it out changes the word stored, at
+  the attempt, before its CAS; an attempt whose CAS fails and retries
+  counts again. A reach above 0 says the switched path ran with a different
+  word to store, not that a different word stayed stored (Read with the
+  rule).
+- The fuzzer's stop compiles in every build: `fuzzconc_test.go` reads
+  `TF_CFUZZ_STOP` at the start of `TestFuzzConcurrent` and, after a failing
+  case, ends the loop only where the variable is 1 and the switch's reach
+  is above 0 (`w16SwitchReach`, 0 in a build with no switch). Without the
+  variable the loop runs its duration as before. The change stands in
+  every build, as ruled.
+
+**The guards.** Each switch is named by its tag's suffix. "Reach" is the
+count of the switch's effect at the attempt: the guard's condition held and
+the unguarded path would store a different word than the guarded path (a
+cut of a log already cut, `dripOf <= 1`, is not reached). In the control
+(`w16` alone) a counter counts where the guard acted and taking it out
+would have changed the word stored; under its switch, where the switch took
+effect. Both are reported; the reach judged is the switched run's. "Own
+tests" are not counted for that guard; each switch must fail one with its
+reach above 0 (the harness sight). Line numbers are fe3dced's.
+
+| switch | build | guard (fe3dced) | taken out as | reach (counted at the attempt) | own tests |
+|---|---|---|---|---|---|
+| `w4c` | regrow | W4c's gate in the table: `!(pushed && now <= last)`, `touch.go:358` | the gate dropped: the touch's CAS of `n0` goes in | `pushed && now <= last && n0 != w0`, before the CAS | `TestDripPushOnce` |
+| `w4d` | regrow | W4d's gate in `miss`: `recalled && pushed && now <= last`, `cuckoo.go:63` (with the miss cut inside it) | the branch skipped: a recalled history takes `next0(s0, now)` | the gate held and the log the guarded branch stores (s0's, cut to the bare marker where the miss cut applies) differs from `next0`'s: at an earlier unit, where it is not the restart's (1 under `tfregrow`, 0 under `tfdrip`); in the unit, where s0's field is not 0 | `TestDripPushOnce` |
+| `placed` | regrow | W4e's `missPlaced`: `cuckoo.go:128`, read at `touch.go:258`, `:304` | `miss` returns -1 there, as W4d's library did | that return taken with `pushed` false | W4e's `TestDripHotRestorePushOnce`; W11's `TestDripHotRestoreLegs`, `TestDripHotRestoreRace`; W11b's `TestDripHotRestoreFresh`, `TestDripHotFreshRace` |
+| `forget` | drip | `dripForget`'s call, `touch.go:372-373` | the call skipped | the call's condition held and the slot's word0 still held the key with a valid log; once per call | `TestDripRegrowRace`; `TestSlotUnitRaces`' `stamp`, `unpoint` |
+| `kill` | drip | `next0`'s cross-unit case, `drip.go:63-64` | the case skipped: the event falls to the default case, a gap of 0 into a valid log | counted where the touch's CAS or `miss`'s claim stores the case's word: in `touch`, `!pushed && nu < lu` with a valid log; in `miss`'s recalled branch, an earlier unit with a valid log | `TestDripRegrowNext`, `TestDripRegrowSight`; `TestShortWindowLagClassify`, `TestShortWindowLagSplitSight`, `TestShortWindowRegrowSight`; `TestSlotUnitRaces`' `stamp`, `unpoint` |
+| `bump` | regrow | `bump`'s cut, `register.go:289-310` | the count alone, as e46c0d6's code (W15's `bump` switch) | `refU > nu && dripOf(w0) > 1` | all of `drip_regrow_test.go`, `drip_regrow_cut_test.go`; `TestShortWindowRegrowSight`; `TestSlotUnitRaces`' `stamp`, `unpoint` |
+| `unpoint` | regrow | `unpoint`'s cut, `register.go:346-347`, `:363` | W15's `unpoint` switch | `unitOf(ref) > nu && dripOf(w0) > 1`, by CAS2 or under the hold | as `bump` |
+| `promote` | regrow | `promote`'s cut, `hot.go:400` | W15's `promote` switch | an earlier unit and word0's `dripOf > 1`, read under the hold | all of `drip_regrow_test.go`, `drip_regrow_cut_test.go`; `TestShortWindowRegrowSight` |
+| `misscut` | regrow | `miss`'s cut, `cuckoo.go:65-66` | W15's `miss` switch | the cut's condition held and `dripOf(low) > 1` | as `promote` |
+| `snap` | regrow | the reader's snapshot, `slots.go:137-140` | returns after its first attempt (W15's `snap` switch) | the first attempt's re-read differs within the unit | as `promote` |
+
+"regrow" is `tfdrip,tfregrow`; "drip" is `tfdrip`. The four W15 switches
+take out what `lab/w15-cut.patch` takes out, with `dripForget` still
+skipped. `w4d` takes the miss cut out with the gate (it sits inside the
+gate's branch); `misscut` takes out the cut alone.
+
+**The instrument** (in the tree, behind its tags):
+
+- Tags. `w16` turns the counters on (`w16On`, a constant, true only with the
+  tag; `go/w16_on.go`, `go/w16_off.go`). `w16<switch>` (`w16w4c`, `w16w4d`,
+  `w16placed`, `w16forget`, `w16kill`, `w16bump`, `w16unpoint`,
+  `w16promote`, `w16misscut`, `w16snap`; `go/w16off_<switch>.go`) sets the
+  constant `w16Off` to its name; without any, `w16Off` is `""`
+  (`go/w16off_none.go`). Each refused combination fails the build with one
+  message: two switch tags, `w16Off redeclared in this block`; a switch tag
+  without `w16`, `undefined: w16_switch_needs_w16`; a switch tag without
+  `tfdrip`, `undefined: w16_switch_needs_tfdrip`; `w16bump`, `w16unpoint`,
+  `w16promote`, `w16misscut` or `w16snap` without `tfregrow`,
+  `undefined: w16_switch_needs_tfregrow`; `w16forget` or `w16kill` with
+  `tfregrow`, `undefined: w16_switch_runs_under_tfdrip_alone` (the
+  builder's, these three: no switch builds where it would change nothing).
+  `-tags tfregrow` alone still gives W15's one message.
+- The guards. Each guard's condition gains its switch, the constant
+  leading, as W15's guards lead with theirs: Go 1.24.7's noder folds a
+  constant only in an `if` or `for` condition, from the left of an `&&` or
+  `||` chain, not inside parentheses, under `!` or in a `switch` case
+  (`noder/writer.go:2833`), so that without `w16<switch>` the term folds
+  away. The rewritten conditions are `touch.go:372` (`forget`),
+  `cuckoo.go:63` (`w4d`), `cuckoo.go:65` (`misscut`), `register.go:289`
+  (`bump`), `register.go:346` and `:363` (`unpoint`), `hot.go:400`
+  (`promote`) and `slots.go:137` (`snap`). `w4c`'s is a leading branch
+  before the gate's (`touch.go:358`): under the switch the touch takes
+  `next0`'s word by CAS and notes the tally with a gate that passes false;
+  the gate's own line is unchanged. `placed`'s is an added return before
+  `missPlaced`'s, and `kill`'s an added first branch in `next0`'s
+  cross-unit case.
+- The tally. `w4c`'s branch passes false for the gate to `pt.table`, and
+  `miss`'s skip case (`cuckoo.go:110`) leads with `w16Off != "w4d"`. Both
+  sit inside `pushOn` blocks, so only `tfpush` builds see them; without the
+  switch they read as fe3dced's.
+- The counters (`go/w16.go`). One atomic counter per guard,
+  `w16Reach[guard]`, on a cache line of its own, added to by an added
+  `if w16On && … { w16Count(k) }` block beside unchanged statements, never
+  in an inlined function (`dripForget`, `cutWord0`, `dripCut`); inside a
+  hold a counter is an atomic load and add at a constant index, nothing
+  else. Folded, each block leaves an empty statement the inliner does not
+  charge. `kill`'s counter sits in the two callers that store the case's
+  word, not in `next0`: `touch`'s gate chain calls `next0` before W4c's
+  gate is tested, so a counter there would count with nothing stored, and
+  `next0`'s other callers (`stamp`, `realign`, `realign2U`) run only at a
+  later unit, where the case cannot fire (found in the build).
+  `w16SwitchReach` returns the switch's count (0 with no switch).
+- The reach file (`go/w16_main_test.go`, behind `w16`). Every test binary
+  of a `w16` build prints `W16 start: pid=<n> off=<switch|none> drip=<b>
+  regrow=<b> push=<b>` first on stdout, and appends to the file
+  `TF_W16_REACH` names `W16 reach: pid=<n> end=0 off=… w4c=<n> w4d=<n>
+  placed=<n> forget=<n> kill=<n> bump=<n> unpoint=<n> promote=<n>
+  misscut=<n> snap=<n>` every 30 seconds, and at its end the same line with
+  `end=1`, which it also prints. The file is appended to, one write a line,
+  never rewritten: several processes share it (the suites' binaries, the
+  `bgc` loop's 200 runs), each read by its pid. `TestW16Line` checks the
+  line and reads no filter.
+- The compiled code. `lab/w15-code.py` (reused, not changed) shows, for
+  amd64 and arm64: the default, `tfdrip` and `tfdrip,tfregrow` builds of the
+  W16 tree equal fe3dced's (`-m=2` and `-S`), with `w16Count` and
+  `w16SwitchReach` compiled and called by none of fe3dced's symbols
+  (`calls_to_added=0`); the `w16` control's code differs from its untagged
+  build's only in the functions that hold a counter: under `tfdrip`,
+  `(*Filter).touch` and `(*Filter).miss`; under `tfdrip,tfregrow`,
+  `(*Filter).touch`, `(*Filter).miss`, `(*Filter).bump`,
+  `(*Filter).unpoint`, `(*Filter).promote` and `(*Filter).slotWordsSnap`,
+  in `-m=2` and in `-S` alike, on both arches.
+
+**The checks.** Every check of W15's reading for the switch's build, at
+W15's budget, its `go test` lines as `lab/w15.sh` has them, the tags with
+`w16,w16<switch>` added (`tfpush` too where W15's step 4 has it), and with
+the switch's own tests skipped, so that a run's reach counts the counted
+checks alone and a guard can read unreached as well as blind (the suites,
+the races, W13's legs and W11's hold own tests in the same binaries as
+counted ones). Each switch's own tests are one pattern `P`, passed as
+`-run` to its sight and as `-skip` (`-test.skip` for the `bgc` binary) to
+every counted run, so that the two are complements by Go's own matcher
+(`testing/match.go`: split at a top-level `|`, then at `/`):
+
+| switch | `P` |
+|---|---|
+| `w4c`, `w4d` | `^TestDripPushOnce$` |
+| `placed` | `^(TestDripHotRestorePushOnce\|TestDripHotRestoreLegs\|TestDripHotRestoreRace\|TestDripHotRestoreFresh\|TestDripHotFreshRace)$` |
+| `forget` | `^TestDripRegrowRace$\|^TestSlotUnitRaces$/^(stamp\|unpoint)$` |
+| `kill` | `^(TestDripRegrowNext\|TestDripRegrowSight\|TestShortWindowLagClassify\|TestShortWindowLagSplitSight\|TestShortWindowRegrowSight)$\|^TestSlotUnitRaces$/^(stamp\|unpoint)$` |
+| `bump`, `unpoint` | `^(TestDripRegrow(Next\|Sight\|Race\|Moved\|Recall\|Cut\|HoldLoop\|Read\|ReadBound\|ReadAbsent)\|TestShortWindowRegrowSight)$\|^TestSlotUnitRaces$/^(stamp\|unpoint)$` |
+| `promote`, `misscut`, `snap` | `^(TestDripRegrow(Next\|Sight\|Race\|Moved\|Recall\|Cut\|HoldLoop\|Read\|ReadBound\|ReadAbsent)\|TestShortWindowRegrowSight)$` |
+
+(The `\|` in the table is a plain `|` in `lab/w16.sh`.) A check whose tests
+are all its switch's own is not run, and logged `own`: `pushonce` and
+`pushonce-race` under `w4c` and `w4d`; W13's `race`, `race-race` and `w11`
+under `placed`. The controls run every test, own tests included, and skip
+nothing: a control that holds whole holds every switch's subset. A
+control's sight runs the patterns of every switch of its build.
+
+A check catches the switch if, in the same run, it fails by the criterion
+W15's rule judged it with, the failing process's own reach is above 0, and
+the same check holds in the control. A failure with reach 0 in its process
+is not a catch: it is read against the code (a flake of the check, or the
+instrument's defect), and named. `tfbench -exact`, which has no reach file,
+catches by differing from the control's. A check that panics or reports a
+data race fails within its run: a catch, said as such, where its process's
+reach is above 0. A run cut by its cap, or one that hangs, is the probe's
+fault, not a reading, as W15's rule has it: its point stands as not read
+until it is mended and run under a rule of its own.
+
+For `tfdrip,tfregrow` switches (W15's steps 2 to 5, under that build):
+
+| check | budget (W15's) | caught when | kind |
+|---|---|---|---|
+| `tfbench -exact`, the digest with Count, `TestShortWindowRobust` (periodic, sustained) | one run each | a line differs from the control's | recorded |
+| `TestConformance` | one run | other ops than the 11 and 162 | recorded |
+| the suites, `go test -short ./...`, plain, `TF_CT=1`, `TF_BG=1`, `TF_NOCAS2=1` | one run each | a failing test the control passes; `TestMerge`'s 1 s bar other than 50,202 | property, and recorded (`TestMerge`, `TestConformance` in the suite) |
+| the races: `TestSlotUnitRaces`, `TestDripRegrowRace`, `…Moved`, `…Recall`, `…Read` | plain and `-race` | a failing leaf | fixed |
+| `TestDripPushOnce` | 5,000 rounds, 500 under `-race` | a key's log over its register | sampling |
+| `TestBackgroundConcurrentCounts` | 200 runs, 20 under `-race` | a failing run | sampling |
+| the soak, the concurrent fuzzer | 5 minutes each under `-race` | the test fails | sampling |
+| W13's legs and paths, its race | the legs plain and `-race`; 200,000 rounds, 20,000 under `-race` | a failing leg or round | fixed, sampling |
+| W11's legs and W4e's test | one run | a failure | fixed |
+| W7 | Background, spread, 20,000 rounds | a wrong answer, a lost log, or W13's twice above 0 | sampling |
+| the fuzzer's three legs (as is, `TF_CFUZZ_STRAGGLE=1`, `TF_CFUZZ_TAGS=8`), with W13's push count | 60 minutes each | a failing case of any kind (push twice among them) | sampling |
+| leg A | five seeds, nine delays | a W12 line other than the control's; at `none`, other than `swRecord` | recorded |
+| leg B: owned and shared, plain, `bg`, `ct`, three repeats; its `-race` run; its shared keys under `TF_NOCAS2=1` | as W15's step 5 | owned keys other than leg A; an audit above 0; a data race | sampling, property |
+
+For `tfdrip` switches, the same checks under `tfdrip` (`tfdrip,tfpush` for
+W13's), the races without `TestDripRegrowRead` (`tfregrow` only). The
+references: a switch's recorded checks against its control's files; the
+controls' against W15's (`lab/w15/<check>-<build>.txt`), and under `tfdrip`
+also `tfbench -exact` against `lab/w4e/exact-drip.txt` and leg A's W12
+lines against `lab/w12/a-drip.txt` (their integer fields, as `lab/w15.py`
+compares them); leg B's audit judged under `tfdrip` (W15 reported it there,
+at 0).
+
+Not counted for a guard: its own tests. The probe's join and W12b's split
+are not checks. W15's step 1 sights are not rerun beyond the harness sight.
+
+The caps: `go test -timeout` 30 minutes for the sight, `TestConformance`,
+the races, `TestDripPushOnce`, a `bgc` run, W13's legs, race and W11's, the
+soak, the fuzzer under `-race`, W7 and leg B's `-race` run; 60 for a suite,
+the digest, `TestShortWindowRobust`, the races under `-race`,
+`TestDripPushOnce` under `-race` and leg B's `TF_NOCAS2` runs; 90 for leg B
+and each fuzzer leg; 120 for leg A; and 30 for `tfbench -exact`, which has
+no `-timeout` (18 s in W15). Each run is wrapped in a backstop,
+`timeout -k 1m <cap + 10m>`, in a process group of its own. A run the
+backstop ends, or whose `-timeout` panicked, is cut: keyed CUT, never read,
+never a catch.
+
+The stops, in switch launches only:
+
+- the `bgc` loop ends at a failing run that is not cut and whose own reach
+  for the switch is above 0 (its end line in its output or, for a run that
+  died, the last line its pid wrote to the reach file after the lines that
+  were there before it began); a run cut never stops it alone;
+- in any launch, three `bgc` runs cut in a row end the loop (the builder's:
+  a cut run is not read, so further runs, 30 minutes each, would buy
+  nothing judged); a loop with any cut run is keyed CUT, its point NOT
+  READ;
+- the fuzzer runs with `TF_CFUZZ_STOP=1` (the fuzzer under `-race` and
+  W13's three legs): the test ends at a failing case once the switch's
+  reach is above 0; after a leg that failed, not cut, with its reach above
+  0, the later legs are not run (keyed "skipped: caught by <leg>").
+
+Every other check runs whole.
+
+**The runner and the joiner.**
+
+- `lab/w16.sh <launch>`, the launches `code`, `control-drip`,
+  `control-regrow` and the ten switches, one launch a build or a switch,
+  each at the user's word: `code` runs builds only (vet in W15's six tag
+  sets and every set a launch builds, 30 in all; the six refusals; the
+  compiled code, its dumps in `~/lab-sw-out/w16-code/code`, outside
+  `lab/`); each other launch runs the sight, then every check, its outputs
+  in `lab/w16/<launch>/` (`progress.txt`, `sight.txt`, a file a check,
+  `reach/<check>.txt`), leg A's per-query files in `~/lab-sw-out/w16-q`,
+  removed after the run. It refuses, before anything is written: a launch
+  directory that exists (a launch is never rerun, and none clears
+  another's); a tree that differs from its commit over `go`, `lab/w16*`,
+  `SW-RESULTS.md`, `lab/w15*`, `lab/w13`, `lab/w12` or `lab/w4e`; library
+  files that differ from fe3dced's beyond W16's, or test files beyond
+  `fuzzconc_test.go` and `w16_main_test.go`; a launch directory present
+  that names another head; on the real clone, a switch whose control's
+  `progress.txt` has no "exit 0"; an override (`W16_Q`, `W16_STEPS`,
+  `W16_RUN_*`) without `W16_LAB` naming a scratch clone, an empty one (a
+  stand-in left empty would run the real test), and a scratch clone's
+  query directory not named `dry16*-q`. A control's "exit 0" says every
+  check had its lines, not that it held: a control's sight and clauses are
+  read before its switches are launched.
+- `lab/w16.py <w16 dir> <lab dir>` prints the map of each guard against
+  each check (the reach in the control and the switched run, caught or
+  not, the kind, whether the check is that guard's own), each check's
+  reach and time, and the four clauses. A check is read once its keyed
+  line is in `progress.txt`. A check's reach is the sum over the processes
+  of its reach file of each one's end line, or its last line where it died
+  (a pid seen again after its end line, or whose counts fall, is another
+  process), with the end lines its output carries where the file lacks
+  them; a reach file with no process line is no reach, never reach 0. A
+  failure's reach is its own process's, named by its `W16 start:` line; in
+  the `bgc` loop a run that died is never given a process with an end line.
+  Leg A's and leg B's harness lines (unreadable, twice, outside the fixed
+  lists, of another leg or build) leave the point not read, never failed (a
+  review's: counted as failures they would credit a catch).
+
+**Before the rule** (not a reading).
+
+- The pieces were built and each read by an independent reviewer, then the
+  whole, then each fix. Fixed from them, before any run: `w4d`'s counter,
+  first a closed form wrong in two edge cases, now the exact condition from
+  `next0` and the miss cut; `w4c`'s counter counted after its CAS, now at
+  the attempt; `kill`'s counter in `next0`, which counted with nothing
+  stored, now in the two callers that store; `placed`'s sight, which ran
+  three of its five own tests (`TestDripHotRestoreRace` and
+  `TestDripHotFreshRace` skip without their round counts), now with W11's
+  and W11b's plain budgets (`TF_DRIP_RACE_ROUNDS=200000`,
+  `TF_DRIP_FRESH_ROUNDS=200000`); an empty override, which would have run
+  the real test on a scratch clone, now refused; the `bgc` loop's stop after
+  three cut runs; the runner's copy of a digest's crash lines (`fatal
+  error:`, `signal:`, `*** Test killed`) into `progress.txt`; in the
+  joiner, an empty reach file read as reach 0 (now no reach), a reused pid
+  crediting a dead `bgc` run with another run's reach (now never), leg A's
+  and leg B's harness lines counted as failures (now not read), `W16_LAB`
+  naming the real clone read as a trial (now allowed alone), a control's
+  missing sight reach passing clauses 1 and 3 silently (now named in clause
+  3).
+- No filter: `TestW16Line` in the control and switch builds;
+  `lab/w16.py` on 55 fabricated sets (`~/lab-sw-out/fab16`, built by
+  `~/lab-sw-out/w16-sdd/gen-fab16.py`, read by `fab16-check.sh`), each as
+  written: a set meant to hold holds; one planted defect a clause fails
+  that clause; cut, hung, panicking and reach-less runs read NOT READ for
+  their point; a guard caught only by a recorded output, unreached and
+  blind guards, an empty set, a missing launch, a trial launch, two heads,
+  an own name in a counted run, W16 lines of another switch or build, three
+  cut `bgc` runs, a digest's fatal error. Mutants of the joiner, each
+  undoing one of its rules, were caught by their sets, but one (loosely
+  matched progress lines, which the runner never writes).
+- At the user's word, on scratch clones (`~/lab-sw-out/dry16`, the 28 W16
+  files equal to the lab's and committed there; `~/lab-sw-out/dry16t`, the
+  same, fresh), through the runner (`W16_LAB`, `W16_Q`, `W16_STEPS`,
+  `W16_RUN_*`):
+  - the code launch on dry16 (2 min 17 s, exit 0): gofmt clean; vet clean
+    in the 30 sets; the six refusals each their one message; the six gates
+    (amd64, arm64 by default, `tfdrip`, `tfdrip,tfregrow`) `-m=2` and `-S`
+    equal, `w16Count` and `w16SwitchReach` added and called by none of
+    fe3dced's symbols (`calls_to_added=0`): the untagged builds compile to
+    fe3dced's code on both arches. The control's differ sets, as `-m=2`
+    prints them, the same on both arches (`-S` names the same functions
+    without their files): under `tfdrip`
+    `cuckoo.go:(*Filter).miss` and `touch.go:(*Filter).touch`; under
+    `tfdrip,tfregrow` those two and `register.go:(*Filter).bump`,
+    `register.go:(*Filter).unpoint`, `hot.go:(*Filter).promote` and
+    `slots.go:(*Filter).slotWordsSnap`. These are the rule's sets (clause
+    3), as predicted (the dumps in `~/lab-sw-out/dry16-code`);
+  - the harness sight on dry16, `W16_STEPS=sight`, each launch exit 0:
+
+    | launch | time | own tests | reach in the sight |
+    |---|---|---|---|
+    | `control-drip` | 3 s | all pass (7 tests, 19 results) | `forget` 8, `kill` 19 |
+    | `control-regrow` | 64 s | all pass (18 tests, 68 results) | `w4c` 108,751, `w4d` 21,109, `placed` 127, `bump` 10, `unpoint` 2, `promote` 2, `misscut` 1, `snap` 3 |
+    | `w4c` | 37 s | `TestDripPushOnce` fails | 102,655 |
+    | `w4d` | 34 s | `TestDripPushOnce` fails | 20,474 |
+    | `placed` | 29 s | all five fail | 145 |
+    | `forget` | 3 s | `TestDripRegrowRace` (`valid`, `promote`), `TestSlotUnitRaces/stamp`, `/unpoint` fail | 8 |
+    | `kill` | 3 s | `TestDripRegrowNext` fails, the rest pass | 15 |
+    | `bump` | 4 s | `TestDripRegrowMoved`, `…Race` (`regrowing`, `valid`), `…Read`, `TestSlotUnitRaces/stamp` fail | 10 |
+    | `unpoint` | 3 s | `TestSlotUnitRaces/unpoint` alone fails | 2 |
+    | `promote` | 3 s | `TestDripRegrowRace/promote` alone fails | 2 |
+    | `misscut` | 3 s | `TestDripRegrowRecall` alone fails | 1 |
+    | `snap` | 4 s | `TestDripRegrowRead`, `…ReadBound` fail | 3 |
+
+    Every sight ran every own name and nothing else, and every start and
+    reach line names its launch's switch and build. The joiner reads a
+    scratch clone's launches as trials (clause 1 NOTHING READ, clause 3
+    FAILS, as its rule has it), so clause 1 was read with the joiner's own
+    code less that one test (`~/lab-sw-out/dry16-sightcheck.py`): every
+    launch as clause 1 wants. The joiner's other reading of dry16 found its
+    launch lines (W13's tags, the sight's `-run`, each switch's `-skip`)
+    equal to the runner's, and nothing against the code launch;
+  - the runner with every `W16_RUN_*` set to `^TestW16Line$` (it reads no
+    filter), the steps `equal correct w13 probe`, on dry16t for
+    `control-regrow`, `bump`, `w4c` and `placed`, each exit 1: every check
+    wrote its file and its reach file (`tfbench -exact` has none); a check
+    whose lines the stand-in does not print keyed NO LINES (the digest,
+    `TestShortWindowRobust`, `TestConformance`, `TestDripPushOnce`, W13's
+    nine, leg A, leg B and its two runs), the rest done, the `bgc` loops
+    200 and 20 runs; the own checks keyed `own`, with no file (`pushonce`
+    and `pushonce-race` under `w4c`; W13's `race`, `race-race` and `w11`
+    under `placed`); the switch's `-skip` and `TF_CFUZZ_STOP=1` logged, the
+    control's none; the joiner on the four launches read every check and
+    keyed the same. Nine refusals, each exit 2 with its message and nothing
+    written: an empty override, an unknown `W16_` name, `W16_LAB` without
+    `W16_Q`, the real reading's query directory, one inside the clone, a
+    launch run again, an unknown launch, a step not of the launch, a tree
+    that differs from its commit.
+- Not read before the rule: no counted check, no control's checks.
+- Sizing: the code launch 2 minutes; a control or switch launch about 4
+  hours (three quarters of it the fuzzer's legs), less where checks stop at
+  a catch; the thirteen launches about 50 hours, one at a time.
+
+**Predictions** (from the code; reported, not judged):
+
+- `w4c`: caught by W7 (W4b's double push, 137 high in 3,000 rounds) and
+  W13's push count (twice, the tally following the switch) there and in the
+  fuzzer; by W13's legs 1, 2, 4 and 5, where the table pushes again after
+  `missPlaced`, a fixed interleaving that the log class reads twice; not by
+  `TestBackgroundConcurrentCounts` (with this gate undone it passed 60 of
+  60, its 60 s window never reading the log).
+- `w4d`: caught by W7 (W4c's, 29 in 20,000) and W13's push count (twice, as
+  for `w4c`).
+- `placed`: W7 never reaches it (`missPlaced` 0 in W15's step 4); the
+  fuzzer's straggler leg likely does (W13's power leg: 2 in 60 minutes on
+  W4d's library, both straggler), caught there by the push count, with
+  about a seven in eight chance.
+- `forget`: in one goroutine the kill has already cut the log, so leg A does
+  not move; leg B's shared keys reach it (`ovlu` 96 and 403 at
+  `jitter:100` and `:1000`), and the audit should catch it there.
+- `kill`: masked by `dripForget` in a register's touch (read from the code
+  below); live on `miss`'s recalled path and on hot keys, whose late events
+  count at their own unit. Leg A's W12 lines at the delays likely differ
+  from `lab/w12/a-drip.txt` through them: caught by a recorded output only.
+- `bump`: leg B's audit (the cut's race at `jitter:1000`), its power
+  partial; nothing else outside its own tests.
+- `unpoint`, `promote`, `misscut`: rarely or never reached outside their
+  own tests (`unpoint` needs a hot entry gone, `promote` a promotion racing
+  a late event, `misscut` a stash recall with the flag set); likely
+  unreached or blind.
+- `snap`: reached in the fuzzer's shared keys; caught by none (no check
+  reads the reader's pairing): blind.
+- Lean: the gate fails, on `snap` and some of `unpoint`, `promote`,
+  `misscut`; perhaps `kill` holds only through a recorded output.
+
+**Read with the rule** (from the code, before the reading):
+
+- At an earlier unit, `w4c`'s and `kill`'s switches change only the order
+  of the log's change and the count for a register key: under `tfregrow`
+  `bump`'s cut, and under `tfdrip` `dripForget`, bring word0 to the same
+  end. Under `w16kill` a register touch's `dripForget` (`touch.go:372-373`:
+  `bump` returns `ref >= last`, so `ref > now` and its unit is above `nu`)
+  clears the valid log the switched CAS stored, as the guarded `next0` had
+  cleared it, so in `touch` the switch changes the word only between the
+  CAS and `dripForget`, and the lasting difference comes through `miss`
+  (`cuckoo.go:69`) alone: the design's masking prediction for `kill`, read
+  from the code. A reach above 0 there is a different word stored for a
+  moment, not a different end.
+- In the control, `unpoint`'s hold path and `promote` read word0 for the
+  counter and again in `cutWord0`; the two reads can disagree (a push
+  between them, or `bump`'s word0-only cut). Under `w16unpoint` and
+  `w16promote` the switched run reads once, and the switched reach is the
+  one judged.
+- `w4d`'s reach is counted against the word the guarded code stores, the
+  miss cut included, not against s0's low bits. Its counter assumes the
+  miss cut is in place (the tree's `cuckoo.go:71`), so in the `misscut`
+  launch, where the cut is out, `w4d`'s count misses that case
+  (`!hotRestore`, an earlier unit, `dripOf(s0) > 1`): reported there,
+  never judged.
+- `kill`'s reach is counted where `touch`'s CAS or `miss`'s claim stores
+  the case's word; `forget`'s once per call (`dripForget`'s loop retries
+  inside an inlined function, where no counter goes).
+- `w4c`'s tally under the switch is a leading branch that passes false for
+  the gate, not a changed gate argument; the gate's own line is fe3dced's.
+- On arm64 `cpu.HasCAS2` is false, so `unpoint`'s hold counter alone is
+  compiled there; the reading runs on amd64.
+
+**Rule (before the reading).** W16 holds if:
+
+1. Sight (each launch's sight step, `P` as `-run`, `TF_EXP=1`,
+   `TF_DRIP_ROUNDS=20000`, `TF_DRIP_RACE_ROUNDS=200000`,
+   `TF_DRIP_FRESH_ROUNDS=200000`): each switch fails at least one own test
+   (a crash counts as a failure), its reach in the sight above 0; each
+   control passes every own test of its build's switches, with no crash;
+   each sight runs every own name and nothing else. A switch's own tests
+   not run after a crash, and a sight's reach not read, are NOTHING READ
+   (in part) and bar nothing.
+2. Control: under each build, the `w16` control holds every counted check
+   by W15's criterion, and its recorded outputs equal W15's (`lab/w15/`),
+   under `tfdrip` also `lab/w4e/exact-drip.txt` and `lab/w12/a-drip.txt`.
+3. Harness: it FAILS for the harness's defects alone: a gate's code not
+   equal (`-m=2` or `-S` differing, a call to an added symbol, or its exit
+   not 0); gofmt not clean; go vet not clean in a set; a refusal without
+   its one message; a control's differ set other than the rule's (above,
+   both arches, `-m=2` and `-S` together); launches on two heads; an own
+   name in a counted run's `-v` output; W16 lines naming another switch
+   than the launch's; a launch that is not the reading's (an override other
+   than `W16_LAB` naming the real clone, or a `progress.txt` naming a
+   scratch clone). A run cut by its cap or hung, a check with no reach line,
+   a failure whose process left none, a run without its expected lines, a
+   check whose lines name another build, and a code launch or gate file
+   missing or unreadable make that point NOT READ: clause 3 names it,
+   NOTHING READ (in part), never a catch, never a bar to clause 4.
+4. The gate: every guard is caught by at least one counted check other than
+   its own tests. A guard caught by none, with every point read, fails:
+   unreached where its reach is 0 in every counted check, blind where it is
+   reached and caught by none. A guard caught by none with a point not read
+   is NOTHING READ (in part).
+
+Clause 4 is read for a switch only where clause 1 holds for it (its soft
+misses aside), its control's checks hold (clause 2) and clause 3 does not
+fail for it (a control's failure bars its build's switches); else the joiner
+prints it NOT READ for that switch, and the record reads the failing clause
+against the code first: the instrument's defect, or the probe's, said as
+such. A point not read is NOTHING READ (in part), never a pass. A guard
+reached and caught by none is read against the code before the record calls
+it blind: where another step restores what the switch changed in the same
+touch (masking), the record says so; the clause as written still fails. A
+guard caught only by a recorded output is named as such. If the gate
+holds, the passes from W7 to W15 could have failed without each guard, by
+the checks as they were run; if it fails, the record names each guard
+unreached or blind and the remedy its kind calls for. Target 7's status is
+the user's either way.
+
+**Reported, not judged:** the map, each guard against each check, with the
+reach in the control and in the switched run, caught or not, and the kind;
+the predictions against the reading; each guard's catchers by kind; the
+guards caught only by recorded outputs; each check's reach and time per
+launch; failures with reach 0, read against the code.
+
+**Not covered:**
+
+- the read-side guards, and the restart under `tfregrow`;
+- mutations other than removal (a guard weakened, an off-by-one);
+- ConstantTime's pads; TLA+;
+- the snapshot under contention as such; lag with load; delays over 1 s;
+  other Horizons and Resolutions;
+- arm64's hold paths under the counted checks (the reading runs on amd64,
+  which takes CAS2; `TF_NOCAS2=1` runs take the holds there).
+
+**Before the drip log could ship:** W15's list, unchanged by W16.

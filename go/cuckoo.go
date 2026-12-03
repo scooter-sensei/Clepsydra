@@ -60,12 +60,32 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 	stamp := max(now, last)
 	low := stamp // the installed word0's last touch, and its drip log
 	if dripOn {
-		if recalled && pushed && now <= last {
+		// lab/sw W16: W4d's gate held, and without it the history would take a
+		// different log. An event an earlier unit behind restarts the log at 0
+		// (at 1 under tfregrow), against the log the gate keeps (cut to 1 below
+		// where the cut applies); a gap of 0 in the unit changes a log whose
+		// field is not 0. It does not call next0, whose kill counter it would
+		// feed.
+		if w16On && recalled && pushed && now <= last &&
+			(f.unitOf(now) < f.unitOf(last) &&
+				(regrowOn && (hotRestore && dripOf(s0) != 1 || !hotRestore && dripOf(s0) == 0) ||
+					!regrowOn && dripOf(s0) != 0) ||
+				f.unitOf(now) == f.unitOf(last) && dripOf(s0)&dripMask != 0) {
+			w16Count(w16W4d)
+		}
+		if w16Off != "w4d" && recalled && pushed && now <= last { // lab/sw W16: w16w4d takes the gate out, the cut with it
 			low = s0 & (tsMask | dripWord) // this touch's event is in it already (W4d)
-			if regrowOn && !hotRestore && f.unitOf(now) < f.unitOf(last) {
+			// lab/sw W16: the cut below changes the log the claim stores.
+			if w16On && regrowOn && !hotRestore && f.unitOf(now) < f.unitOf(last) && dripOf(low) > 1 {
+				w16Count(w16Misscut)
+			}
+			if regrowOn && w16Off != "misscut" && !hotRestore && f.unitOf(now) < f.unitOf(last) {
 				low = dripCut(low) // the register counts it at the last touch's unit, not its own (W15)
 			}
 		} else if recalled {
+			if w16On && !regrowOn && f.unitOf(now) < f.unitOf(last) && dripOf(s0)&dripV != 0 { // lab/sw W16: next0 kills a valid log, which the claim stores
+				w16Count(w16Kill)
+			}
 			low = f.next0(s0, now) & (tsMask | dripWord)
 		} else {
 			low = dripFresh(now)
@@ -107,7 +127,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 		switch {
 		case !recalled:
 			pt.store(site, true, now, now, pushed)
-		case pushed && now <= last:
+		case w16Off != "w4d" && pushed && now <= last: // lab/sw W16: under w16w4d the tally follows what is stored
 			pt.skipMiss()
 		default:
 			pt.store(site, false, last, now, pushed)
@@ -124,6 +144,12 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 		// pushed it again, and the log held the event twice (lab/sw W9).
 		if pushOn {
 			pt.placed()
+		}
+		if w16On && !pushed { // lab/sw W16: without missPlaced the look would push again
+			w16Count(w16Placed)
+		}
+		if w16Off == "placed" { // lab/sw W16: W4e's return taken out, as W4d's library returned
+			return Result{Count: -1}
 		}
 		return Result{Count: missPlaced}
 	}

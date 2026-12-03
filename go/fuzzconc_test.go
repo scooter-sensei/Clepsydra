@@ -83,12 +83,21 @@ func TestFuzzConcurrent(t *testing.T) {
 	}
 	first := seed
 	var sum fuzzResult
+	// lab/sw W16: TF_CFUZZ_STOP=1 ends the soak at the first failing case once
+	// the guard the build takes out has reached (w16SwitchReach): by then
+	// the failure is that guard's to explain. Without the variable, or in a
+	// build that takes no guard out, the loop runs its duration as before.
+	stopAtCatch := os.Getenv("TF_CFUZZ_STOP") == "1"
 	t0 := time.Now()
 	for ; time.Since(t0) < d; seed++ {
 		r := cfuzzCase(seed)
 		sum.add(r)
 		if len(r.fails) > 0 {
 			t.Errorf("case %d: %s", seed, r.failures())
+			if stopAtCatch && w16SwitchReach() > 0 {
+				seed++ // the failing case is counted in the line below
+				break
+			}
 		}
 	}
 	el := time.Since(t0)

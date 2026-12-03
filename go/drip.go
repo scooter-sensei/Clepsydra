@@ -61,6 +61,12 @@ func (f *Filter) next0(w0, now uint64) uint64 {
 			d = dripRegrow(d<<(g+1) | (1<<g - 1)) // a log regrowing takes the gap below its marker
 		}
 	case f.unitOf(now) < f.unitOf(last):
+		if w16Off == "kill" { // lab/sw W16: the case taken out; the event falls to the default case, a gap of 0
+			if d&dripV != 0 {
+				d = dripV | d<<1&dripMask
+			}
+			break
+		}
 		d = 0 // the register counts it at the last touch's unit, not its own (W4b): says nothing
 		if regrowOn {
 			d = 1 // the field restarts below a marker (W15)

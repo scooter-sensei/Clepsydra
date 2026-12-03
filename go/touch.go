@@ -345,6 +345,9 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			}
 			ref = now
 		} else {
+			if w16On && !regrowOn && !pushed && nu < lu && dripOf(w0)&dripV != 0 { // lab/sw W16: W4c's gate lets next0's kill of a valid log be stored
+				w16Count(w16Kill)
+			}
 			if nu > lu { // a hot key into a new unit: word0 moves only while word1 still points to the entry
 				if testHookStamping != nil {
 					testHookStamping()
@@ -355,8 +358,24 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 				if pushOn { // lab/sw W13
 					pt.store(pushStamp, false, last, now, pushed)
 				}
+			} else if w16Off == "w4c" { // lab/sw W16: W4c's gate taken out; the tally follows what is stored
+				n0 := f.next0(w0, now)
+				if w16On && pushed && now <= last && n0 != w0 { // lab/sw W16: counted at the attempt, before its CAS
+					w16Count(w16W4c)
+				}
+				if n0 != w0 && !atomic.CompareAndSwapUint64(&f.words[i], w0, n0) {
+					continue
+				}
+				if pushOn {
+					pt.table(false, n0 == w0, last, now, pushed)
+				}
 			} else if n0 := f.next0(w0, now); !(pushed && now <= last) && n0 != w0 && !atomic.CompareAndSwapUint64(&f.words[i], w0, n0) {
 				continue // (a touch that pushed its event and starts over pushes it again only into a history from before it: W4c)
+			} else if w16On && pushed && now <= last && n0 != w0 { // lab/sw W16: the gate held where next0 would change word0
+				w16Count(w16W4c)
+				if pushOn {
+					pt.table(true, false, last, now, pushed)
+				}
 			} else if pushOn { // lab/sw W13: the gate held, next0 changed nothing, or the CAS stored the push
 				pt.table(pushed && now <= last, n0 == w0, last, now, pushed)
 			}
@@ -369,7 +388,12 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 		if !ok {
 			continue // the slot was handed to another key, or moved on, meanwhile; look again
 		}
-		if dripOn && !regrowOn && ref > now && f.unitOf(ref) > nu {
+		if w16On && dripOn && !regrowOn && ref > now && f.unitOf(ref) > nu { // lab/sw W16: dripForget's first look would clear a valid log
+			if x := atomic.LoadUint64(&f.words[i]); x>>47 == fpd && dripOf(x)&dripV != 0 {
+				w16Count(w16Forget)
+			}
+		}
+		if dripOn && !regrowOn && w16Off != "forget" && ref > now && f.unitOf(ref) > nu {
 			f.dripForget(i, fpd) // counted at a later unit than its own (W4b)
 		}
 		sat := w0&satBit != 0

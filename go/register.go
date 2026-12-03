@@ -286,7 +286,10 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 		if testHookBumping != nil {
 			testHookBumping(i)
 		}
-		if regrowOn && refU > nu && dripOf(w0) > 1 {
+		if w16On && regrowOn && refU > nu && dripOf(w0) > 1 { // lab/sw W16: the cut would go in with the count
+			w16Count(w16Bump)
+		}
+		if regrowOn && w16Off != "bump" && refU > nu && dripOf(w0) > 1 {
 			// Counted at a later unit than the event's, which the drip log
 			// holds at its own tick: the count and the log cut to the bare
 			// marker go in by one atomic step, so that no copy of the slot
@@ -343,7 +346,10 @@ func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64) (w1, ref
 	if cpu.HasCAS2 {
 		ref = w0 & tsMask
 		w1, _ = f.nextRegU(old, tg, ref, now, f.unitOf(ref), nu, true)
-		if regrowOn && f.unitOf(ref) > nu { // the register counts the event at a later unit: its log goes in cut (W15)
+		if w16On && regrowOn && f.unitOf(ref) > nu && dripOf(w0) > 1 { // lab/sw W16: the CAS would store word0 cut
+			w16Count(w16Unpoint)
+		}
+		if regrowOn && w16Off != "unpoint" && f.unitOf(ref) > nu { // the register counts the event at a later unit: its log goes in cut (W15)
 			return w1, ref, cpu.CAS2(&f.words[i], w0, old, dripCut(w0), w1)
 		}
 		return w1, ref, cpu.CAS2(&f.words[i], w0, old, w0, w1)
@@ -360,7 +366,10 @@ func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64) (w1, ref
 	}
 	ref = w0 & tsMask
 	w1, _ = f.nextRegU(old, tg, ref, now, f.unitOf(ref), nu, true)
-	if regrowOn && f.unitOf(ref) > nu && !f.cutWord0(i, fpd) { // counted at a later unit: the log is cut before the register goes in (W15)
+	if w16On && regrowOn && f.unitOf(ref) > nu && dripOf(w0) > 1 { // lab/sw W16: the hold would cut word0 (w0 as read under it)
+		w16Count(w16Unpoint)
+	}
+	if regrowOn && w16Off != "unpoint" && f.unitOf(ref) > nu && !f.cutWord0(i, fpd) { // counted at a later unit: the log is cut before the register goes in (W15)
 		atomic.StoreUint64(&f.words[i+1], old)
 		return 0, 0, false
 	}

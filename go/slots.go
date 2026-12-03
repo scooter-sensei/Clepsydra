@@ -137,7 +137,10 @@ func (f *Filter) slotWordsSnap(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 		if f.unitOf(a&tsMask) != f.unitOf(w0&tsMask) {
 			return w0, w1, false // a realign between the loads, as in slotWords
 		}
-		if try == 3 {
+		if w16On && regrowOn && try == 0 { // lab/sw W16: the first attempt's re-read differs within the unit
+			w16Count(w16Snap)
+		}
+		if w16Off == "snap" || try == 3 {
 			return w0, w1, true // the attempts are spent: slotWords' pair, the first word0 with its word1
 		}
 	}

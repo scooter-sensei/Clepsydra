@@ -172,6 +172,9 @@ func cmdRun(path, pass string, round, threads int, answersPath string) error {
 	}
 	r.Mops = float64(r.Ops) / r.Seconds / 1e6
 	emit(r)
+	if s := tf.TPCounts(); s != "" { // lab/tp-2026-12: built with tpcount only
+		fmt.Fprintln(os.Stderr, "tpcounts", r.Flood, r.Pass, s)
+	}
 	return nil
 }
 

@@ -210,6 +210,9 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 						}
 						return base + s
 					}
+					if tpCount {
+						tpInc(tpPutOverLost)
+					}
 					return -1
 				}
 			}
@@ -255,6 +258,9 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 			}
 		}
 		if victim < 0 {
+			if tpCount {
+				tpInc(tpNoVictim)
+			}
 			return -1 // every candidate is mid-move: look again
 		}
 		if testHookVictim != nil {
@@ -278,9 +284,17 @@ func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, vict
 	if vs != stripe {
 		mu := &f.claimMu[vs]
 		if !mu.TryLock() {
+			if tpCount {
+				tpInc(tpVictimBusy)
+				tpVictimFail(stripe, vs, victim)
+			}
 			return -1
 		}
 		defer mu.Unlock()
+		if tpCount {
+			tpHold(vs, tpHeldEvict)
+			defer tpHold(vs, tpHeldNone) // runs before the Unlock
+		}
 	}
 	// A move of the victim's stripe that began after the scan may have
 	// copied the victim, and its hand-off would then fail: back off (see
@@ -289,6 +303,9 @@ func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, vict
 	m.evicting.Add(1)
 	defer m.evicting.Add(-1)
 	if m.begun.Load() != m.done.Load() {
+		if tpCount {
+			tpInc(tpMoveBegan)
+		}
 		return -1
 	}
 	// Between the install and the stash a lock-free lookup finds the
@@ -296,7 +313,16 @@ func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, vict
 	m.begun.Add(1)
 	defer m.done.Add(1)
 	if !f.putNew(put, victim, victimW0, victimW1, mine0, mine1) {
+		if tpCount {
+			tpInc(tpPutNewLost)
+		}
 		return -1
+	}
+	if tpCount {
+		tpInc(tpEvictions)
+		if vs != stripe {
+			tpInc(tpEvictTwo)
+		}
 	}
 	f.evictions.Add(1)
 	f.stashPut(f.slotID(line, victimW0, victimW1), victimW0, victimW1, now)

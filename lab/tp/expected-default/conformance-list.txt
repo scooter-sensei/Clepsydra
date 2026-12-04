@@ -1,0 +1,5 @@
+    --- PASS: TestConformance/basic
+    --- PASS: TestConformance/burst
+    --- PASS: TestConformance/churn
+    --- PASS: TestConformance/overflow
+--- PASS: TestConformance

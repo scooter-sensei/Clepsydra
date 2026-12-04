@@ -1,0 +1,9 @@
+tpsnap mode="" seed=1 repeat=64 spill1=false snap=3dc9d7a0d7ac5219 answers=8e1c0d8a64fa36ae
+tpsnap mode="" seed=2 repeat=64 spill1=false snap=844f5538fe627e3a answers=f28fd23a28a0a718
+tpsnap mode="" seed=3 repeat=64 spill1=false snap=a273411451f638b1 answers=42977f21a970416f
+tpsnap mode="" seed=1 repeat=6000 spill1=false snap=0da602ad845c51a2 answers=1583f3be6e3c3026
+tpsnap mode="" seed=2 repeat=6000 spill1=false snap=7f3ba513fe050834 answers=307bc08737533e5a
+tpsnap mode="" seed=3 repeat=6000 spill1=false snap=293ee1ea66a6e3cc answers=001f27dde7af32b4
+tpsnap mode="" seed=1 repeat=6000 spill1=true snap=4b88a886a8218ed2 answers=ad9f1836acfcc646
+tpsnap mode="" seed=2 repeat=6000 spill1=true snap=51880676e4b799ff answers=26e50715ad6b33ee
+tpsnap mode="" seed=3 repeat=6000 spill1=true snap=c35e559e37c6e7fc answers=7b6579e70c83c5bf

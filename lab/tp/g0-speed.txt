@@ -1,0 +1,79 @@
+# G0 speed reads: e6646c1 (the base) and the uncommitted instruments tree, 2026-12-04
+# Host: the WSL guest, quiet (lab/tp/quiet.sh ok, load 0.45 at the start). Sources: ~/lab-tp-gates/g0{,-aa}/<build>/.
+
+## default build
+
+### PERF_BENCH: instruments (B = .) against the base (A = HEAD = e6646c1), 6 rounds
+benchmark (ns/op)                       A min   A median      B min   B median     B/A
+BenchmarkCheckAndTouchBatch-12           88.0       89.8       87.8       89.3    0.99
+BenchmarkCheckAndTouchHit-12            179.4      187.9      179.2      183.8    0.98
+BenchmarkCheckAndTouchMissInsert-12     1647.0     1680.5     1652.0     1667.5    0.99
+
+### PERF_BENCH: A/A noise floor (the instruments tree against itself), 6 rounds
+benchmark (ns/op)                       A min   A median      B min   B median     B/A
+BenchmarkCheckAndTouchBatch-12           87.5       88.3       88.2       88.5    1.00
+BenchmarkCheckAndTouchHit-12            180.2      180.7      180.4      181.1    1.00
+BenchmarkCheckAndTouchMissInsert-12     1648.0     1651.5     1644.0     1653.5    1.00
+
+### TestInsertTail (TF_EXP=1 TF_TABLES=3): the all-inserts p99.9 in ns, runs 1/2/3
+plain load 0.85:  2985 3567 3286
+plain load 0.90:  8756 7564 8215
+plain load 0.95:  41507 40365 44102
+bg    load 0.85:  1863 1984 4839
+bg    load 0.90:  13305 17673 16100
+bg    load 0.95:  33773 32581 34064
+
+### TestCTPads (ct_pads): (1+D)/2 for Count and Touch, runs 1/2/3
+off              Count  76.0% 75.2% 72.2% | Touch  96.8% 95.9% 97.1%
+fixed 1us        Count  51.3% 51.1% 51.0% | Touch  50.8% 50.7% 50.8%
+fixed 3us        Count  50.9% 50.7% 50.7% | Touch  50.8% 50.4% 50.5%
+3us, Count auto  Count  51.1% 50.7% 51.0% | Touch  50.6% 50.4% 50.5%
+AutoPad          Count  50.9% 50.3% 51.2% | Touch  50.6% 50.7% 50.8%
+
+## regrow build
+
+### PERF_BENCH: instruments (B = .) against the base (A = HEAD = e6646c1), 6 rounds
+benchmark (ns/op)                       A min   A median      B min   B median     B/A
+BenchmarkCheckAndTouchBatch-12           94.6       96.3       95.5       96.6    1.00
+BenchmarkCheckAndTouchHit-12            186.4      188.5      185.0      188.4    1.00
+BenchmarkCheckAndTouchMissInsert-12     1682.0     1702.5     1668.0     1691.5    0.99
+
+### PERF_BENCH: A/A noise floor (the instruments tree against itself), 6 rounds
+benchmark (ns/op)                       A min   A median      B min   B median     B/A
+BenchmarkCheckAndTouchBatch-12           95.9       96.4       95.9       96.1    1.00
+BenchmarkCheckAndTouchHit-12            186.7      187.6      186.0      187.1    1.00
+BenchmarkCheckAndTouchMissInsert-12     1670.0     1679.5     1672.0     1679.0    1.00
+
+### TestInsertTail (TF_EXP=1 TF_TABLES=3): the all-inserts p99.9 in ns, runs 1/2/3
+plain load 0.85:  3416 3506 3617
+plain load 0.90:  9027 7564 7744
+plain load 0.95:  42279 44643 43651
+bg    load 0.85:  2004 1993 1693
+bg    load 0.90:  21751 2164 14317
+bg    load 0.95:  36067 42770 33863
+
+### TestCTPads (ct_pads): (1+D)/2 for Count and Touch, runs 1/2/3
+off              Count  79.3% 78.8% 78.0% | Touch  96.1% 96.5% 96.4%
+fixed 1us        Count  51.3% 51.3% 51.3% | Touch  50.4% 50.7% 50.3%
+fixed 3us        Count  51.1% 51.2% 51.0% | Touch  50.5% 50.2% 50.3%
+3us, Count auto  Count  51.0% 52.0% 51.1% | Touch  50.5% 50.2% 50.3%
+AutoPad          Count  50.6% 50.6% 50.9% | Touch  50.5% 50.5% 50.4%
+
+## Target 8 (>= 10 M keys/s, <= 100 ns per key; CheckAndTouchBatch's ns/op)
+default  base median 89.8 ns, A/A medians 88.3 / 88.5 ns
+regrow   base median 96.3 ns, A/A medians 96.4 / 96.1 ns
+
+## Reading
+
+- What the instruments cost: B/A 0.98-1.00 in both builds, against an A/A of 1.00 throughout. The one ratio
+  outside 1.00 (default CheckAndTouchHit, 0.98) leans the instruments' way; the base's own median that round sat
+  8 ns above its minimum. Untagged, tpcount is a false const and its calls compile out.
+- Target 8: met by the base in both judged builds, so G7 judges it absolutely there: default 88.3-89.8 ns
+  (11.1-11.3 M keys/s), regrow 96.1-96.4 ns (10.4 M keys/s), about 4% under the 100 ns bar. An arm that adds
+  4 ns per key to the batch in regrow fails target 8 even inside the 1.05 gate.
+- Target 9 (miss-insert, a gap target): 1.65-1.70 us against its 150 ns bar.
+- Target 11 (p99.9, a gap target): the base's own spread at each load is in the table above; bg at load 0.90
+  ranges 2.2-21.8 us across three runs in regrow.
+- Targets 12 and 13 (G8): the pads hold at 1 us and 3 us; every padded (1+D)/2 of G0's runs is at most 52.0%
+  (the regrow build's highest, 3us Count auto), so G8's distinguisher bar is 52%. The unpadded row (off) reads
+  72-79% Count and 96-97% Touch, as it should.

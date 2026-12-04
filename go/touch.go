@@ -288,19 +288,32 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			// usable filter.
 			checkTick(now)
 			mu := &f.claimMu[h>>(64-claimStripeBits)]
-			mu.Lock()
+			tpLock(mu)
+			if tpCount {
+				tpHold(h>>(64-claimStripeBits), tpHeldOwn)
+			}
 			m := f.moveOf(tg)
 			b, d := m.begun.Load(), m.done.Load()
 			var w0 uint64
 			if i, w0, _ = f.lookupStable(h, fp, tg, false); i < 0 {
 				s0, s1, src := f.recall(h, fp, tg, now, true)
 				if src == srcRetry || src == 0 && !f.settled(m, b, d) {
+					if tpCount {
+						tpInc(tpRecallRetry)
+						tpHold(h>>(64-claimStripeBits), tpHeldNone)
+					}
 					mu.Unlock()
 					continue
 				}
 				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src, pushed, &pt)
+				if tpCount {
+					tpHold(h>>(64-claimStripeBits), tpHeldNone)
+				}
 				mu.Unlock()
 				if r.Count < 0 {
+					if tpCount {
+						tpInc(tpMissRetry)
+					}
 					pushed = pushed || r.Count == missPlaced // the history went in with this touch's push (W4e)
 					continue
 				}
@@ -312,12 +325,18 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 				}
 				return r
 			}
+			if tpCount {
+				tpHold(h>>(64-claimStripeBits), tpHeldNone)
+			}
 			mu.Unlock() // another first touch got there first: count as a hit
 			fpd = w0 >> 47
 		}
 		// The count: slot i held h when it was found.
 		w0 := atomic.LoadUint64(&f.words[i])
 		if w0>>47 != fpd {
+			if tpCount {
+				tpInc(tpSlotChanged)
+			}
 			continue // slot was reclaimed, or handed to another key, between find and load; retry
 		}
 		last := w0 & tsMask
@@ -386,6 +405,9 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			w1, ref, over, ok = f.bump(i, fpd, tg, now, nu, last, lu, stale)
 		}
 		if !ok {
+			if tpCount {
+				tpInc(tpBumpFailed)
+			}
 			continue // the slot was handed to another key, or moved on, meanwhile; look again
 		}
 		if w16On && dripOn && !regrowOn && ref > now && f.unitOf(ref) > nu { // lab/sw W16: dripForget's first look would clear a valid log

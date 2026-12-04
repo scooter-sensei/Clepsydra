@@ -192,7 +192,13 @@ func TestAnswerDigest(t *testing.T) {
 		}
 		fmt.Printf(" (evictions %d, folded %d, floored %d, promoted %d, waited %d, seen checks with overflow live %d)\n",
 			f.Evictions(), f.Folded(), f.Floored(), f.Promoted(), f.Waited(), liveSeenChecks)
+		if os.Getenv("TF_TP_SNAP") != "" { // lab/tp-2026-12's snapshot check (tpsnap_test.go)
+			tpSnapCell(t, c, cfg, f, tpSnapProbes(f, repeat, oneoff), 60_000, now)
+		}
 		f.Close()
+	}
+	if os.Getenv("TF_TP_SNAP") != "" && tpSnapLines != 9 {
+		t.Fatalf("tpsnap: %d cells checked, want the 9 plain-mode cells", tpSnapLines)
 	}
 }
 

@@ -1,0 +1,16 @@
+# Known failures of e6646c1 in the drip build: identical in both trees (e6646c1, the instruments) and both runs of each, 2026-12-04
+conformance-list: --- FAIL: TestConformance
+unit-bg: --- FAIL: TestConformance
+unit-bg: --- FAIL: TestUnitOfMatchesDivision
+unit-bg: --- FAIL: TestCountsLastTouchWhole
+unit-ct: --- FAIL: TestConformance
+unit-ct: --- FAIL: TestUnitOfMatchesDivision
+unit-ct: --- FAIL: TestCountsLastTouchWhole
+unit-nocas2: --- FAIL: TestConformance
+unit-nocas2: --- FAIL: TestMerge
+unit-nocas2: --- FAIL: TestUnitOfMatchesDivision
+unit-nocas2: --- FAIL: TestCountsLastTouchWhole
+unit-plain: --- FAIL: TestConformance
+unit-plain: --- FAIL: TestMerge
+unit-plain: --- FAIL: TestUnitOfMatchesDivision
+unit-plain: --- FAIL: TestCountsLastTouchWhole

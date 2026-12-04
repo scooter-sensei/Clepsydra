@@ -65,6 +65,8 @@ func main() {
 		} else {
 			err = cmdRun(*tracePath, *pass, *round, *threads, *answers)
 		}
+	case "split":
+		err = cmdSplit(*tracePath)
 	case "ecmsize":
 		err = cmdECMSize(*tracePath, *budget, *ecmD, *ecmEps)
 	case "accsum":

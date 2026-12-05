@@ -21,6 +21,8 @@ const (
 	tpVictimSame             // of tpVictimBusy: the same victim slot as the last failure on the caller's stripe
 	tpEvictTwo               // evictions that held two stripes (the victim's is not the caller's)
 	tpEvictions              // evictions
+	tpT1Alt                  // T1: an equal-mass candidate evicted in place of a victim on a busy stripe
+	tpT1Spin                 // T1: the victim evicted after its busy stripe came free
 	tpOneStep                // touch: a same-tick repeat counted by the one-step's swap (S4)
 	tpLineSkip               // relocate: a line skipped by its full bit (S5)
 	tpLineStale              // of tpLineSkip: the line held a slot free or freeing within the quarter
@@ -30,7 +32,8 @@ const (
 
 var tpNames = [tpN]string{"putOverLost", "noVictim", "victimStripeBusy", "moveBegan", "putNewLost", "stripeBusy",
 	"recallRetry", "missRetry", "slotChanged", "bumpFailed", "victimBusyOwn", "victimBusyEvict", "victimSame",
-	"evictTwo", "evictions", "oneStep", "lineSkip", "lineStale", "lineUndone"}
+	"evictTwo", "evictions", "t1Alt", "t1Spin",
+	"oneStep", "lineSkip", "lineStale", "lineUndone"}
 
 // Holder kinds of a claim stripe (tpHold).
 const (

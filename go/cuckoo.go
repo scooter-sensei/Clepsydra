@@ -243,6 +243,8 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 		}
 		f.pressure.Store(p - p>>3 + pressureOne>>3) // EWMA toward "searches fail"
 		victim, vli, victimScore, victimW0, victimW1 := -1, 0, uint64(1<<64-1), uint64(0), uint64(0)
+		var cand [2 * slotsPerLine]victimCand // the scanned candidates, in scan order (evictTied)
+		nc := 0
 		for li, line := range lines {
 			base := int(line * wordsPerLine)
 			for s := 0; s < wordsPerLine; s += 2 {
@@ -256,6 +258,8 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 					continue
 				}
 				score := min(f.mass(f.slotID(line, w0, vw1), vw1, ts, now), 1<<16-1)<<48 | ts
+				cand[nc] = victimCand{base + s, li, score, w0, vw1}
+				nc++
 				if score < victimScore {
 					victim, vli, victimScore, victimW0, victimW1 = base+s, li, score, w0, vw1
 				}
@@ -270,8 +274,59 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 		if testHookVictim != nil {
 			testHookVictim()
 		}
-		return f.evict(lines[vli], mine[vli], w1, now, stripe, put, victim, victimW0, victimW1)
+		r := f.evict(lines[vli], mine[vli], w1, now, stripe, put, victim, victimW0, victimW1)
+		if r != evictBusy {
+			return r
+		}
+		if f.ct { // ConstantTime's placement keeps its one attempt
+			return -1
+		}
+		return f.evictTied(lines, mine, w1, now, stripe, put, cand[:nc], victimCand{victim, vli, victimScore, victimW0, victimW1})
 	}
+}
+
+// evictBusy is evict's answer when its victim's claim stripe is held by
+// another core (its TryLock failed): claimAt then tries evictTied.
+const evictBusy = -3
+
+// victimCand is a candidate of claimAt's eviction scan: its slot's word
+// index, its line (0: the new key's primary, 1: its alternate), its score
+// and the words the scan read.
+type victimCand struct {
+	i, li         int
+	score, w0, w1 uint64
+}
+
+// evictTied is claimAt's eviction when the victim v's stripe is held by
+// another core (T1). Another candidate of the same weight (it differs from
+// v only in age, the tie-break) goes instead if its stripe is free, in scan
+// order; else v again, up to 4 more times, yielding between; else -1 and the
+// first touch starts over, as before. A heavier candidate never goes: under
+// contention a free choice would lean evictions toward heavier keys, which
+// no single-thread check could see. With one thread no TryLock fails, so
+// this never runs.
+func (f *Filter) evictTied(lines, mine [2]uint64, w1, now, stripe uint64, put putFunc, cand []victimCand, v victimCand) int {
+	for _, c := range cand {
+		if c.i == v.i || c.score>>48 != v.score>>48 {
+			continue
+		}
+		if r := f.evict(lines[c.li], mine[c.li], w1, now, stripe, put, c.i, c.w0, c.w1); r != evictBusy {
+			if tpCount && r >= 0 {
+				tpInc(tpT1Alt)
+			}
+			return r
+		}
+	}
+	for range 4 {
+		runtime.Gosched()
+		if r := f.evict(lines[v.li], mine[v.li], w1, now, stripe, put, v.i, v.w0, v.w1); r != evictBusy {
+			if tpCount && r >= 0 {
+				tpInc(tpT1Spin)
+			}
+			return r
+		}
+	}
+	return -1
 }
 
 // evict is claimAt's eviction of the slot at word index victim (in line,
@@ -292,7 +347,7 @@ func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, vict
 				tpInc(tpVictimBusy)
 				tpVictimFail(stripe, vs, victim)
 			}
-			return -1
+			return evictBusy
 		}
 		defer mu.Unlock()
 		if tpCount {

@@ -243,8 +243,11 @@ type stashTable struct {
 }
 
 func newStashTable(sets uint64, mu *[stashStripes]paddedMutex) *stashTable {
-	e := make([]stashEntry, sets*stashWays)
-	prefault(unsafe.Slice((*uint64)(unsafe.Pointer(&e[0])), len(e)*3))
+	// Words, so a big stash gets hugeWords' huge pages; an entry holds no
+	// pointers, so the collector sees the same memory either way.
+	w := hugeWords(int(sets * stashWays * uint64(unsafe.Sizeof(stashEntry{})/8)))
+	prefault(w)
+	e := unsafe.Slice((*stashEntry)(unsafe.Pointer(&w[0])), sets*stashWays)
 	return &stashTable{e: e, wait: make([]atomic.Uint64, (sets+63)/64), n: sets, mu: mu}
 }
 

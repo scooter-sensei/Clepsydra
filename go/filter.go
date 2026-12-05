@@ -322,7 +322,7 @@ func New(cfg Config) (*Filter, error) {
 		f.padQ[i].q.Store(int64(autoStart) * 1000)
 	}
 	f.unitInv = ^uint64(0)/f.unit + 1
-	f.words = alignedWords(int(lines * wordsPerLine))
+	f.words = hugeWords(int(lines * wordsPerLine))
 	if f.clock == nil {
 		base, res := time.Now(), cfg.Resolution
 		f.ownClock = true

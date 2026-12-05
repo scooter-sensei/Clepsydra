@@ -352,6 +352,7 @@ func (f *Filter) ReadFrom(r io.Reader) (int64, error) {
 		g.until.Store(s.u())
 		g.sat.Store(s.u() == 1)
 		g.floored.Store(s.u())
+		g.hasFloor.Store(g.floored.Load() > 0)
 	}
 	s.end()
 	if v >= 3 && s.u() == 1 {

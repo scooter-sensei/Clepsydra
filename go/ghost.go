@@ -68,11 +68,37 @@ type ghost struct {
 	sliceLen uint64
 	horizon  uint64
 	scan     bool // read with cpu.GhScan (set by ghostTable: amd64, not ConstantTime, not a race build)
-	mu       sync.Mutex
 	epoch    atomic.Uint64 // newest slice + 1 seen by an add (0: none)
 	until    atomic.Uint64 // tick before which an entry may be live
-	sat      atomic.Bool   // some entry saturated (count is a floor)
+	// Every read loads the fields above; the ones below are written by adds,
+	// so they keep off the readers' line.
+	_        [64]byte
+	mu       sync.Mutex
+	sat      atomic.Bool // some entry saturated (count is a floor); stored once
+	hasFloor atomic.Bool // some history left to a floor; set before its floor is written, read by estimate
+	_        [64]byte
 	floored  atomic.Uint64 // histories that left to a bucket's floor
+	_        [56]byte
+}
+
+// slView is one call's decode of the four 2-bit slice codes against its
+// epoch: each code's slice (real) and whether its events can be within the
+// window (live).
+type slView struct {
+	real [4]uint64
+	live [4]bool
+}
+
+// view decodes the four slice codes against epoch ep for window and now: an
+// entry e decodes as real[e&3] and live[e&3], as real(e, ep) and live do.
+func (g *ghost) view(ep, window, now uint64) (v slView) {
+	cur := ep - 1
+	for c := range uint64(4) {
+		r := cur - (cur-c)&3
+		v.real[c] = r
+		v.live[c] = g.live(r, window, now)
+	}
+	return v
 }
 
 // newGhost sizes the table to bytes (rounded down to whole buckets).
@@ -185,7 +211,18 @@ func (g *ghost) at(base, k int) (w *uint64, sh uint) {
 
 // floorShift is the bit offset, in a bucket's first word, of the floor that
 // covers fingerprint fp.
-func (g *ghost) floorShift(fp uint64) uint { return uint(fp%uint64(g.sub)) * ghSubBits }
+//
+// A switch on the floor count, so each remainder is by a constant (a
+// multiply) rather than a division.
+func (g *ghost) floorShift(fp uint64) uint {
+	switch g.sub {
+	case 3:
+		return uint(fp%3) * ghSubBits
+	case 2:
+		return uint(fp&1) * ghSubBits
+	}
+	return 0
+}
 
 // floorOf is the live floor covering fp in the bucket at base, at epoch ep.
 func (g *ghost) floorOf(base int, fp, ep, now uint64) uint64 {
@@ -211,7 +248,9 @@ func (g *ghost) add(id, n, last uint64, sat bool, now uint64) {
 	}
 	if sat || n >= ghCntMax {
 		n, sat = ghCntMax, true
-		g.sat.Store(true)
+		if !g.sat.Load() {
+			g.sat.Store(true)
+		}
 	}
 	if u := sl*g.sliceLen + g.sliceLen - 1 + g.horizon; g.until.Load() < u {
 		for {
@@ -233,6 +272,7 @@ outer:
 		if sl+3 < ep { // older than the live slices (a caller far behind the others)
 			return
 		}
+		v := g.view(ep, g.horizon, now)
 		if h := testHookGhostAdding; h != nil {
 			h()
 		}
@@ -262,7 +302,7 @@ outer:
 				}
 				for ; sh < ghPerWord*ghEntryBits; k, sh = k+1, sh+ghEntryBits {
 					e := old >> sh & ghEntryMask
-					if e == 0 || !g.live(g.real(e, ep), g.horizon, now) {
+					if e == 0 || !v.live[e&3] {
 						if free[bi] < 0 {
 							free[bi] = k
 						}
@@ -270,15 +310,15 @@ outer:
 					}
 					live[bi]++
 					if ghFP(e) == fp {
-						esl := max(g.real(e, ep), sl)
+						esl := max(v.real[e&3], sl)
 						ne := ghEntry(fp, min(ghCntMax, ghCnt(e)+n), esl)
 						if g.epoch.Load() == ep && atomic.CompareAndSwapUint64(w, old, old&^(ghEntryMask<<sh)|ne<<sh) {
 							return
 						}
 						continue outer
 					}
-					if c := ghCnt(e); c < vc || c == vc && g.real(e, ep) < vsl {
-						victim, vb, vc, vsl = k, bi, c, g.real(e, ep)
+					if c := ghCnt(e); c < vc || c == vc && v.real[e&3] < vsl {
+						victim, vb, vc, vsl = k, bi, c, v.real[e&3]
 					}
 				}
 			}
@@ -293,7 +333,7 @@ outer:
 			w, sh := g.at(bases[bi], free[bi])
 			old := atomic.LoadUint64(w)
 			e := old >> sh & ghEntryMask
-			if e != 0 && g.live(g.real(e, ep), g.horizon, now) {
+			if e != 0 && v.live[e&3] {
 				continue // taken meanwhile
 			}
 			if g.epoch.Load() == ep && atomic.CompareAndSwapUint64(w, old, old&^(ghEntryMask<<sh)|ghEntry(fp, n, sl)<<sh) {
@@ -324,7 +364,7 @@ outer:
 		if ghCnt(e) != vc || ghFP(e) == fp {
 			continue
 		}
-		g.raiseFloor(bases[vb], ghFP(e), vc, g.real(e, ep), now, counted)
+		g.raiseFloor(bases[vb], ghFP(e), vc, v.real[e&3], now, counted)
 		counted = true
 		if g.epoch.Load() == ep && atomic.CompareAndSwapUint64(w, old, old&^(ghEntryMask<<sh)|ghEntry(fp, n, sl)<<sh) {
 			return
@@ -339,6 +379,9 @@ outer:
 // repeated if the entry's word changed under it, as word 0, which holds the
 // floors too, does whenever the raise writes (TestGhostFlooredOnce).
 func (g *ghost) raiseFloor(base int, fp, n, sl, now uint64, counted bool) {
+	if !g.hasFloor.Load() {
+		g.hasFloor.Store(true)
+	}
 	if !counted { // before the floor is written: see estimate
 		g.floored.Add(1)
 	}
@@ -479,11 +522,11 @@ func (g *ghost) loopEstimate(bases [2]int, nb int, fp, window, now uint64) (r Re
 			break
 		}
 	}
-	// raiseFloor counts a floor before it writes it, and floored is loaded
-	// after the words: a load that holds a floor sees floored > 0.
+	// raiseFloor sets hasFloor before it writes a floor, and hasFloor is
+	// loaded after the words: a load that holds a floor sees it set.
 	// Entries 1 and 2 share word 0 with the floors; words 1-7 hold three
 	// each (TestGhostScanLayout).
-	hasFloor := g.floored.Load() > 0
+	hasFloor := g.hasFloor.Load()
 	for bi := range nb {
 		if hasFloor {
 			if e := line[bi][0] >> g.floorShift(fp) & ghSubMask; e != 0 && g.live(g.real(e, ep), window, now) {

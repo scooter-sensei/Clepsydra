@@ -83,7 +83,7 @@ func (f *Filter) Merge(g *Filter) error {
 			}
 			placed := false
 			for range 8 {
-				if f.claim(h, fp, nw1, now, stamp, sat, claimFull) >= 0 {
+				if f.claim(h, fp, nw1, now, stamp, sat, claimFull, nil) >= 0 {
 					placed = true
 					break
 				}

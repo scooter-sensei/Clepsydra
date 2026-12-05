@@ -190,7 +190,7 @@ func (f *Filter) placeSet(p *stashTable, i, now uint64) {
 			switch {
 			case f.find(pl, fp<<1, tg) >= 0 || f.find(al, fp<<1|1, tg) >= 0:
 				f.stashPut(id, w0, w1, now) // the table holds the key: no longer waiting
-			case f.claimAt([2]uint64{pl, al}, [2]uint64{w0 &^ dispBit, w0 | dispBit}, w1, now, stripe, claimFull, nil) < 0:
+			case f.claimAt([2]uint64{pl, al}, [2]uint64{w0 &^ dispBit, w0 | dispBit}, w1, now, stripe, claimFull, nil, nil) < 0:
 				f.stashPutAs(id, w0, w1, now, true)
 			}
 		}

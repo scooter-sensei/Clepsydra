@@ -3,7 +3,7 @@
 #
 #   verify/tla.sh [model...]   WaitRoom, RegisterEpoch, SlotUnit, Relocate, RoomWays, SlotHold,
 #                              TagStripe, BumpABA, HotEntry, StashSet,
-#                              StashScan
+#                              StashScan, EarlyRelease
 #                              (default: all): the protocol as committed at
 #                              a few sizes, then each guard undone (each
 #                              must break an invariant)
@@ -275,8 +275,19 @@ stashscan() {
 	done
 }
 
+# EarlyRelease (lab/tp S2, M5): a first touch that evicts a victim on
+# another stripe releases its own stripe once its key is installed, before
+# the victim's history reaches the stash; released before the install
+# (ownfirst), a second first touch of the key installs it twice.
+earlyrelease() {
+	local inv="NoDup VKept ReadNotLow"
+	run ok EarlyRelease "late (as before)" "$inv" 'Variant = "late"'
+	run ok EarlyRelease "early (M5)" "$inv" 'Variant = "early"'
+	run violation EarlyRelease "ownfirst: released before the install" "$inv" 'Variant = "ownfirst"'
+}
+
 models=("$@")
-[ ${#models[@]} -gt 0 ] || models=(WaitRoom RegisterEpoch SlotUnit Relocate RoomWays SlotHold TagStripe BumpABA HotEntry StashSet StashScan)
+[ ${#models[@]} -gt 0 ] || models=(WaitRoom RegisterEpoch SlotUnit Relocate RoomWays SlotHold TagStripe BumpABA HotEntry StashSet StashScan EarlyRelease)
 for m in "${models[@]}"; do
 	case $m in
 	WaitRoom) waitroom ;;
@@ -290,6 +301,7 @@ for m in "${models[@]}"; do
 	HotEntry) hotentry ;;
 	StashSet) stashset ;;
 	StashScan) stashscan ;;
+	EarlyRelease) earlyrelease ;;
 	*) echo "unknown model $m"; bad=1 ;;
 	esac
 done

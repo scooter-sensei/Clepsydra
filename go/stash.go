@@ -169,7 +169,7 @@ func (f *Filter) placeRoomKey(p *stashTable, e stashEntry) {
 		m.done.Add(1)
 		return ok
 	}
-	f.claimAt([2]uint64{pl, f.alt(pl, fp)}, [2]uint64{e.w0 &^ deferMark, e.w0 | dispBit}, e.w1, e.w0&tsMask, noStripe, claimFull, put)
+	f.claimAt([2]uint64{pl, f.alt(pl, fp)}, [2]uint64{e.w0 &^ deferMark, e.w0 | dispBit}, e.w1, e.w0&tsMask, noStripe, claimFull, put, nil)
 }
 
 // bgKick (Background) starts the placer goroutine unless it is running.

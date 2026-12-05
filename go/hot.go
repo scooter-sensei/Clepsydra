@@ -487,10 +487,17 @@ func (f *Filter) viewOf(id, w1, last uint64) (v view, ok bool) {
 // though its last touch is within a horizon of a lagging caller's clock.
 // Restored as is, the touch restoring it went nowhere, and the slot pointed
 // at another key's entry (claims A25).
+//
+// The test of word1 inlines into miss; the hot entry's lookup (hot keys only)
+// stays out of line.
 func (f *Filter) hotGone(id, w1 uint64) bool {
-	if !isHot(w1) {
-		return false
-	}
+	return isHot(w1) && f.hotEntryGone(id, w1)
+}
+
+// hotEntryGone is hotGone for a word1 that points to a hot entry.
+//
+//go:noinline
+func (f *Filter) hotEntryGone(id, w1 uint64) bool {
 	_, ok := f.viewOf(id, w1, 0)
 	return !ok
 }

@@ -73,12 +73,21 @@ func (f *Filter) moveOf(tg uint64) *moveCount { return &f.moves[tg&(1<<claimStri
 // word0 is read again after word1: a realign between the two loads would
 // pair the old last touch with the new register, whose epoch is read
 // against it.
+//
+// It is a wrapper small enough to inline into touch's hit path: the loads are
+// slotWordsPlain's (slotWordsSnap's under tfregrow).
 func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
-	if i < 0 {
-		return 0, 0, false
-	}
 	if regrowOn {
 		return f.slotWordsSnap(i, fpd, tg) // a snapshot of both words (W15)
+	}
+	return f.slotWordsPlain(i, fpd, tg)
+}
+
+// slotWordsPlain is slotWords' loads without the build tag tfregrow (no slot,
+// i < 0: no match).
+func (f *Filter) slotWordsPlain(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
+	if i < 0 {
+		return 0, 0, false
 	}
 	w := f.words[i : i+2 : i+2] // one bounds check for the three loads
 	w0 = atomic.LoadUint64(&w[0])
@@ -99,7 +108,7 @@ func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 var testHookSlotWords func(i int)
 
 // slotWordsSnap is slotWords under the build tag tfregrow (W15), for a slot
-// (i >= 0): a snapshot of its two words. A count at a later unit than its
+// (none, i < 0: no match): a snapshot of its two words. A count at a later unit than its
 // event's goes in with the drip log cut to the bare marker, by one 16-byte
 // CAS of both words or under a hold of word1 that stores word1 after the
 // cut. slotWords, whose re-read of word0 may differ within its unit, would
@@ -120,6 +129,9 @@ var testHookSlotWords func(i int)
 // count only if word0 changes within its unit on all four attempts and the
 // cut lands in the last.
 func (f *Filter) slotWordsSnap(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
+	if i < 0 {
+		return 0, 0, false
+	}
 	w := f.words[i : i+2 : i+2] // one bounds check for every load
 	for try := 0; ; try++ {
 		w0 = atomic.LoadUint64(&w[0])
@@ -271,9 +283,8 @@ func (f *Filter) stashID(h, fp, tg uint64) uint64 {
 
 // slotID is stashID for the entry in a slot of line, without its key.
 func (f *Filter) slotID(line, w0, w1 uint64) uint64 {
-	fp := w0 >> 48
 	if w0&dispBit != 0 {
-		line = f.alt(line, fp)
+		line = f.alt(line, w0>>48)
 	}
-	return line<<28 | fp<<tagBits | w1>>tagShift
+	return line<<28 | w0>>48<<tagBits | w1>>tagShift
 }

@@ -26,18 +26,17 @@ const (
 // as zeros, as make's are), so the callers' prefault faults huge pages in,
 // fresh memory or reused. Where THP is off, the range comes back in base
 // pages; where an advice fails, nothing changes; no system setting is touched.
-// The slack before the aligned start is never written, so it holds no
-// resident pages; up to one huge page past the slice's end can be.
+// The buffer has two huge pages of slack, one for the alignment and one so
+// the table's last, partial huge page is advised too. The slack before the
+// aligned start is never written, so it holds no resident pages; up to one
+// huge page past the slice's end can be.
 func hugeWords(n int) []uint64 {
 	if n*8 < hugeMin {
 		return alignedWords(n)
 	}
-	buf := make([]uint64, n+hugePage/8)
+	buf := make([]uint64, n+2*hugePage/8)
 	off := int((hugePage-uintptr(unsafe.Pointer(&buf[0]))%hugePage)%hugePage) / 8
-	size := (n*8 + hugePage - 1) / hugePage * hugePage
-	if m := (len(buf) - off) * 8 / hugePage * hugePage; size > m {
-		size = m // the buffer's last huge page may be partial: advise whole ones only
-	}
+	size := (n*8 + hugePage - 1) / hugePage * hugePage // within the buffer: off*8 < hugePage
 	if size > 0 {
 		b := unsafe.Slice((*byte)(unsafe.Pointer(&buf[off])), size)
 		_ = syscall.Madvise(b, syscall.MADV_DONTNEED)

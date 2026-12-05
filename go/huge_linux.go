@@ -20,11 +20,14 @@ const (
 // MADV_HUGEPAGE (the kernel's transparent huge page documentation asks this of
 // an application's critical regions), so where THP is "madvise" or "always"
 // the kernel may back it with 2 MB pages and a lookup's TLB miss walks one
-// level less. The advice comes before anyone writes the slice (the callers'
-// prefault), so their first touches can fault huge pages in. Where THP is off,
-// or the advice fails, nothing changes; no system setting is touched. The
-// slack before the aligned start is never written, so it holds no resident
-// pages; up to one huge page past the slice's end can be.
+// level less. Memory the heap reuses arrives zeroed by the runtime, so already
+// resident in base pages, and the advice alone would not move it: the advised
+// range is first given back (MADV_DONTNEED; private anonymous pages read back
+// as zeros, as make's are), so the callers' prefault faults huge pages in,
+// fresh memory or reused. Where THP is off, the range comes back in base
+// pages; where an advice fails, nothing changes; no system setting is touched.
+// The slack before the aligned start is never written, so it holds no
+// resident pages; up to one huge page past the slice's end can be.
 func hugeWords(n int) []uint64 {
 	if n*8 < hugeMin {
 		return alignedWords(n)
@@ -36,7 +39,9 @@ func hugeWords(n int) []uint64 {
 		size = m // the buffer's last huge page may be partial: advise whole ones only
 	}
 	if size > 0 {
-		_ = syscall.Madvise(unsafe.Slice((*byte)(unsafe.Pointer(&buf[off])), size), syscall.MADV_HUGEPAGE)
+		b := unsafe.Slice((*byte)(unsafe.Pointer(&buf[off])), size)
+		_ = syscall.Madvise(b, syscall.MADV_DONTNEED)
+		_ = syscall.Madvise(b, syscall.MADV_HUGEPAGE)
 	}
 	return buf[off : off+n : off+n]
 }

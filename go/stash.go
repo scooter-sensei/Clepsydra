@@ -212,7 +212,7 @@ func (f *Filter) bgPlace() {
 // own). Evictions are rare and slow already, so it uses plain striped locks.
 
 const (
-	stashStripes = 64
+	stashStripes = 1024
 	stashWays    = 4
 )
 
@@ -222,7 +222,7 @@ type stashEntry struct {
 
 // stashSet is id's set in the stash and its lock (stashTable.set): none
 // before the stash is allocated.
-func (f *Filter) stashSet(id uint64) ([]stashEntry, *paddedMutex) {
+func (f *Filter) stashSet(id uint64) ([]stashEntry, *stripeLock) {
 	if p := f.stash.Load(); p != nil {
 		return p.set(id)
 	}
@@ -236,12 +236,12 @@ func (f *Filter) stashSet(id uint64) ([]stashEntry, *paddedMutex) {
 type stashTable struct {
 	e    []stashEntry
 	wait []atomic.Uint64
-	n    uint64                     // sets
-	mu   *[stashStripes]paddedMutex // the filter's, which exist before the table
-	at   atomic.Uint64              // the next set to place waiting keys from
+	n    uint64                    // sets
+	mu   *[stashStripes]stripeLock // the filter's, which exist before the table
+	at   atomic.Uint64             // the next set to place waiting keys from
 }
 
-func newStashTable(sets uint64, mu *[stashStripes]paddedMutex) *stashTable {
+func newStashTable(sets uint64, mu *[stashStripes]stripeLock) *stashTable {
 	// Words, so a big stash gets hugeWords' huge pages; an entry holds no
 	// pointers, so the collector sees the same memory either way.
 	w := hugeWords(int(sets * stashWays * uint64(unsafe.Sizeof(stashEntry{})/8)))
@@ -251,7 +251,7 @@ func newStashTable(sets uint64, mu *[stashStripes]paddedMutex) *stashTable {
 }
 
 // set returns id's set and its lock.
-func (p *stashTable) set(id uint64) ([]stashEntry, *paddedMutex) {
+func (p *stashTable) set(id uint64) ([]stashEntry, *stripeLock) {
 	i, _ := bits.Mul64(mix64(id), p.n)
 	return p.e[i*stashWays : (i+1)*stashWays : (i+1)*stashWays], &p.mu[i%stashStripes]
 }
@@ -311,8 +311,8 @@ const deferMark = dispBit
 
 // stashPutAs is stashPut; wait marks the entry as waiting for a slot.
 func (f *Filter) stashPutAs(id, w0, w1, now uint64, wait bool) {
-	if f.stashN == 0 {
-		f.spill(id, w0, w1, now)
+	if f.stashN == 0 { // no stash lock: counted on the key's move count, which its evictor wrote
+		f.spill(id, w0, w1, now, &f.moveOf(id&(1<<tagBits-1)).spillCounts)
 		return
 	}
 	w0 &^= dispBit
@@ -347,7 +347,7 @@ func (f *Filter) stashPutAs(id, w0, w1, now uint64, wait bool) {
 	var out stashEntry // the history that leaves the stash, if any
 	if full {
 		if least > f.mass(id, w1, w0&tsMask, now) {
-			f.spill(id, w0, w1, now)
+			f.spill(id, w0, w1, now, &mu.spillCounts)
 			mu.Unlock()
 			return
 		}
@@ -360,11 +360,16 @@ func (f *Filter) stashPutAs(id, w0, w1, now uint64, wait bool) {
 		out = set[way]
 	}
 	if out.id != 0 {
-		f.spill(out.id, out.w0&^deferMark, out.w1, now)
+		f.spill(out.id, out.w0&^deferMark, out.w1, now, &mu.spillCounts)
 	}
 	f.stashWrite(f.stash.Load(), &set[way], stashEntry{id, w0, w1})
 	if !wait { // a waiting key moves no gate: see stashWait
-		f.raiseStashUntil((w0 & tsMask) + f.horizon)
+		// To the next multiple of an eighth of a horizon past the entry's: one
+		// CAS a slice of the clock rather than one a put, and the gate open at
+		// most that much longer (a stash read of nothing live answers as
+		// before).
+		q := f.horizon/8 + 1
+		f.raiseStashUntil(((w0&tsMask)+f.horizon)/q*q + q)
 	}
 	mu.Unlock()
 }
@@ -461,9 +466,9 @@ func (f *Filter) tableGet(p *stashTable, id, now uint64, take bool) (w0, w1 uint
 	return 0, 0, false
 }
 
-// dropped records that a live key's history was lost at now.
-func (f *Filter) dropped(now uint64) {
-	f.lost.Add(1)
+// dropped records that a live key's history was lost at now, counted in sc.
+func (f *Filter) dropped(now uint64, sc *spillCounts) {
+	sc.lost.Add(1)
 	for {
 		la := f.lostAt.Load()
 		if la >= now || f.lostAt.CompareAndSwap(la, now) {

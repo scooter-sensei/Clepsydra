@@ -205,7 +205,7 @@ func TestTouchIfUnderLostHistory(t *testing.T) {
 	h := mix64(1)
 	fp, tg := fingerprint(h), tag(h)
 	w1, _ := f.nextReg(0, tg, 1000, 1000, true)
-	f.spill(f.stashID(h, fp, tg), fp<<48|1000, w1, 1000)
+	f.spillAt(f.stashID(h, fp, tg), fp<<48|1000, w1, 1000)
 	if r, ok := f.TouchIfUnderAt(h, 1000, 5, 1500); ok || !r.Degraded || r.Seen {
 		t.Errorf("an unseen key read Degraded after a lost history: %+v, admitted %v; want refused", r, ok)
 	}

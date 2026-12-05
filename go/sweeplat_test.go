@@ -50,5 +50,5 @@ func TestSweepLatency(t *testing.T) {
 	slices.Sort(lat)
 	q := func(p float64) uint32 { return lat[int(p*float64(len(lat)-1))] }
 	t.Logf("calls %d max %d p99.99 %d p99.9 %d p50 %d ns; folded %d floored %d bytes %d",
-		len(lat), lat[len(lat)-1], q(0.9999), q(0.999), q(0.5), f.folded.Load(), f.Floored(), f.Bytes())
+		len(lat), lat[len(lat)-1], q(0.9999), q(0.999), q(0.5), f.Folded(), f.Floored(), f.Bytes())
 }

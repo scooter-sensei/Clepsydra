@@ -43,6 +43,24 @@ type paddedMutex struct {
 	_ [56]byte
 }
 
+// spillCounts: histories that left the table for the overflow table (folded)
+// or for good (lost), counted on a line the spilling path already writes.
+type spillCounts struct {
+	folded, lost atomic.Uint64
+}
+
+// stripeLock is a claim, stash or wait-room stripe's lock, a cache line whose
+// spare bytes hold the counts of what happens under it: restored on a claim
+// stripe (a first touch that brought its key's history back), spillCounts on
+// a stash stripe (spills under a set's lock). Counted there, an eviction
+// writes no line that other cores read for anything else.
+type stripeLock struct {
+	sync.Mutex
+	restored atomic.Uint64
+	spillCounts
+	_ [32]byte
+}
+
 // moveCount: moves of a stripe's keys begun and done, and evictions of
 // them under way. A relocation counts its move, then checks for an
 // eviction; an eviction counts itself, then checks for a move. With both
@@ -50,9 +68,18 @@ type paddedMutex struct {
 // other and backs off, so no eviction takes the source of an entry being
 // moved, which would fail the move's hand-off: the move's work would be
 // lost, not the key's history (relocate).
+//
+// A stripe's move count is a cache line of its own, which also holds the
+// counts of that stripe's keys evicted and relocated, and of their spills
+// when no stash lock is held (a filter without a stash): the lines evict and
+// relocate write anyway.
 type moveCount struct {
 	begun, done atomic.Uint64
 	evicting    atomic.Int64
+	evictions   atomic.Uint64 // Evictions sums them
+	relocations atomic.Uint64 // Relocations sums them
+	spillCounts
+	_ [8]byte
 }
 
 // moveOf is the move counts of entries whose word1 tag is tg. A hold of a

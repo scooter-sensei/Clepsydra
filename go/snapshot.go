@@ -146,8 +146,8 @@ func (f *Filter) WriteTo(w io.Writer) (int64, error) {
 		s.u(f.words[i])
 	}
 	s.end()
-	for _, x := range []uint64{f.cursor.Load(), f.evictions.Load(), f.relocations.Load(), uint64(f.pressure.Load()),
-		f.stashUntil.Load(), f.lostAt.Load(), f.lost.Load(), f.restored.Load(), f.folded.Load(), f.shed.Load(),
+	for _, x := range []uint64{f.cursor.Load(), f.Evictions(), f.Relocations(), uint64(f.pressure.Load()),
+		f.stashUntil.Load(), f.lostAt.Load(), f.Lost(), f.Restored(), f.Folded(), f.shed.Load(),
 		f.waited.Load(), f.promoted.Load(), f.hotRefused.Load()} {
 		s.u(x)
 	}
@@ -278,14 +278,12 @@ func (f *Filter) ReadFrom(r io.Reader) (int64, error) {
 	}
 	s.end()
 	f.cursor.Store(s.u())
-	f.evictions.Store(s.u())
-	f.relocations.Store(s.u())
+	evictions, relocations := s.u(), s.u()
 	f.pressure.Store(uint32(s.u()))
 	f.stashUntil.Store(s.u())
 	f.lostAt.Store(s.u())
-	f.lost.Store(s.u())
-	f.restored.Store(s.u())
-	f.folded.Store(s.u())
+	lost, restored, folded := s.u(), s.u(), s.u()
+	f.setCounts(evictions, relocations, lost, restored, folded)
 	f.shed.Store(s.u())
 	f.waited.Store(s.u())
 	f.promoted.Store(s.u())

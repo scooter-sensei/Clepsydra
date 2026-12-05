@@ -402,7 +402,7 @@ func swLoadRun(t testing.TB, rec *swLagRec, churn []swLoadOp, c swLoadCfg) *swLo
 	r.secs = time.Since(start).Seconds()
 	r.ctr = map[string]uint64{
 		"evictions": f.Evictions(), "relocations": f.Relocations(), "shed": f.Shed(), "lost": f.Lost(),
-		"floored": f.Floored(), "folded": f.folded.Load(), "waited": f.Waited(), "promoted": f.Promoted(),
+		"floored": f.Floored(), "folded": f.Folded(), "waited": f.Waited(), "promoted": f.Promoted(),
 		"hotrefused": f.HotRefused(),
 	}
 	return r

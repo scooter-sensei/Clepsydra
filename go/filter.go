@@ -156,18 +156,17 @@ type Filter struct {
 	hotN int                      // hot entries; 0: none
 	bg   bool                     // Config.Background
 
-	_           [64]byte
-	cursor      atomic.Uint64 // ContinuousDecay progress, in lines
-	_           [56]byte
-	coarse      atomic.Uint64 // cached tick for CoarseClock
-	stop        chan struct{}
-	stopOnce    sync.Once
-	evictions   atomic.Uint64
-	relocations atomic.Uint64
-	_           [48]byte
-	pressure    atomic.Uint32 // EWMA of relocation-search failure, 0..pressureOne
-	_           [60]byte
-	claimMu     [1 << claimStripeBits]paddedMutex // serializes first touches per key
+	_        [64]byte
+	cursor   atomic.Uint64 // ContinuousDecay progress, in lines
+	_        [56]byte
+	coarse   atomic.Uint64 // cached tick for CoarseClock
+	stop     chan struct{}
+	stopOnce sync.Once
+	_        [16]byte // evictions and relocations were here: the move counts hold them (moveCount)
+	_        [48]byte
+	pressure atomic.Uint32 // EWMA of relocation-search failure, 0..pressureOne
+	_        [60]byte
+	claimMu  [1 << claimStripeBits]stripeLock // serializes first touches per key
 	// moves counts, per stripe of word1 tags (moveOf), moves of a key's
 	// entry under way: a relocation from before its hidden copy goes in to
 	// the copy's publication or clearing, an eviction from taking the slot
@@ -184,12 +183,10 @@ type Filter struct {
 	// stashUntil is a tick before which the stash may hold a live entry;
 	// past it, misses skip the stash.
 	stashUntil atomic.Uint64
+	_          [56]byte
 	lostAt     atomic.Uint64 // tick of the latest dropped history, 0 if none
-	lost       atomic.Uint64
-	restored   atomic.Uint64
-	folded     atomic.Uint64
-	_          [24]byte
-	stashMu    [stashStripes]paddedMutex
+	_          [56]byte
+	stashMu    [stashStripes]stripeLock
 	sk         atomic.Pointer[sketch] // count-min overflow (cms), nil until the first spill
 	gh         atomic.Pointer[ghost]  // ghost overflow, nil until the first spill
 	cms        bool                   // overflow to the count-min sketch, not the ghost table (experiments)
@@ -215,7 +212,7 @@ type Filter struct {
 	roomN      uint64                     // sets of the wait room
 	ownClock   bool                       // the built-in clock: ReadFrom re-anchors it (claims D27)
 	clockAdd   atomic.Uint64              // ticks the built-in clock is moved on by
-	roomMu     [stashStripes]paddedMutex
+	roomMu     [stashStripes]stripeLock
 	push       pushStats                 // lab/sw W13: the touches' stores of their pushes (tfpush; empty without)
 	buzz       atomic.Pointer[buzzTable] // conditional touches' exact logs (buzz.go), nil until the first uncertain refusal
 }
@@ -522,19 +519,48 @@ func (f *Filter) ContainsAt(h, window, now uint64) bool {
 }
 
 // Evictions counts live keys displaced because both candidate lines were full.
-func (f *Filter) Evictions() uint64 { return f.evictions.Load() }
+func (f *Filter) Evictions() uint64 {
+	n := uint64(0)
+	for i := range f.moves {
+		n += f.moves[i].evictions.Load()
+	}
+	return n
+}
 
 // Relocations counts entries moved to their alternate line to make room.
-func (f *Filter) Relocations() uint64 { return f.relocations.Load() }
+func (f *Filter) Relocations() uint64 {
+	n := uint64(0)
+	for i := range f.moves {
+		n += f.moves[i].relocations.Load()
+	}
+	return n
+}
 
 // Lost counts live histories dropped because the stash was full and there
 // is no overflow table: the evictions an attacker could use to reset a
 // key's count. With the overflow table (the default) it stays 0.
-func (f *Filter) Lost() uint64 { return f.lost.Load() }
+func (f *Filter) Lost() uint64 {
+	return f.spillSum(func(c *spillCounts) uint64 { return c.lost.Load() })
+}
 
 // Folded counts histories the stash pushed into the overflow table. Their
 // keys' answers are approximate (Degraded) until they age out.
-func (f *Filter) Folded() uint64 { return f.folded.Load() }
+func (f *Filter) Folded() uint64 {
+	return f.spillSum(func(c *spillCounts) uint64 { return c.folded.Load() })
+}
+
+// spillSum sums a spill count over its places: the stash's and the wait
+// room's stripes and the move counts.
+func (f *Filter) spillSum(get func(*spillCounts) uint64) uint64 {
+	n := uint64(0)
+	for i := range f.stashMu {
+		n += get(&f.stashMu[i].spillCounts) + get(&f.roomMu[i].spillCounts)
+	}
+	for i := range f.moves {
+		n += get(&f.moves[i].spillCounts)
+	}
+	return n
+}
 
 // Shed counts dropped histories lighter than Config.SpillMin, discarded
 // instead of spilled to the overflow table.
@@ -552,7 +578,39 @@ func (f *Filter) Waited() uint64 { return f.waited.Load() }
 func (f *Filter) Waiting() int { return int(f.deferred.Load()) }
 
 // Restored counts returning keys whose history came back from the stash.
-func (f *Filter) Restored() uint64 { return f.restored.Load() }
+func (f *Filter) Restored() uint64 {
+	n := uint64(0)
+	for i := range f.claimMu {
+		n += f.claimMu[i].restored.Load()
+	}
+	return n
+}
+
+// setCounts puts restored counts (ReadFrom) in the first of each count's
+// places and clears the others.
+func (f *Filter) setCounts(evictions, relocations, lost, restored, folded uint64) {
+	for i := range f.moves {
+		m := &f.moves[i]
+		m.evictions.Store(0)
+		m.relocations.Store(0)
+		m.folded.Store(0)
+		m.lost.Store(0)
+	}
+	for i := range f.claimMu {
+		f.claimMu[i].restored.Store(0)
+	}
+	for i := range f.stashMu {
+		f.stashMu[i].folded.Store(0)
+		f.stashMu[i].lost.Store(0)
+		f.roomMu[i].folded.Store(0)
+		f.roomMu[i].lost.Store(0)
+	}
+	f.moves[0].evictions.Store(evictions)
+	f.moves[0].relocations.Store(relocations)
+	f.moves[0].lost.Store(lost)
+	f.moves[0].folded.Store(folded)
+	f.claimMu[0].restored.Store(restored)
+}
 
 // Occupancy returns the number of slots holding a key live at now. O(table).
 func (f *Filter) Occupancy(now uint64) int {

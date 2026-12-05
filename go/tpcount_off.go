@@ -8,7 +8,7 @@ package temporalfilter
 const tpCount = false
 
 func tpInc(int)                        {}
-func tpLock(mu *paddedMutex)           { mu.Lock() }
+func tpLock(mu *stripeLock)            { mu.Lock() }
 func tpHold(uint64, uint32)            {}
 func tpVictimFail(uint64, uint64, int) {}
 

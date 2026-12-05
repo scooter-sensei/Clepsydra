@@ -18,7 +18,7 @@ func TestLostAtNewestEvent(t *testing.T) {
 	h := mix64(1)
 	fp, tg := fingerprint(h), tag(h)
 	w1, _ := f.nextReg(0, tg, 1000, 1000, true)
-	f.spill(f.stashID(h, fp, tg), fp<<48|1000, w1, 990) // dropped by a clock 10 ticks behind its last touch
+	f.spillAt(f.stashID(h, fp, tg), fp<<48|1000, w1, 990) // dropped by a clock 10 ticks behind its last touch
 	if f.Lost() != 1 {
 		t.Fatalf("Lost() %d, want 1", f.Lost())
 	}

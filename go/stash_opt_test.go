@@ -47,6 +47,9 @@ func stashTestFilter(t *testing.T, cfg Config) *Filter {
 // spilling to the overflow table, a sweep) delays no first touch that finds
 // nothing.
 func TestStashRecallAbsentTakesNoLock(t *testing.T) {
+	if forceCT {
+		t.Skip("ConstantTime takes the set's lock on every recall")
+	}
 	f := stashTestFilter(t, Config{})
 	id := uint64(7)<<28 | 0x5a5a<<tagBits | 0x123
 	_, mu := f.stash.Load().set(id)
@@ -174,6 +177,9 @@ func TestStashOptimisticRace(t *testing.T) {
 // sequential flood with restores, a concurrent one, a Background filter's,
 // and a Merge.
 func TestStashArrivalsHoldStripe(t *testing.T) {
+	if forceCT {
+		t.Skip("the hook counts no ConstantTime arrivals, and TF_CT makes every filter ConstantTime")
+	}
 	var arrivals, unheld atomic.Int64
 	testHookStashArrive = func(f *Filter, id uint64) {
 		if f.ct {

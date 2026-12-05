@@ -7,6 +7,9 @@ import "testing"
 // victim's history goes to the stash, whose stripe stays held until then
 // (M5); the touch then leaves its own stripe free, unlocked once.
 func TestEarlyReleaseOwnStripe(t *testing.T) {
+	if forceCT || forceBG {
+		t.Skip("the early release is the plain mode's: ConstantTime and Background hold the stripe to the end")
+	}
 	f, now, _, h, cand := t1Table(t)
 	own := h >> (64 - claimStripeBits)
 	vs := f.words[cand[0]] >> (64 - claimStripeBits)
@@ -41,6 +44,9 @@ func TestEarlyReleaseOwnStripe(t *testing.T) {
 // stripe, the stripe is held until the victim's history is stashed (the
 // victim's own first touch takes the same stripe): no early release.
 func TestEarlyReleaseSameStripe(t *testing.T) {
+	if forceCT || forceBG {
+		t.Skip("the early release is the plain mode's: ConstantTime and Background hold the stripe to the end")
+	}
 	f, now, _, _, _ := t1Table(t)
 	var h uint64
 	for j := uint64(0); ; j++ {

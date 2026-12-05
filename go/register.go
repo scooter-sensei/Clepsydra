@@ -460,6 +460,8 @@ func (f *Filter) strayed(i int, tg uint64) bool {
 // entry in w1, lastTouch last) in buckets that still reach inside the
 // horizon (for eviction scoring).
 func (f *Filter) mass(id, w1, last, now uint64) uint64 {
+	// (massFloor relies on bucket 0 counting whenever the last touch is
+	// within the horizon: e = unitOf(last) >= the oldest unit then.)
 	if age(now, last) > f.horizon {
 		return 0
 	}
@@ -491,6 +493,19 @@ func (f *Filter) mass(id, w1, last, now uint64) uint64 {
 		top = bucketStart(e, j)
 	}
 	return n
+}
+
+// massFloor is a lower bound on mass(id, w1, last, now) for any id: a cold
+// register's newest bucket, which counts whenever its last touch is within
+// the horizon (its unit is then at or past the oldest one mass keeps), and 0
+// for a hot word1 or an expired last touch. It decodes no unit, so claimAt's
+// victim scan skips mass for a candidate this alone shows heavier than the
+// lightest so far.
+func (f *Filter) massFloor(w1, last, now uint64) uint64 {
+	if isHot(w1) || age(now, last) > f.horizon {
+		return 0
+	}
+	return w1 & (1<<bucketBits0 - 1)
 }
 
 // viewMass is mass for a register state already read.

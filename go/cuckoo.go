@@ -253,7 +253,13 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 				if mv := f.moveOf(vw1 >> tagShift); vw1>>tagShift == tagBusy || mv.begun.Load() != mv.done.Load() {
 					continue
 				}
-				score := min(f.mass(f.slotID(line, w0, vw1), vw1, ts, now), 1<<16-1)<<48 | ts
+				// A candidate whose newest bucket alone outweighs the lightest so
+				// far can't be the lightest: its mass isn't decoded (massFloor).
+				ms := f.massFloor(vw1, ts, now)
+				if ms <= victimScore>>48 {
+					ms = f.mass(f.slotID(line, w0, vw1), vw1, ts, now)
+				}
+				score := min(ms, 1<<16-1)<<48 | ts
 				cand[nc] = victimCand{base + s, li, score, w0, vw1}
 				nc++
 				if score < victimScore {

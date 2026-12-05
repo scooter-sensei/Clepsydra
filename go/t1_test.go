@@ -73,6 +73,9 @@ func touchWithin(f *Filter, h, now uint64, d time.Duration) (done chan struct{},
 // another core, a first touch evicts the next candidate of the same weight
 // instead of starting over until the stripe is free (T1).
 func TestT1TakesEqualMassAlternate(t *testing.T) {
+	if forceCT || forceBG {
+		t.Skip("ConstantTime takes no alternate victim, and Background places a waiting key in its placer goroutine")
+	}
 	f, now, slotKey, h, cand := t1Table(t)
 	vs := f.words[cand[0]] >> (64 - claimStripeBits)
 	f.claimMu[vs].Lock()
@@ -98,6 +101,9 @@ func TestT1TakesEqualMassAlternate(t *testing.T) {
 // touch waits for the lightest one's stripe as before (starting over), and
 // once it is free evicts that one: no heavier key leaves for a free stripe.
 func TestT1NeverTakesHeavier(t *testing.T) {
+	if forceCT || forceBG {
+		t.Skip("ConstantTime takes no alternate victim, and Background places a waiting key in its placer goroutine")
+	}
 	f, now, slotKey, h, cand := t1Table(t)
 	for _, i := range cand[1:] {
 		f.TouchAt(slotKey[i], 0, now) // a second event: weight 2

@@ -252,7 +252,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			i, w0, _ = f.lookupStable(h, fp, tg, true)
 			s0, s1, src := f.recall(h, fp, tg, now, true)
 			if i < 0 {
-				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src, pushed, &pt)
+				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src, pushed, &pt, nil)
 				if r.Count < 0 {
 					pushed = pushed || r.Count == missPlaced // the history went in with this touch's push (W4e)
 					continue
@@ -304,11 +304,14 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 					mu.Unlock()
 					continue
 				}
-				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src, pushed, &pt)
-				if tpCount {
-					tpHold(h>>(64-claimStripeBits), tpHeldNone)
+				own := ownStripe{mu: &mu.Mutex}
+				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src, pushed, &pt, &own)
+				if !own.released { // else an eviction released it once h was in (M5)
+					if tpCount {
+						tpHold(h>>(64-claimStripeBits), tpHeldNone)
+					}
+					mu.Unlock()
 				}
-				mu.Unlock()
 				if r.Count < 0 {
 					if tpCount {
 						tpInc(tpMissRetry)

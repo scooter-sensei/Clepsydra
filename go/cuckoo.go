@@ -2,6 +2,7 @@ package temporalfilter
 
 import (
 	"runtime"
+	"sync"
 	"sync/atomic"
 )
 
@@ -30,7 +31,11 @@ const missPlaced = -2
 // words went back as they were), missPlaced if the history was placed but
 // its hot entry was reclaimed since hotGone. The caller holds h's claim
 // stripe, so no other first touch of h runs meanwhile.
-func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint64, src int, pushed bool, pt *pushTally) Result {
+//
+// own, if not nil, is the caller's hold of h's stripe, which an eviction may
+// release once h is in (evict, M5): then own.released, and the caller must
+// not unlock it again.
+func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint64, src int, pushed bool, pt *pushTally, own *ownStripe) Result {
 	var r Result
 	// Taken out of the wait room (srcRoom): its move ends once it is placed.
 	room := src == srcRoom
@@ -95,7 +100,15 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 	if f.ct || f.bg {
 		mode = claimDefer
 	}
-	ci := f.claim(h, fp, w1, now, low, sat, mode)
+	// The stripe may go early only where the tail below needs nothing of it
+	// (lab/tp's audit): not for a hot restore (hotAdd, and the estimate's hot
+	// path, need the new entry to stay put, which the stripe ensures: an
+	// evictor TryLocks it), nor in ConstantTime or Background, nor under the
+	// lab's tfpush tally, which reads the key's slot.
+	if hotRestore || f.ct || f.bg || pushOn {
+		own = nil
+	}
+	ci := f.claim(h, fp, w1, now, low, sat, mode, own)
 	if ci == claimWait {
 		// No free slot: wait for one, in the stash (ConstantTime; pads place
 		// it) or the wait room (Background; the placer goroutine places it).
@@ -110,7 +123,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 				f.bgKick()
 			}
 		} else { // its set is full: search (and evict) now rather than drop a history
-			ci = f.claim(h, fp, w1, now, low, sat, claimFull)
+			ci = f.claim(h, fp, w1, now, low, sat, claimFull, own)
 		}
 	}
 	if ci == -1 && (src == srcStash || room) { // put it back for the retry
@@ -179,11 +192,22 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 // and evicts nothing: with no free slot it returns claimWait, and the key
 // waits for a slot (miss). The entry's last touch is stamp; now is the
 // caller's clock (expiry, eviction scores).
-func (f *Filter) claim(h, fp, w1, now, stamp, sat uint64, mode int) int {
+func (f *Filter) claim(h, fp, w1, now, stamp, sat uint64, mode int, own *ownStripe) int {
 	p := f.primary(h)
 	return f.claimAt([2]uint64{p, f.alt(p, fp)},
-		[2]uint64{fp<<48 | sat | stamp, fp<<48 | dispBit | sat | stamp}, w1, now, h>>(64-claimStripeBits), mode, nil)
+		[2]uint64{fp<<48 | sat | stamp, fp<<48 | dispBit | sat | stamp}, w1, now, h>>(64-claimStripeBits), mode, nil, own)
 }
+
+// ownStripe is a first touch's hold of its own claim stripe, which evict may
+// release early (M5); released tells the caller not to unlock it again.
+type ownStripe struct {
+	mu       *sync.Mutex
+	released bool
+}
+
+// testHookEarlyReleased, if set, runs in evict once it has released the
+// caller's own stripe, before the victim's history goes to the stash.
+var testHookEarlyReleased func()
 
 // claimAt modes: free slot, path or eviction (claimFull); free slot only,
 // else claimWait (claimDefer).
@@ -197,7 +221,7 @@ const (
 // claimAt is claim for an entry with lines and words mine (primary,
 // alternate), on claim stripe stripe, which the caller holds (noStripe: none).
 // put installs the entry (nil: install; see putNew).
-func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int, put putFunc) int {
+func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int, put putFunc, own *ownStripe) int {
 	for {
 		for li, line := range lines {
 			base := int(line * wordsPerLine)
@@ -280,14 +304,14 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 		if testHookVictim != nil {
 			testHookVictim()
 		}
-		r := f.evict(lines[vli], mine[vli], w1, now, stripe, put, victim, victimW0, victimW1)
+		r := f.evict(lines[vli], mine[vli], w1, now, stripe, put, victim, victimW0, victimW1, own)
 		if r != evictBusy {
 			return r
 		}
 		if f.ct { // ConstantTime's placement keeps its one attempt
 			return -1
 		}
-		return f.evictTied(lines, mine, w1, now, stripe, put, cand[:nc], victimCand{victim, vli, victimScore, victimW0, victimW1})
+		return f.evictTied(lines, mine, w1, now, stripe, put, cand[:nc], victimCand{victim, vli, victimScore, victimW0, victimW1}, own)
 	}
 }
 
@@ -311,12 +335,12 @@ type victimCand struct {
 // contention a free choice would lean evictions toward heavier keys, which
 // no single-thread check could see. With one thread no TryLock fails, so
 // this never runs.
-func (f *Filter) evictTied(lines, mine [2]uint64, w1, now, stripe uint64, put putFunc, cand []victimCand, v victimCand) int {
+func (f *Filter) evictTied(lines, mine [2]uint64, w1, now, stripe uint64, put putFunc, cand []victimCand, v victimCand, own *ownStripe) int {
 	for _, c := range cand {
 		if c.i == v.i || c.score>>48 != v.score>>48 {
 			continue
 		}
-		if r := f.evict(lines[c.li], mine[c.li], w1, now, stripe, put, c.i, c.w0, c.w1); r != evictBusy {
+		if r := f.evict(lines[c.li], mine[c.li], w1, now, stripe, put, c.i, c.w0, c.w1, own); r != evictBusy {
 			if tpCount && r >= 0 {
 				tpInc(tpT1Alt)
 			}
@@ -325,7 +349,7 @@ func (f *Filter) evictTied(lines, mine [2]uint64, w1, now, stripe uint64, put pu
 	}
 	for range 4 {
 		runtime.Gosched()
-		if r := f.evict(lines[v.li], mine[v.li], w1, now, stripe, put, v.i, v.w0, v.w1); r != evictBusy {
+		if r := f.evict(lines[v.li], mine[v.li], w1, now, stripe, put, v.i, v.w0, v.w1, own); r != evictBusy {
 			if tpCount && r >= 0 {
 				tpInc(tpT1Spin)
 			}
@@ -340,7 +364,7 @@ func (f *Filter) evictTied(lines, mine [2]uint64, w1, now, stripe uint64, put pu
 // It is a function of its own so that its defers, outside claimAt's retry
 // loop, are open-coded: in the loop they were heap defers whose closures
 // escaped, three allocations an eviction.
-func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, victim int, victimW0, victimW1 uint64) int {
+func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, victim int, victimW0, victimW1 uint64, own *ownStripe) int {
 	// The victim's history goes to the stash under the victim's own claim
 	// stripe (its hash's top bits are its fp's), so a first touch of the
 	// victim, which takes that stripe, finds it either still here or
@@ -387,6 +411,22 @@ func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, vict
 		tpInc(tpEvictions)
 		if vs != stripe {
 			tpInc(tpEvictTwo)
+		}
+	}
+	if own != nil && vs != stripe {
+		// M5: the new key is in, so its own stripe guards nothing more here
+		// (another first touch of it finds it and counts; miss's tail needs
+		// none of it: see miss). Released now, another first touch on that
+		// stripe goes on while the victim's history goes to the stash under
+		// the victim's stripe, still held (EarlyRelease.tla). A victim on the
+		// toucher's own stripe keeps it held until stashed.
+		own.mu.Unlock()
+		own.released = true
+		if tpCount {
+			tpHold(stripe, tpHeldNone)
+		}
+		if testHookEarlyReleased != nil {
+			testHookEarlyReleased()
 		}
 	}
 	m.evictions.Add(1) // the victim's move count, written above

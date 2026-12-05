@@ -67,12 +67,12 @@ func TestSnapshot(t *testing.T) {
 		}
 	}
 	t.Logf("answers %d / %d, differing %d (first at %d); end: evictions %d / %d, folded %d / %d, promoted %d / %d, floored %d / %d",
-		len(u), len(r), diff, first, fu.Evictions(), fr.Evictions(), fu.folded.Load(), fr.folded.Load(), fu.promoted.Load(), fr.promoted.Load(), fu.Floored(), fr.Floored())
+		len(u), len(r), diff, first, fu.Evictions(), fr.Evictions(), fu.Folded(), fr.Folded(), fu.promoted.Load(), fr.promoted.Load(), fu.Floored(), fr.Floored())
 	t.Logf("snapshot %d bytes, Bytes() %d at the snapshot (%.3f%%)", size, bytesAt, 100*float64(size-bytesAt)/float64(bytesAt))
 	if diff != 0 || len(u) != len(r) {
 		t.Errorf("a restore changed answers")
 	}
-	if fr.Evictions() == 0 || fr.folded.Load() == 0 || fr.promoted.Load() == 0 {
+	if fr.Evictions() == 0 || fr.Folded() == 0 || fr.promoted.Load() == 0 {
 		t.Errorf("the stash, overflow table or hot entries were not in use")
 	}
 	c, _ := New(Config{Capacity: 512, Horizon: time.Minute})
@@ -258,7 +258,7 @@ func TestSnapshotV2(t *testing.T) {
 	if h, n := v2Answers(g); h != v2Hash || n != v2N {
 		t.Errorf("restored from version 2: answers %d, hash %#x; version 2's own: %d, %#x", n, h, v2N, v2Hash)
 	}
-	if g.Promoted() == 0 || g.Evictions() == 0 || g.folded.Load() == 0 {
+	if g.Promoted() == 0 || g.Evictions() == 0 || g.Folded() == 0 {
 		t.Errorf("the fixture's hot entries, stash or overflow table are not in use")
 	}
 	hr, nr := snapRestBut(g, false)

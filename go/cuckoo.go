@@ -157,7 +157,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 		f.hotLower(w1, f.stashID(h, fp, tg), now)
 	}
 	if src == srcStash && r.Restored {
-		f.restored.Add(1)
+		f.claimMu[h>>(64-claimStripeBits)].restored.Add(1) // the stripe this first touch holds
 	}
 	if !wantCount {
 		return r
@@ -328,7 +328,7 @@ func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, vict
 			tpInc(tpEvictTwo)
 		}
 	}
-	f.evictions.Add(1)
+	m.evictions.Add(1) // the victim's move count, written above
 	if !f.ct {
 		f.lineBitsFor() // the full-line bits come with the first eviction (linebits.go)
 	}
@@ -479,7 +479,7 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 		}
 		if f.putNew(put, i, w0, w1, mine0, mine1) { // deeper levels pass no put: install
 			atomic.StoreUint64(&f.words[d+1], w1) // the source held w0/w1 until the hand-off: publish
-			f.relocations.Add(1)
+			m.relocations.Add(1)                  // the entry's move count, written by this move
 			return true
 		}
 		if parent != nil {

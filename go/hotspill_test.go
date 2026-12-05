@@ -157,12 +157,12 @@ func TestSpillOfForeignHotEntryIsNotLost(t *testing.T) {
 	if !isHot(foreign) {
 		t.Fatal("not a hot pointer")
 	}
-	f.spill(id, w0, foreign, now)
+	f.spillAt(id, w0, foreign, now)
 	if f.Lost() != 0 || f.lostRecently(now) {
 		t.Fatalf("a drop whose hot entry is another's: Lost %d, lost recently %v; want 0, false", f.Lost(), f.lostRecently(now))
 	}
 	own, _ := f.nextReg(0, tg, now, now, true)
-	f.spill(id, w0, own, now)
+	f.spillAt(id, w0, own, now)
 	if f.Lost() != 1 || !f.lostRecently(now) {
 		t.Fatalf("a drop of a history with one event: Lost %d, lost recently %v; want 1, true", f.Lost(), f.lostRecently(now))
 	}

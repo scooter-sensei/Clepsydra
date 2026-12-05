@@ -25,7 +25,7 @@ func tpInc(i int) { tpC[i].Add(1) }
 func tpGet(i int) uint64 { return tpC[i].Load() }
 
 // tpLock is the miss path's claim-stripe Lock, counting a stripe found held.
-func tpLock(mu *paddedMutex) {
+func tpLock(mu *stripeLock) {
 	if !mu.TryLock() {
 		tpInc(tpStripeBusy)
 		mu.Lock()

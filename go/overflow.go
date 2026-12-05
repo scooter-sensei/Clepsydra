@@ -254,7 +254,7 @@ func (s *sketch) estimate(id, window, now uint64, full bool) (r Result, ok bool)
 // longer its own: the entry was reclaimed past the horizon (as a restore
 // treats it: hotGone), or its history was already spilled or is back in a
 // slot, so nothing of it is left here, with the overflow table or without.
-func (f *Filter) spill(id, w0, w1, now uint64) {
+func (f *Filter) spill(id, w0, w1, now uint64, sc *spillCounts) {
 	last := w0 & tsMask
 	if age(now, last) > f.horizon {
 		f.hotDrop(id, w1)
@@ -274,7 +274,7 @@ func (f *Filter) spill(id, w0, w1, now uint64) {
 		return // no events in the horizon yet: the touch that moved word0 counts afresh
 	}
 	if f.skW == 0 {
-		f.dropped(max(now, last)) // its events may be in a window until a horizon after its newest one
+		f.dropped(max(now, last), sc) // its events may be in a window until a horizon after its newest one
 		return
 	}
 	if f.spillMin > 1 && m < f.spillMin {
@@ -283,12 +283,12 @@ func (f *Filter) spill(id, w0, w1, now uint64) {
 	}
 	sat := w0&satBit != 0 && hot(w1) || v.hot && v.sat != satNone
 	if !f.cms {
-		f.folded.Add(1)
+		sc.folded.Add(1)
 		f.ghostTable().add(id, m, last, sat, now)
 		return
 	}
 	sk := f.overflow()
-	f.folded.Add(1)
+	sc.folded.Add(1)
 	e := v.e
 	top := uint64(e+1) * f.unit
 	for j := range nBuckets {

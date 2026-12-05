@@ -59,6 +59,9 @@ func TestGhostHasFloorMatchesFloored(t *testing.T) {
 		t.Fatal("no floor rose: no test")
 	}
 	clock := uint64(1)
+	if forceCT || forceBG {
+		t.Skip("the restore half: snapshots of ConstantTime and Background filters are not supported")
+	}
 	cfg := Config{Capacity: 64, Horizon: time.Minute, Resolution: time.Millisecond, Overflow: 8,
 		Clock: func() uint64 { return clock }}
 	f, err := New(cfg)

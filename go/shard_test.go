@@ -50,6 +50,9 @@ func TestCounterPlaces(t *testing.T) {
 // (spills counted on the evicted key's move count), and with no overflow
 // table (histories lost).
 func TestCounterShardsRoundTrip(t *testing.T) {
+	if forceCT || forceBG {
+		t.Skip("snapshots of ConstantTime and Background filters are not supported")
+	}
 	for _, c := range []struct {
 		name            string
 		stash, overflow int

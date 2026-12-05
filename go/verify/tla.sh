@@ -2,7 +2,8 @@
 # Model checks of the slot protocol (verify/tla/*.tla) with TLC.
 #
 #   verify/tla.sh [model...]   WaitRoom, RegisterEpoch, SlotUnit, Relocate, RoomWays, SlotHold,
-#                              TagStripe, BumpABA, HotEntry, StashSet
+#                              TagStripe, BumpABA, HotEntry, StashSet,
+#                              StashScan
 #                              (default: all): the protocol as committed at
 #                              a few sizes, then each guard undone (each
 #                              must break an invariant)
@@ -258,8 +259,24 @@ stashset() {
 	done
 }
 
+# StashScan (lab/tp S2, M2): a recall's pass over a stash set without its
+# lock answers absent only for a set that held no live entry of the key at a
+# moment inside the pass, whatever order a writer stores an entry's words in,
+# while the key's own history arrives only under the key's claim stripe,
+# which the recall holds. A put of it without the stripe (foreign) breaks
+# that: into a free way the pass has read, then a spill of the old entry from
+# one it has not; so does a writer moving entries between ways (move).
+stashscan() {
+	local o='Others = {"X"}' w
+	for w in 2 3; do
+		run ok StashScan "scan, W = $w: absent held" AbsentWasTrue "W = $w" 'H = 1' 'Tmax = 3' "$o" 'Variant = "scan"'
+		run violation StashScan "foreign, W = $w: K put without its stripe" AbsentWasTrue "W = $w" 'H = 1' 'Tmax = 3' "$o" 'Variant = "foreign"'
+		run violation StashScan "move, W = $w: a writer moving entries" AbsentWasTrue "W = $w" 'H = 1' 'Tmax = 3' "$o" 'Variant = "move"'
+	done
+}
+
 models=("$@")
-[ ${#models[@]} -gt 0 ] || models=(WaitRoom RegisterEpoch SlotUnit Relocate RoomWays SlotHold TagStripe BumpABA HotEntry StashSet)
+[ ${#models[@]} -gt 0 ] || models=(WaitRoom RegisterEpoch SlotUnit Relocate RoomWays SlotHold TagStripe BumpABA HotEntry StashSet StashScan)
 for m in "${models[@]}"; do
 	case $m in
 	WaitRoom) waitroom ;;
@@ -272,6 +289,7 @@ for m in "${models[@]}"; do
 	BumpABA) bumpaba ;;
 	HotEntry) hotentry ;;
 	StashSet) stashset ;;
+	StashScan) stashscan ;;
 	*) echo "unknown model $m"; bad=1 ;;
 	esac
 done

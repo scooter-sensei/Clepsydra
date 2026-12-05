@@ -152,7 +152,7 @@ func (f *Filter) placeRoomKey(p *stashTable, e stashEntry) {
 			return false
 		}
 		c0, c1 := c.w0, c.w1
-		c.w1 = busy
+		atomic.StoreUint64(&c.w1, busy)
 		mu.Unlock()
 		if testHookPlacing != nil {
 			testHookPlacing()
@@ -163,7 +163,7 @@ func (f *Filter) placeRoomKey(p *stashTable, e stashEntry) {
 		if ok {
 			f.stashWrite(p, c, stashEntry{})
 		} else {
-			c.w1 = c1
+			atomic.StoreUint64(&c.w1, c1)
 		}
 		mu.Unlock()
 		m.done.Add(1)
@@ -320,6 +320,9 @@ func (f *Filter) stashPutAs(id, w0, w1, now uint64, wait bool) {
 		w0 |= deferMark
 	}
 	f.allocStash()
+	if testHookStashArrive != nil {
+		testHookStashArrive(f, id)
+	}
 	set, mu := f.stashSet(id)
 	mu.Lock()
 	way, least, full := -1, uint64(1<<64-1), true // full: every way holds another live history
@@ -398,6 +401,9 @@ func (f *Filter) stashWait(id, w0, w1, now uint64) bool {
 	if p == nil {
 		return false
 	}
+	if testHookStashArrive != nil {
+		testHookStashArrive(f, id)
+	}
 	set, mu := p.set(id)
 	mu.Lock()
 	defer mu.Unlock()
@@ -433,8 +439,41 @@ func (f *Filter) stashWrite(p *stashTable, e *stashEntry, ne stashEntry) {
 			w.Or(1 << (set % 64))
 		}
 	}
-	*e = ne
+	p.store(e, ne)
 }
+
+// store writes entry e (its set's lock held) word by word, each word an
+// atomic store, for stashLive's loads without the lock.
+func (p *stashTable) store(e *stashEntry, ne stashEntry) {
+	atomic.StoreUint64(&e.id, ne.id)
+	atomic.StoreUint64(&e.w0, ne.w0)
+	atomic.StoreUint64(&e.w1, ne.w1)
+}
+
+// stashLive: set may hold a live entry of id at now, by a pass over its ways
+// without its lock (an atomic load of each way's identity, and of its last
+// touch where the identity is id's). A false answer held at some moment of
+// the pass, so tableGet answers absent on it without the lock: no writer
+// moves an entry between ways, a spill sends a history to the overflow table
+// before its way is overwritten, and outside ConstantTime an entry of id
+// arrives only under id's claim stripe, which every recall holds (StashScan.tla,
+// whose "foreign" put without the stripe breaks it; TestStashArrivalsHoldStripe).
+// A true answer is checked again under the lock.
+func (f *Filter) stashLive(set []stashEntry, id, now uint64) bool {
+	for i := range set {
+		e := &set[i]
+		if atomic.LoadUint64(&e.id) == id && age(now, atomic.LoadUint64(&e.w0)&tsMask) <= f.horizon {
+			return true
+		}
+	}
+	return false
+}
+
+// testHookStashArrive, if set, runs as a history of identity id arrives in
+// the stash or the wait room (stashPutAs, stashWait): the tests' check that
+// every arrival outside ConstantTime holds id's claim stripe, as the
+// lock-free recall (stashLive) needs.
+var testHookStashArrive func(f *Filter, id uint64)
 
 // stashGet returns the live stash entry for id; take also removes it.
 func (f *Filter) stashGet(id, now uint64, take bool) (w0, w1 uint64, ok bool) {
@@ -447,6 +486,12 @@ func (f *Filter) tableGet(p *stashTable, id, now uint64, take bool) (w0, w1 uint
 		return 0, 0, false
 	}
 	set, mu := p.set(id)
+	// Outside ConstantTime a set with no live entry of id (nearly every first
+	// touch's under a flood) answers without its lock (stashLive); ConstantTime
+	// reads under it, its loads the same whatever the key.
+	if !f.ct && !f.stashLive(set, id, now) {
+		return 0, 0, false
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	for i := range set {

@@ -72,7 +72,7 @@ type ghost struct {
 // newGhost sizes the table to bytes (rounded down to whole buckets).
 func newGhost(bytes, horizon uint64, choices, sub int) *ghost {
 	nb := max(1, bytes/(ghWords*8))
-	w := alignedWords(int(nb * ghWords))
+	w := hugeWords(int(nb * ghWords))
 	prefault(w)
 	return &ghost{
 		words:    w,

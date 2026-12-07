@@ -80,4 +80,87 @@ Committed before any stage's reading.
 
 ## Readings
 
-(none yet)
+The stages as read, each stacked on the one before (`lab/tp-s0`, `lab/tp-s1`, `lab/tp-s2`; binaries
+`tfdrip,tfregrow`, `CGO_ENABLED=0`). Their code is on those local branches, not on this one: kept means it
+stays on the stack for the next stage's reading, not that it is adopted.
+
+- **S0** (c9f221c): huge pages for the table, the overflow table, the hot entries and the stash, on fresh and
+  reused heap memory and to the last partial huge page (M8: c5dec17, d1b5af0, 2651818); the hot path's small
+  calls inlined without a profile (M9: 08eab75); and ConstantTime's tracked Count pad spun out from where its
+  estimate's work is timed (c9f221c), which M8's faster Count made visible.
+- **S1** (9704568): the eviction path's counters on lines it already writes, 1,024 stash stripes, the stash gate
+  raised per eighth of a horizon (M4: bad0a11); the overflow table's slice code decoded once a pass, its written
+  fields off its read line, a floor flag (M3: d49adc3); a busy victim stripe takes an equal-mass candidate, then
+  a short spin, before restarting (T1: e273c98); the victim scan skips a candidate that can't be the lightest
+  (M7: a1534a0).
+- **S2** (417b37a): a recall that finds nothing takes no stash lock outside ConstantTime (M2: a1f5b47,
+  `StashScan.tla`); a first touch releases its own stripe once its key is in, before the victim's history goes
+  to the stash (M5: 14dacc3, `EarlyRelease.tla`).
+
+### Gates
+
+Every stage passes G1-G8 on these tips:
+
+- **G1-G3.** Answers are byte-equal to G0's in all three builds. S1 and S2 differ only in `tpsnap`'s snapshot
+  word, with its answers the same.
+- **G4.** `Bytes()` (3,764,736 at capacity 200,000) and `MaxTick` are unchanged. The bytes outside `Bytes()`:
+  - S1 takes a Filter from 31,680 B to 164,864 B: 1,024 stash and room stripes of 64 B, plus padded counter lines.
+  - The ghost header goes from 104 to 288 B, and moveCount from 24 to 64 B.
+  - M8 allocates 4 MB more address space for each table of 1 MB or more (two huge pages of slack). Outside the
+    advised range, that slack is written only when the runtime zeroes a reused span. Resident peak on heavy16x:
+    322 MB for S0, 321 MB for the base.
+  - Huge pages as read: every advised region is on huge pages, the same in every run (S0's flood processes:
+    10 MB on heavy1x and heavy16x, 6 MB on light16x). `thp_fault_fallback` stayed 0 before and after every set.
+- **G5.** `short` (5) and `shortd` (2) pass for every stage. On S2, `full` passes except `race-full`, which fails
+  exactly G0's known `tfdrip` failures with no data race; `fulld` passes.
+- **G6.**
+  - S1: `TagStripe` and `Relocate`, 25 configurations, each as wanted.
+  - S2: those two plus `StashSet`, `StashScan` and `EarlyRelease`, 42 configurations, each as wanted.
+- **G7.** Benchmark medians are 0.90-1.01 of the base's. Target 8 (`tfdrip,tfregrow`, Batch) is 89.2 ns for S0,
+  92.7 ns for S1 and 90.1 ns for S2, against 96 ns. `tail` passes.
+- **G8.** Target 13's row (Touch at the fixed 1 µs pad), over 9 runs for the base and 12 for each stage:
+  - Base 50.2-50.6%; S0 50.3-51.1%; S1 50.3-50.6%; S2 50.5-50.9%. All are at most 52%.
+  - AutoPad Count: base 50.7-51.6%; S0 50.7-51.4%; S1 50.8-51.2%; S2 50.8-51.5%. No run is over 52%.
+
+### Against the last kept stage (12 pairs a flood, t12)
+
+Median (min-max, pairs at or above 1.00):
+
+| flood | S0 / base | S1 / S0 | S2 / S1 |
+|---|---|---|---|
+| heavy1x | 0.9959 (0.5201-1.0717, 6) | 1.0347 (0.9400-1.0937, 8) | 1.0162 (0.9146-1.0915, 8) |
+| heavy2x | 1.0077 (0.4495-1.1210, 7) | 1.0161 (0.9656-1.1015, 7) | 1.0444 (1.0007-1.0933, 12) |
+| heavy4x | 1.0156 (0.6335-1.1807, 10) | 1.0204 (0.9730-1.0388, 11) | 1.0514 (1.0317-1.1012, 12) |
+| heavy8x | 1.0278 (0.9986-1.0512, 11) | 1.0452 (1.0251-1.0777, 12) | 1.0554 (1.0350-1.0792, 12) |
+| heavy16x | 1.0217 (0.9999-1.0397, 11) | 1.0587 (1.0504-1.0696, 12) | 1.0514 (1.0396-1.0646, 12) |
+| light16x | 1.0130 (0.9980-1.1541, 11) | 1.1378 (1.1200-1.2921, 12) | 1.0129 (0.9920-1.0354, 11) |
+| **G** | **1.0136** | **1.0514** | **1.0385** |
+| verdict | kept | kept | kept |
+
+Each G is at or above 1.0095, and no median is below its flood's floor (`lab/tp/verdict.sh <readings file>`
+applies the rule to a file: 12 pairs on each flood, then G and the floors; `verdict_test.sh` checks it on the
+A/A). The three Gs multiply to 1.107; that product is not a reading.
+
+### Against the map (12 pairs a flood, t12)
+
+| flood | S0 / map | S1 / map | S2 / map (the bar) | S2 short of 1.00 by |
+|---|---|---|---|---|
+| heavy1x | 0.6855 (0.6337-0.8315) | 0.6871 (0.6454-0.8213) | 0.7113 (0.6767-0.7651) | x1.41 |
+| heavy2x | 0.5422 (0.4984-0.5976) | 0.5453 (0.5069-0.6062) | 0.5554 (0.5148-0.5974) | x1.80 |
+| heavy4x | 0.4859 (0.4453-0.5412) | 0.4893 (0.4706-0.5499) | 0.5148 (0.4835-0.5760) | x1.94 |
+| heavy8x | 0.5024 (0.4211-0.5967) | 0.5284 (0.4587-0.6347) | 0.5560 (0.4757-0.6306) | x1.80 |
+| heavy16x | 0.5034 (0.4125-0.6474) | 0.5673 (0.4653-0.6842) | 0.5595 (0.5268-0.5979) | x1.79 |
+| light16x | 0.7005 (0.6077-1.0136) | 0.8228 (0.7591-0.9010) | 0.8479 (0.7435-0.9232) | x1.18 |
+| **G** | **0.5635** | **0.5969** | **0.6141** | |
+
+The bar is not met on any flood. On the last kept stack (S2), none of the 72 pairs reaches 1.00; S0 had one
+pair, on light16x. Each stage's map set ran in its own minutes, so its column is read against the map, not
+against the next column.
+
+### One thread (S2 against the map, 3 pairs a flood, reported)
+
+| flood | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x | G |
+|---|---|---|---|---|---|---|---|
+| S2 / map, t1 | 0.4295 | 0.3265 | 0.2936 | 0.2760 | 0.2764 | 0.3772 | 0.3253 |
+
+Ranges: 0.3908-0.4331, 0.3174-0.3320, 0.2877-0.2964, 0.2701-0.2781, 0.2668-0.2775 and 0.3768-0.3812.

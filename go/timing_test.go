@@ -80,7 +80,7 @@ func TestCTPadEndIsDithered(t *testing.T) {
 	const n = 20_000
 	ds := make([]float64, n)
 	for i := range ds {
-		t0, pad := f.ctBegin(opTouch, 1)
+		t0, _, pad := f.ctBegin(opTouch, 1)
 		f.ctEnd(opTouch, 0, t0, t0, pad)
 		ds[i] = float64(time.Since(t0).Nanoseconds())
 	}

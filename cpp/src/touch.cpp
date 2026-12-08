@@ -9,8 +9,7 @@ Result Core::count(u64 h, u64 window, u64 now, i64 i0) {
   Clock::time_point t0, s;
   Duration p{0};
   if (ct) {
-    std::tie(t0, p) = ctBegin(opCount, now);
-    s = Clock::now();
+    std::tie(t0, s, p) = ctBegin(opCount, now);
   }
   Found f = read(h, now, i0);
   Result r;

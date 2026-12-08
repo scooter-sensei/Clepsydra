@@ -21,6 +21,7 @@ mod buzz_test;
 #[cfg(target_arch = "x86_64")]
 mod cas2_test;
 mod conformance_test;
+mod ct_pad_test;
 mod ctwait_test;
 mod filter_test;
 mod ghost_test;

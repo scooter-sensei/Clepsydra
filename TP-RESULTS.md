@@ -157,6 +157,25 @@ The bar is not met on any flood. On the last kept stack (S2), none of the 72 pai
 pair, on light16x. Each stage's map set ran in its own minutes, so its column is read against the map, not
 against the next column.
 
+### The last kept stack against the base (12 pairs a flood, t12, reported)
+
+S2 read directly against the base (`lab/tp/readings/s2-base.txt`), not judged: median (min-max, pairs at or
+above 1.00).
+
+| flood | S2 / base |
+|---|---|
+| heavy1x | 1.0764 (0.8570-1.7651, 11) |
+| heavy2x | 1.0974 (0.9972-1.4974, 11) |
+| heavy4x | 1.1426 (0.8116-2.0820, 10) |
+| heavy8x | 1.1337 (0.9147-1.1970, 11) |
+| heavy16x | 1.1521 (1.1047-1.1707, 12) |
+| light16x | 1.1725 (1.0876-1.3261, 12) |
+| **G** | **1.1286** |
+
+G's 95% range over this set's pairs is 1.1135-1.1518 (10,000 resamples per flood, seed 1); it does not cover
+the drift between sets. The set began 45 s after the guest's boot, and heavy1x's first five pairs ran slow on
+both sides; its last seven alone read 1.07.
+
 ### One thread (S2 against the map, 3 pairs a flood, reported)
 
 | flood | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x | G |

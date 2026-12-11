@@ -393,6 +393,7 @@ struct Hooks {
     reset(testHookPlacing);
     reset(testHookSweeping);
     reset(testHookGhostRead);
+    reset(testHookGhostReading);
     reset(testHookGhostAdding);
     reset(testHookGhostFloor);
     reset(testHookPicked);

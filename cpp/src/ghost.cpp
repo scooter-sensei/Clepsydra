@@ -145,7 +145,8 @@ void Ghost::add(u64 id, u64 n, u64 last, bool isSat, u64 now) {
     }
     if (epoch.load() != ep) continue;
     // Full: the lightest history leaves (the newcomer if it is the lightest)
-    // and its bucket's floor rises to cover it. The floor goes up first.
+    // and its bucket's floor rises to cover it. The floor goes up first, and
+    // a read loads it last, so no reader sees the history in neither place.
     if (n <= vc) {
       // The newcomer may go to either bucket's floor: the one already higher.
       int fb = 0;
@@ -218,6 +219,12 @@ void Ghost::advance(u64 ns) {
 // estimate is id's dropped events within window: matching entries count in
 // Count and Upper, the floors in Upper only. The lines are decoded against
 // the epoch they were loaded under (claims A34).
+//
+// Each line's word 0, which holds the floors, is loaded last. An add that
+// pushes a history out of a full bucket raises the floor over it, then
+// overwrites its entry: a read that finds the entry overwritten loads the
+// floor after that, raised. Loaded first, the floor could be the old one and
+// the entry gone, and Upper read below the truth (TestGhostReadAcrossFloor).
 std::pair<Result, bool> Ghost::estimate(u64 id, u64 window, u64 now) const {
   std::array<i64, 2> bases{};
   int nbk = 0;
@@ -230,11 +237,15 @@ std::pair<Result, bool> Ghost::estimate(u64 id, u64 window, u64 now) const {
     if (ep == 0 || now > until.load()) return {Result{}, false};
     bool empty = true;
     for (int bi = 0; bi < nbk; bi++) {
-      for (int i = 0; i < ghWords; i++) {
+      for (int i = 1; i < ghWords; i++) {
         u64 w = words[static_cast<std::size_t>(bases[bi] + i)].load();
         line[bi][i] = w;
         if (w != 0) empty = false;
       }
+      if (testHookGhostReading) testHookGhostReading();
+      u64 w = words[static_cast<std::size_t>(bases[bi])].load();  // the floors' word last
+      line[bi][0] = w;
+      if (w != 0) empty = false;
     }
     if (empty) return {Result{}, false};
     if (testHookGhostRead) testHookGhostRead();

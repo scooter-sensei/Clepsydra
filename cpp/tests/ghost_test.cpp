@@ -1,6 +1,9 @@
-// go/ghost_test.go: the overflow table's epochs and layout.
+// go/ghost_test.go, go/floorrace_test.go: the overflow table's epochs, floors
+// and layout.
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -196,6 +199,116 @@ TEST(TestGhostReadAcrossEpoch) {
     if (auto [r2, ok2] = g.estimate(2, horizon, now); !ok2 || r2.Count != 5)
       ERRORF("choices %d: history 2, live, reads %+v", choices, r2);
   }
+}
+
+// TestGhostReadAcrossFloor: a read has loaded part of a bucket when an add
+// pushes the read key's history out of it. The add raises the bucket's floor
+// over the history, then overwrites its entry, and the read must find the
+// history in one of the two: Upper must not read below its count. A read that
+// loads the floors' word first finds it in neither: no floor yet, and then no
+// entry any more.
+//
+// The history takes each place of its one or two buckets in turn, and the add
+// runs inside the load of each bucket in turn.
+TEST(TestGhostReadAcrossFloor) {
+  Hooks hooks;
+  const u64 horizon = 60'000, now = 1'000, n = 5;
+  for (int choices : {1, 2}) {
+    const int places = choices * (ghEntries - 1);
+    int low = 0, reads = 0;
+    for (int place = 0; place < places; place++) {
+      for (int during = 0; during < choices; during++) {
+        Ghost g(static_cast<u64>(choices) * ghWords * 8, horizon, choices, ghSubMax);
+        // next is a history with every bucket of the table to choose from and
+        // a fingerprint of its own: none merges into another's entry.
+        u64 id = 0;
+        std::set<u64> fps;
+        auto next = [&] {
+          for (;;) {
+            std::array<i64, 2> bases{};
+            int nb = 0;
+            u64 fp = 0;
+            g.slot(++id, bases, nb, fp);
+            if (nb == choices && fps.insert(fp).second) return id;
+          }
+        };
+        u64 key = 0;
+        for (int i = 0; i < places; i++) {
+          if (i == place) {
+            key = next();
+            g.add(key, n, now, false, now);
+          } else {
+            g.add(next(), 20, now, false, now);
+          }
+        }
+        const u64 heavy = next();
+        if (Result r = g.estimate(key, horizon, now).first;
+            r.Count != static_cast<i64>(n) || r.Upper != static_cast<i64>(n) || g.floored.load() != 0)
+          FATALF("choices %d, place %d: the history reads %+v (%d floored) before the add, want %d events", choices,
+                 place, r, g.floored.load(), n);
+        int loads = 0;
+        testHookGhostReading = [&] {
+          if (loads++ == during) g.add(heavy, 25, now, false, now);
+        };
+        Result r = g.estimate(key, horizon, now).first;
+        testHookGhostReading = nullptr;
+        if (loads != choices)
+          FATALF("choices %d: the hook ran %d times in a read of %d buckets", choices, loads, choices);
+        reads++;
+        if (r.Upper < static_cast<i64>(n)) low++;
+        // The add pushed out this history, the lightest, and no other.
+        if (r = g.estimate(key, horizon, now).first; r.Count != 0 || r.Upper != static_cast<i64>(n))
+          FATALF("choices %d, place %d: the history reads %+v after the add, want a floor of %d alone", choices, place,
+                 r, n);
+      }
+    }
+    if (low > 0)
+      ERRORF("choices %d: %d of %d reads found the history in neither its entry nor the floor", choices, low, reads);
+  }
+}
+
+// TestGhostFloorRace (floorrace_test.go): TestGhostReadAcrossFloor's
+// interleaving, waited for instead of made to happen, with no hook. One full
+// bucket's lightest history is pushed out to a floor by a heavier newcomer
+// while another thread reads it, over and over: no read may find it in
+// neither place.
+TEST(TestGhostFloorRace) {
+  const auto budget = std::chrono::milliseconds(check::short_() ? 250 : 1000);
+  const u64 horizon = 60'000, now = 1'000, n = 5;
+  i64 rounds = 0, reads = 0, low = 0;
+  for (const auto start = std::chrono::steady_clock::now(); std::chrono::steady_clock::now() - start < budget;) {
+    rounds++;
+    Ghost g(ghWords * 8, horizon, 1, ghSubMax);
+    u64 id = static_cast<u64>(rounds) << 32;
+    std::set<u64> fps;
+    auto next = [&] {  // a history with a fingerprint of its own
+      for (;;) {
+        std::array<i64, 2> bases{};
+        int nb = 0;
+        u64 fp = 0;
+        g.slot(++id, bases, nb, fp);
+        if (fps.insert(fp).second) return id;
+      }
+    };
+    for (int i = 0; i < ghEntries - 2; i++) g.add(next(), 20, now, false, now);
+    const u64 key = next(), heavy = next();
+    g.add(key, n, now, false, now);  // the last free place, in the bucket's last word
+    std::atomic<bool> done{false};
+    std::thread adder([&] {
+      g.add(heavy, 25, now, false, now);
+      done.store(true);
+    });
+    while (!done.load()) {
+      Result r = g.estimate(key, horizon, now).first;
+      reads++;
+      if (r.Upper < static_cast<i64>(n)) low++;
+    }
+    adder.join();
+    if (Result r = g.estimate(key, horizon, now).first; r.Count != 0 || r.Upper != static_cast<i64>(n))
+      FATALF("round %d: the history reads %+v after the add, want a floor of %d alone", rounds, r, n);
+  }
+  LOGF("%d rounds, %d reads until the add returned", rounds, reads);
+  if (low > 0) FATALF("%d reads found the history in neither its entry nor the floor", low);
 }
 
 // TestGhostScanLayout: estimate's scan decodes three entries per word, so the

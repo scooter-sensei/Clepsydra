@@ -280,7 +280,8 @@ impl Ghost {
             }
             // Full: the lightest history leaves (the newcomer if it is the
             // lightest) and its bucket's floor rises to cover it. The floor
-            // goes up first, so no reader sees the history in neither place.
+            // goes up first, and a read loads it last, so no reader sees the
+            // history in neither place.
             if n <= vc {
                 // The newcomer may go to either bucket's floor: the one
                 // already higher, so a clean bucket stays clean.
@@ -375,6 +376,13 @@ impl Ghost {
     /// the old one, an entry written for the new epoch decodes as four slices
     /// older, dead (TestGhostReadAcrossEpoch). An add moves the epoch at most
     /// once per slice, so a read loads again at most once per slice.
+    ///
+    /// Each line's word 0, which holds the floors, is loaded last. An add
+    /// that pushes a history out of a full bucket raises the floor over it,
+    /// then overwrites its entry: a read that finds the entry overwritten
+    /// loads the floor after that, raised. Loaded first, the floor could be
+    /// the old one and the entry gone, and Upper read below the truth
+    /// (TestGhostReadAcrossFloor).
     pub(crate) fn estimate(&self, id: u64, window: u64, now: u64) -> (Result, bool) {
         let (bases, nb, fp) = self.slot(id);
         let mut line = [[0u64; GH_WORDS]; 2];
@@ -387,12 +395,18 @@ impl Ghost {
             let mut empty = true;
             for bi in 0..nb {
                 let base = bases[bi];
-                for i in 0..GH_WORDS {
+                for i in 1..GH_WORDS {
                     let w = ld(&self.words[base + i]);
                     line[bi][i] = w;
                     if w != 0 {
                         empty = false;
                     }
+                }
+                hooks::GHOST_READING.run(());
+                let w = ld(&self.words[base]); // the floors' word last
+                line[bi][0] = w;
+                if w != 0 {
+                    empty = false;
                 }
             }
             // Both buckets empty: nothing to decode against the wrong epoch,

@@ -246,7 +246,8 @@ outer:
 		}
 		// Full: the lightest history leaves (the newcomer if it is the
 		// lightest) and its bucket's floor rises to cover it. The floor goes
-		// up first, so no reader sees the history in neither place.
+		// up first, and a read loads it last, so no reader sees the history
+		// in neither place.
 		if n <= vc {
 			// The newcomer may go to either bucket's floor: the one already
 			// higher, so a clean bucket stays clean.
@@ -329,13 +330,15 @@ func (g *ghost) advance(ns uint64) {
 }
 
 // Test hooks, if set: testHookGhostRead runs after estimate loads its
-// buckets, before it checks the epoch again; testHookGhostAdding after an
-// add's pass loads the epoch, before it scans its buckets; testHookGhostFloor
-// after a floor raise loads the epoch, before it loads the floor. The last
-// two open the window an epoch move must not slip into: what the pass loads
-// next it decodes against an epoch that may no longer be current
+// buckets, before it checks the epoch again; testHookGhostReading after it
+// loads a bucket's other words, before word 0, which holds the floors
+// (TestGhostReadAcrossFloor); testHookGhostAdding after an add's pass loads
+// the epoch, before it scans its buckets; testHookGhostFloor after a floor
+// raise loads the epoch, before it loads the floor. The last two open the
+// window an epoch move must not slip into: what the pass loads next it
+// decodes against an epoch that may no longer be current
 // (TestGhostAddAcrossEpoch, TestGhostFloorAcrossEpoch, TestGhostEpochRace).
-var testHookGhostRead, testHookGhostAdding, testHookGhostFloor func()
+var testHookGhostRead, testHookGhostReading, testHookGhostAdding, testHookGhostFloor func()
 
 // estimate is id's dropped events within window: matching entries count in
 // Count and Upper, the floors in Upper only. It loads both candidate lines
@@ -349,6 +352,12 @@ var testHookGhostRead, testHookGhostAdding, testHookGhostFloor func()
 // written for the new epoch decodes as four slices older, dead
 // (TestGhostReadAcrossEpoch). An add moves the epoch at most once per slice,
 // so a read loads again at most once per slice.
+//
+// Each line's word 0, which holds the floors, is loaded last. An add that
+// pushes a history out of a full bucket raises the floor over it, then
+// overwrites its entry: a read that finds the entry overwritten loads the
+// floor after that, raised. Loaded first, the floor could be the old one and
+// the entry gone, and Upper read below the truth (TestGhostReadAcrossFloor).
 func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 	bases, nb, fp := g.slot(id)
 	var line [2][ghWords]uint64
@@ -360,12 +369,20 @@ func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 		}
 		empty := true
 		for bi, base := range bases[:nb] {
-			for i := range line[bi] {
+			for i := 1; i < ghWords; i++ {
 				w := atomic.LoadUint64(&g.words[base+i])
 				line[bi][i] = w
 				if w != 0 {
 					empty = false
 				}
+			}
+			if testHookGhostReading != nil {
+				testHookGhostReading()
+			}
+			w := atomic.LoadUint64(&g.words[base]) // the floors' word last
+			line[bi][0] = w
+			if w != 0 {
+				empty = false
 			}
 		}
 		// Both buckets empty: nothing to decode against the wrong epoch, so

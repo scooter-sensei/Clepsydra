@@ -225,6 +225,77 @@ func TestGhostReadAcrossEpoch(t *testing.T) {
 	}
 }
 
+// TestGhostReadAcrossFloor: a read has loaded part of a bucket when an add
+// pushes the read key's history out of it. The add raises the bucket's floor
+// over the history, then overwrites its entry, and the read must find the
+// history in one of the two: Upper must not read below its count. A read that
+// loads the floors' word first finds it in neither: no floor yet, and then no
+// entry any more.
+//
+// The history takes each place of its one or two buckets in turn, and the add
+// runs inside the load of each bucket in turn.
+func TestGhostReadAcrossFloor(t *testing.T) {
+	t.Cleanup(func() { testHookGhostReading = nil })
+	const horizon, now, n = 60_000, 1_000, 5
+	for _, choices := range []int{1, 2} {
+		places := choices * (ghEntries - 1)
+		low, reads := 0, 0
+		for place := range places {
+			for during := range choices {
+				g := newGhost(uint64(choices)*ghWords*8, horizon, choices, ghSubMax)
+				// next is a history with every bucket of the table to choose from
+				// and a fingerprint of its own: none merges into another's entry.
+				var id uint64
+				fps := map[uint64]bool{}
+				next := func() uint64 {
+					for {
+						id++
+						if _, nb, fp := g.slot(id); nb == choices && !fps[fp] {
+							fps[fp] = true
+							return id
+						}
+					}
+				}
+				var key uint64
+				for i := range places {
+					if i == place {
+						key = next()
+						g.add(key, n, now, false, now)
+					} else {
+						g.add(next(), 20, now, false, now)
+					}
+				}
+				heavy := next()
+				if r, _ := g.estimate(key, horizon, now); r.Count != n || r.Upper != n || g.floored.Load() != 0 {
+					t.Fatalf("choices %d, place %d: the history reads %+v (%d floored) before the add, want %d events", choices, place, r, g.floored.Load(), n)
+				}
+				loads := 0
+				testHookGhostReading = func() {
+					if loads == during {
+						g.add(heavy, 25, now, false, now)
+					}
+					loads++
+				}
+				r, _ := g.estimate(key, horizon, now)
+				testHookGhostReading = nil
+				if loads != choices {
+					t.Fatalf("choices %d: the hook ran %d times in a read of %d buckets", choices, loads, choices)
+				}
+				if reads++; r.Upper < n {
+					low++
+				}
+				// The add pushed out this history, the lightest, and no other.
+				if r, _ := g.estimate(key, horizon, now); r.Count != 0 || r.Upper != n {
+					t.Fatalf("choices %d, place %d: the history reads %+v after the add, want a floor of %d alone", choices, place, r, n)
+				}
+			}
+		}
+		if low > 0 {
+			t.Errorf("choices %d: %d of %d reads found the history in neither its entry nor the floor", choices, low, reads)
+		}
+	}
+}
+
 // TestGhostScanLayout: estimate's scan decodes three entries per word
 // (entries 1 and 2 beside the floors in word 0, three in each of words
 // 1-7), so the layout must keep three entries of ghEntryBits to a word.

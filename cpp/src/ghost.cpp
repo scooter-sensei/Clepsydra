@@ -81,6 +81,8 @@ void Ghost::add(u64 id, u64 n, u64 last, bool isSat, u64 now) {
   int nbk = 0;
   u64 fp = 0;
   slot(id, bases, nbk, fp);
+  // counted: an earlier pass counted, in floored, the history this add pushes out.
+  bool counted = false;
   for (;;) {  // Go: outer
     // A write is committed only if ep is still the epoch.
     u64 ep = epoch.load();
@@ -151,7 +153,7 @@ void Ghost::add(u64 id, u64 n, u64 last, bool isSat, u64 now) {
       // The newcomer may go to either bucket's floor: the one already higher.
       int fb = 0;
       if (nbk > 1 && floorOf(bases[1], fp, ep, now) > floorOf(bases[0], fp, ep, now)) fb = 1;
-      raiseFloor(bases[fb], fp, n, sl, now);
+      raiseFloor(bases[fb], fp, n, sl, now, counted);
       return;
     }
     unsigned sh = 0;
@@ -159,15 +161,20 @@ void Ghost::add(u64 id, u64 n, u64 last, bool isSat, u64 now) {
     u64 old = w->load();
     u64 e = (old >> sh) & ghEntryMask;
     if (ghCnt(e) != vc || ghFP(e) == fp) continue;
-    raiseFloor(bases[vb], ghFP(e), vc, real(e, ep), now);
+    raiseFloor(bases[vb], ghFP(e), vc, real(e, ep), now, counted);
+    counted = true;
     if (epoch.load() == ep && cas(*w, old, (old & ~(ghEntryMask << sh)) | (ghEntry(fp, n, sl) << sh))) return;
   }
 }
 
 // raiseFloor lifts the bucket's floor covering fingerprint fp to at least n
-// events, live until slice sl's events expire.
-void Ghost::raiseFloor(i64 base, u64 fp, u64 n, u64 sl, u64 now) {
-  floored.fetch_add(1);
+// events, live until slice sl's events expire. It counts in floored the
+// history that leaves to it, unless an earlier pass of the same add did
+// (counted): an add pushes out one history, but a pass that raises a floor is
+// repeated if the entry's word changed under it, as word 0, which holds the
+// floors too, does whenever the raise writes (TestGhostFlooredOnce).
+void Ghost::raiseFloor(i64 base, u64 fp, u64 n, u64 sl, u64 now, bool counted) {
+  if (!counted) floored.fetch_add(1);  // before the floor is written: see estimate
   AU64& w = words[static_cast<std::size_t>(base)];
   unsigned sh = floorShift(fp);
   for (;;) {

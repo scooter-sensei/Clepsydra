@@ -1,9 +1,12 @@
-// go/ghost_test.go, go/floorrace_test.go: the overflow table's epochs, floors
-// and layout.
+// go/ghost_test.go, go/floorrace_test.go, go/floored_test.go: the overflow
+// table's epochs, floors and layout.
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <set>
+#include <sstream>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -142,10 +145,10 @@ TEST(TestGhostFloorAcrossEpoch) {
   testHookGhostFloor = [&] {
     if (fired) return;
     fired = true;
-    g.advance(11);                       // slice 11: the epoch moves on
-    g.raiseFloor(0, 2, 20, 11, 55'000);  // a history of 20 events leaves to the floor
+    g.advance(11);                              // slice 11: the epoch moves on
+    g.raiseFloor(0, 2, 20, 11, 55'000, false);  // a history of 20 events leaves to the floor
   };
-  g.raiseFloor(0, 3, 4, 10, 54'999);  // a history of 4 events, slice 10, the epoch loaded before the move
+  g.raiseFloor(0, 3, 4, 10, 54'999, false);  // a history of 4 events, slice 10, the epoch loaded before the move
   testHookGhostFloor = nullptr;
   if (!fired) FATALF("the hook didn't run: the raise's window is gone");
   for (u64 id : {u64{1}, u64{99}}) {
@@ -309,6 +312,135 @@ TEST(TestGhostFloorRace) {
   }
   LOGF("%d rounds, %d reads until the add returned", rounds, reads);
   if (low > 0) FATALF("%d reads found the history in neither its entry nor the floor", low);
+}
+
+namespace {
+// flooredHistories returns n histories, each with every bucket of a table of
+// choices buckets to choose from and a fingerprint of its own, so that none
+// merges into another's entry.
+std::vector<u64> flooredHistories(int choices, int n) {
+  Ghost g(static_cast<u64>(choices) * ghWords * 8, 60'000, choices, ghSubMax);
+  std::set<u64> fps;
+  std::vector<u64> ids;
+  for (u64 id = 1; ids.size() < static_cast<std::size_t>(n); id++) {
+    std::array<i64, 2> bases{};
+    int nb = 0;
+    u64 fp = 0;
+    g.slot(id, bases, nb, fp);
+    if (nb == choices && fps.insert(fp).second) ids.push_back(id);
+  }
+  return ids;
+}
+}  // namespace
+
+// TestGhostFlooredOnce (floored_test.go): Floored counts a history that
+// leaves for a floor once, whatever place it leaves and however many passes
+// its add takes. The add loads the history's word, raises the bucket's floor,
+// which is in the bucket's word 0, then swaps the word: a history in word 0
+// fails that swap (its word changed under it), and so does any history whose
+// word another add changes meanwhile. The pass is then repeated, floor and
+// all, and the history must not be counted again.
+//
+// The history takes each place of its one or two buckets in turn, without and
+// with another add to its word while the floor is raised.
+TEST(TestGhostFlooredOnce) {
+  Hooks hooks;
+  const u64 horizon = 60'000, now = 1'000;
+  for (int choices : {1, 2}) {
+    const int places = choices * (ghEntries - 1);
+    const std::vector<u64> ids = flooredHistories(choices, places + 2);
+    const u64 heavy = ids[static_cast<std::size_t>(places)], light = ids[static_cast<std::size_t>(places) + 1];
+    for (bool another : {false, true}) {
+      std::ostringstream wrong;
+      for (int place = 0; place < places; place++) {
+        const u64 key = ids[static_cast<std::size_t>(place)];
+        Ghost g(static_cast<u64>(choices) * ghWords * 8, horizon, choices, ghSubMax);
+        for (int i = 0; i < places; i++) g.add(ids[static_cast<std::size_t>(i)], i == place ? 5 : 20, now, false, now);
+        bool fired = false;
+        u64 beside = 0;
+        if (another) {
+          auto word = [&](u64 id) -> i64 {  // the word that holds id's entry
+            std::array<i64, 2> bases{};
+            int nb = 0;
+            u64 fp = 0;
+            g.slot(id, bases, nb, fp);
+            for (int b = 0; b < nb; b++) {
+              for (int k = 1; k < ghEntries; k++) {
+                unsigned sh = 0;
+                const AU64* w = g.at(bases[static_cast<std::size_t>(b)], k, sh);
+                if (ghFP((w->load() >> sh) & ghEntryMask) == fp)
+                  return bases[static_cast<std::size_t>(b)] + k / ghPerWord;
+              }
+            }
+            return -1;
+          };
+          beside = *std::find_if(ids.begin(), ids.begin() + places,
+                                 [&](u64 id) { return id != key && word(id) == word(key); });
+          testHookGhostFloor = [&] {
+            if (fired) return;
+            fired = true;
+            g.add(beside, 1, now, false, now);  // merges into its entry
+          };
+        }
+        g.add(heavy, 25, now, false, now);
+        testHookGhostFloor = nullptr;
+        if (fired != another)
+          FATALF("choices %d, place %d: the hook didn't run: the add raised no floor", choices, place);
+        const u64 counted = g.floored.load();
+        if (counted != 1) wrong << ' ' << place;
+        // The add pushed out this history, the lightest, and no other.
+        if (Result r = g.estimate(key, horizon, now).first; r.Count != 0 || r.Upper != 5)
+          FATALF("choices %d, place %d: the history reads %+v after the add, want a floor of 5 alone", choices, place,
+                 r);
+        // A newcomer lighter than every entry leaves itself.
+        g.add(light, 1, now, false, now);
+        if (const u64 got = g.floored.load() - counted; got != 1)
+          FATALF("choices %d, place %d: a newcomer that leaves counts %d times, want once", choices, place, got);
+      }
+      if (!wrong.str().empty())
+        ERRORF("choices %d, another add to the word %v: a history isn't counted once from places%s of %d", choices,
+               another, wrong.str(), places);
+    }
+  }
+}
+
+// TestGhostFlooredRace (floored_test.go): the same for adds that race.
+// Threads push histories through full buckets, so every add leaves one
+// history out, its own or a lighter one: Floored must read the number of
+// adds.
+TEST(TestGhostFlooredRace) {
+  const u64 horizon = 60'000, now = 1'000;
+  const int workers = 8, per = 100;
+  const int rounds = check::short_() ? 100 : 400;
+  for (int choices : {1, 2}) {
+    const int places = choices * (ghEntries - 1);
+    const std::vector<u64> ids = flooredHistories(choices, places + workers * per);
+    int wrong = 0;
+    i64 extra = 0;
+    for (int round = 0; round < rounds; round++) {
+      Ghost g(static_cast<u64>(choices) * ghWords * 8, horizon, choices, ghSubMax);
+      for (int i = 0; i < places; i++) g.add(ids[static_cast<std::size_t>(i)], 1, now, false, now);
+      std::atomic<bool> start{false};
+      std::vector<std::thread> ts;
+      for (int w = 0; w < workers; w++) {
+        ts.emplace_back([&, w] {
+          while (!start.load()) std::this_thread::yield();
+          for (int i = 0; i < per; i++)  // heavier and heavier, up to 29 events
+            g.add(ids[static_cast<std::size_t>(places + w * per + i)], static_cast<u64>(2 + i * 28 / per), now, false,
+                  now);
+        });
+      }
+      start.store(true);
+      for (auto& t : ts) t.join();
+      if (const i64 d = static_cast<i64>(g.floored.load()) - workers * per; d != 0) {
+        wrong++;
+        extra += d;
+      }
+    }
+    if (wrong > 0)
+      ERRORF("choices %d: %d of %d rounds counted other than the %d histories that left (%d extra in all)", choices,
+             wrong, rounds, workers * per, extra);
+  }
 }
 
 // TestGhostScanLayout: estimate's scan decodes three entries per word, so the

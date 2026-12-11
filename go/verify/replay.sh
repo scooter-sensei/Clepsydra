@@ -108,6 +108,7 @@ fixes() {
 	merge-own-stash|2ca617b|1cb3c35|merge_stash_test.go|^TestMergeKeepsOwnStash$|3
 	restore-past-maxtick|2883df8|b0ea20c|snapshot_test.go|^TestSnapshotRefusesClockPastMaxTick$|3
 	snapshot-no-overflow|eefb863|3bcdfd1|snapshot_test.go|^TestSnapshotNoOverflow$|3
+	overflow-floor-read-first|8b3ba44|76211c5|floorrace_test.go|^TestGhostFloorRace$|10
 	LIST
 }
 

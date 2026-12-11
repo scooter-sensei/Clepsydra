@@ -501,7 +501,7 @@ struct alignas(64) QuantilePad {
 // Each hook, if set, runs at the point the Go reference's hook of the same
 // name runs (go/filter.go lists them).
 inline std::function<void()> testHookCopied, testHookVictim, testHookTaken, testHookStamped, testHookStamping,
-    testHookPlacing, testHookSweeping, testHookGhostRead, testHookGhostAdding, testHookGhostFloor;
+    testHookPlacing, testHookSweeping, testHookGhostRead, testHookGhostReading, testHookGhostAdding, testHookGhostFloor;
 inline std::function<void(i64)> testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen,
     testHookSweepSeen, testHookSweepRead, testHookHotAdding;
 // forceCT turns ConstantTime on in every filter (tests: TF_CT=1).

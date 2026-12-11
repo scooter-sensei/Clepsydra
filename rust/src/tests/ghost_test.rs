@@ -1,8 +1,9 @@
 //! ghost_test.go.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize};
 use std::time::{Duration, Instant};
 
 use super::check::*;
@@ -252,6 +253,139 @@ fn TestGhostReadAcrossEpoch() {
         if !ok || r.count != 5 {
             errorf!(t, "choices {choices}: history 2, live, reads {}", show(&r));
         }
+    }
+}
+
+/// TestGhostReadAcrossFloor: a read has loaded part of a bucket when an add
+/// pushes the read key's history out of it. The add raises the bucket's floor
+/// over the history, then overwrites its entry, and the read must find the
+/// history in one of the two: Upper must not read below its count. A read
+/// that loads the floors' word first finds it in neither: no floor yet, and
+/// then no entry any more.
+///
+/// The history takes each place of its one or two buckets in turn, and the
+/// add runs inside the load of each bucket in turn.
+#[test]
+fn TestGhostReadAcrossFloor() {
+    let t = T::new("TestGhostReadAcrossFloor");
+    const HORIZON: u64 = 60_000;
+    const NOW: u64 = 1_000;
+    const N: i64 = 5;
+    for choices in [1usize, 2] {
+        let places = choices * (GH_WORDS * GH_PER_WORD - 1);
+        let (mut low, mut reads) = (0, 0);
+        for place in 0..places {
+            for during in 0..choices {
+                let g = Arc::new(Ghost::new((choices * GH_WORDS * 8) as u64, HORIZON, choices as i64, GH_SUB_MAX));
+                // next is a history with every bucket of the table to choose
+                // from and a fingerprint of its own: none merges into
+                // another's entry.
+                let mut ids = (1u64..).filter({
+                    let (g, mut fps) = (g.clone(), HashSet::new());
+                    move |&id| {
+                        let (_, nb, fp) = g.slot(id);
+                        nb == choices && fps.insert(fp)
+                    }
+                });
+                let mut next = || ids.next().unwrap();
+                let mut key = 0;
+                for i in 0..places {
+                    if i == place {
+                        key = next();
+                        g.add(key, N as u64, NOW, false, NOW);
+                    } else {
+                        g.add(next(), 20, NOW, false, NOW);
+                    }
+                }
+                let heavy = next();
+                let (r, _) = g.estimate(key, HORIZON, NOW);
+                let floored = g.floored.load(SeqCst);
+                if r.count != N || r.upper != N || floored != 0 {
+                    fatalf!(
+                        t,
+                        "choices {choices}, place {place}: the history reads {} ({floored} floored) before the add, want {N} events",
+                        show(&r)
+                    );
+                }
+                let loads = Arc::new(AtomicUsize::new(0));
+                let h = set_hook(&hooks::GHOST_READING, {
+                    let (g, loads) = (g.clone(), loads.clone());
+                    move |()| {
+                        if loads.fetch_add(1, SeqCst) == during {
+                            g.add(heavy, 25, NOW, false, NOW);
+                        }
+                    }
+                });
+                let (r, _) = g.estimate(key, HORIZON, NOW);
+                drop(h);
+                let loads = loads.load(SeqCst);
+                if loads != choices {
+                    fatalf!(t, "choices {choices}: the hook ran {loads} times in a read of {choices} buckets");
+                }
+                reads += 1;
+                if r.upper < N {
+                    low += 1;
+                }
+                // The add pushed out this history, the lightest, and no other.
+                let (r, _) = g.estimate(key, HORIZON, NOW);
+                if r.count != 0 || r.upper != N {
+                    fatalf!(t, "choices {choices}, place {place}: the history reads {} after the add, want a floor of {N} alone", show(&r));
+                }
+            }
+        }
+        if low > 0 {
+            errorf!(t, "choices {choices}: {low} of {reads} reads found the history in neither its entry nor the floor");
+        }
+    }
+}
+
+/// TestGhostFloorRace (floorrace_test.go): TestGhostReadAcrossFloor's
+/// interleaving, waited for instead of made to happen, with no hook. One full
+/// bucket's lightest history is pushed out to a floor by a heavier newcomer
+/// while another thread reads it, over and over: no read may find it in
+/// neither place.
+#[test]
+fn TestGhostFloorRace() {
+    let t = T::new("TestGhostFloorRace");
+    let budget = if short() { Duration::from_millis(250) } else { Duration::from_secs(1) };
+    const HORIZON: u64 = 60_000;
+    const NOW: u64 = 1_000;
+    const N: i64 = 5;
+    let (mut rounds, mut reads, mut low) = (0u64, 0u64, 0u64);
+    let start = Instant::now();
+    while start.elapsed() < budget {
+        rounds += 1;
+        let g = Ghost::new(GH_WORDS as u64 * 8, HORIZON, 1, GH_SUB_MAX);
+        let mut fps = HashSet::new();
+        let mut ids = ((rounds << 32) + 1..).filter(|&id| fps.insert(g.slot(id).2)); // histories with fingerprints of their own
+        let mut next = || ids.next().unwrap();
+        for _ in 0..GH_WORDS * GH_PER_WORD - 2 {
+            g.add(next(), 20, NOW, false, NOW);
+        }
+        let (key, heavy) = (next(), next());
+        g.add(key, N as u64, NOW, false, NOW); // the last free place, in the bucket's last word
+        let done = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                g.add(heavy, 25, NOW, false, NOW);
+                done.store(true, SeqCst);
+            });
+            while !done.load(SeqCst) {
+                let (r, _) = g.estimate(key, HORIZON, NOW);
+                reads += 1;
+                if r.upper < N {
+                    low += 1;
+                }
+            }
+        });
+        let (r, _) = g.estimate(key, HORIZON, NOW);
+        if r.count != 0 || r.upper != N {
+            fatalf!(t, "round {rounds}: the history reads {} after the add, want a floor of {N} alone", show(&r));
+        }
+    }
+    logf!(t, "{rounds} rounds, {reads} reads until the add returned");
+    if low > 0 {
+        fatalf!(t, "{low} reads found the history in neither its entry nor the floor");
     }
 }
 

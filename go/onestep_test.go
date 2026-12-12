@@ -1,0 +1,264 @@
+package temporalfilter
+
+import (
+	"math/rand/v2"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/scooter-sensei/clepsydra/go/internal/cpu"
+)
+
+// TestOneStepMatchesTouch: a filter with the one-step repeat and its twin
+// without it (testNoOneStep, set around each of the twin's calls) answer
+// every call alike and end with the same words, in each mode: any window,
+// half a unit (the one-step never fires), a unit, the horizon, Background
+// (the placer run at seeded points, as the one-thread fuzzer runs it), no
+// hot entries, few, and SpillMin 1 and 4. The
+// calls mix TouchAt, CheckAndTouchAt, TouchIfUnderAt (limits on both sides
+// of the exact log's) and CountAt on 2,000 keys over about four horizons, a
+// third of them the last call's key again in the same tick. A quarter of the
+// keys drawn are one of 8 heavy keys, which saturate and take hot entries;
+// an eighth of the calls run at a clock up to two units behind (a drip log
+// goes invalid there, and regrows).
+func TestOneStepMatchesTouch(t *testing.T) {
+	anyWindow := func(f *Filter, rng *rand.Rand) uint64 { return 1 + rng.Uint64N(f.horizon) }
+	modes := []struct {
+		name   string
+		cfg    func(*Config)
+		bg     bool
+		window func(*Filter, *rand.Rand) uint64
+		never  bool // the one-step must not fire
+	}{
+		{"any-window", nil, false, anyWindow, false},
+		{"half-unit", nil, false, func(f *Filter, _ *rand.Rand) uint64 { return max(1, f.unit/2) }, true},
+		{"unit", nil, false, func(f *Filter, _ *rand.Rand) uint64 { return f.unit }, false},
+		{"horizon", nil, false, func(f *Filter, _ *rand.Rand) uint64 { return f.horizon }, false},
+		{"background", nil, true, anyWindow, false},
+		{"no-hot", func(c *Config) { c.Hot = -1 }, false, anyWindow, false},
+		{"few-hot", func(c *Config) { c.Hot = 2 }, false, anyWindow, false},
+		{"spill1", func(c *Config) { c.SpillMin = 1 }, false, anyWindow, false},
+		{"spill4", func(c *Config) { c.SpillMin = 4 }, false, anyWindow, false},
+	}
+	ops := 100_000
+	if testing.Short() {
+		ops = 20_000
+	}
+	for mi, m := range modes {
+		t.Run(m.name, func(t *testing.T) {
+			cfg := Config{Capacity: 1024, Horizon: time.Minute, Resolution: time.Millisecond}
+			if m.cfg != nil {
+				m.cfg(&cfg)
+			}
+			var fs [2]*Filter
+			for j := range fs {
+				f, err := New(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				if m.bg {
+					f.bg, f.bgManual = true, true
+				}
+				fs[j] = f
+			}
+			a, b := fs[0], fs[1]
+			fired := 0
+			testHookOneStep = func() { fired++ }
+			defer func() { testHookOneStep = nil }()
+			rng := rand.New(rand.NewPCG(uint64(mi), 7))
+			salt := rng.Uint64()
+			now, at, h, w := uint64(1), uint64(1), uint64(0), uint64(1)
+			hot := 0
+			for n := range ops {
+				if n == 0 || rng.IntN(3) > 0 { // else the last call's key again, in the same tick
+					h = mix64(salt ^ rng.Uint64N(2000))
+					if rng.IntN(4) == 0 {
+						h = mix64(salt ^ 1<<62 ^ rng.Uint64N(8))
+					}
+					w = m.window(a, rng)
+					now += rng.Uint64N(8)
+					at = now
+					if rng.IntN(8) == 0 {
+						at = now - min(now-1, rng.Uint64N(2*a.unit))
+					}
+				}
+				op, limit := rng.IntN(20), 1+rng.Uint64N(40)
+				call := func(f *Filter) (Result, bool) {
+					switch {
+					case op < 10:
+						return f.TouchAt(h, w, at), true
+					case op < 14:
+						return Result{}, f.CheckAndTouchAt(h, w, at)
+					case op < 17:
+						return f.TouchIfUnderAt(h, w, limit, at)
+					default:
+						return f.CountAt(h, w, at), true
+					}
+				}
+				ra, oka := call(a)
+				testNoOneStep = true
+				rb, okb := call(b)
+				testNoOneStep = false
+				if ra != rb || oka != okb {
+					t.Fatalf("call %d (op %d, limit %d) on %#x at %d (newest %d), window %d: with the one-step %+v %v, without %+v %v",
+						n, op, limit, h, at, now, w, ra, oka, rb, okb)
+				}
+				if i, _ := a.locateAt(h, fingerprint(h), tag(h)); i >= 0 && isHot(atomic.LoadUint64(&a.words[i+1])) {
+					hot++
+				}
+				if m.bg && rng.IntN(16) == 0 {
+					a.placeNext(a.room.Load(), 0)
+					b.placeNext(b.room.Load(), 0)
+				}
+			}
+			if !slices.Equal(a.words, b.words) {
+				t.Fatal("the tables differ")
+			}
+			if ga, gb := a.gh.Load(), b.gh.Load(); (ga == nil) != (gb == nil) || ga != nil && !slices.Equal(ga.words, gb.words) {
+				t.Fatal("the overflow tables differ")
+			}
+			if a.Evictions() != b.Evictions() || a.Folded() != b.Folded() || a.Promoted() != b.Promoted() || a.Waited() != b.Waited() {
+				t.Fatalf("counters differ: evictions %d %d, folded %d %d, promoted %d %d, waited %d %d",
+					a.Evictions(), b.Evictions(), a.Folded(), b.Folded(), a.Promoted(), b.Promoted(), a.Waited(), b.Waited())
+			}
+			t.Logf("%d one-step swaps in %d calls, %d on a key with a hot entry", fired, ops, hot)
+			if hot == 0 && cfg.Hot >= 0 {
+				t.Fatal("no key took a hot entry")
+			}
+			if m.never && fired != 0 || !m.never && cpu.HasCAS2 && fired == 0 {
+				t.Fatalf("%d one-step swaps (never: %v)", fired, m.never)
+			}
+		})
+	}
+}
+
+// TestOneStepFires: 100 keys touched 20 times each in one tick. The first
+// touch claims the slot; each later one counts by the one-step while the
+// register's newest bucket can take one more: satPerUnit-2 of them a key, or
+// all 19.
+func TestOneStepFires(t *testing.T) {
+	f, err := New(Config{Capacity: 1024, Horizon: time.Minute, Resolution: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	fired := 0
+	testHookOneStep = func() { fired++ }
+	defer func() { testHookOneStep = nil }()
+	before := tpGet(tpOneStep)
+	const keys, touches = 100, 20
+	now := uint64(1000)
+	for k := range keys {
+		h := mix64(uint64(k) + 1)
+		for j := range touches {
+			if r := f.TouchAt(h, f.horizon, now); r.Count != j+1 || r.Upper != j+1 || !r.Seen && j > 0 {
+				t.Fatalf("key %d, touch %d: %+v", k, j+1, r)
+			}
+		}
+	}
+	want := keys * min(touches-1, satPerUnit-2)
+	if !cpu.HasCAS2 {
+		want = 0
+	}
+	if fired != want {
+		t.Fatalf("%d one-step swaps, want %d", fired, want)
+	}
+	if got := tpGet(tpOneStep) - before; tpCount && got != uint64(want) {
+		t.Fatalf("tpcount: %d one-step swaps, want %d", got, want)
+	}
+}
+
+// TestOneStepRetryTakesTodaysPath: another touch of the key between the
+// one-step's loads and its swap fails the swap, and the touch counts by
+// today's path: each touch counted once.
+func TestOneStepRetryTakesTodaysPath(t *testing.T) {
+	if !cpu.HasCAS2 {
+		t.Skip("no 16-byte swap")
+	}
+	f, err := New(Config{Capacity: 1024, Horizon: time.Minute, Resolution: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	h, now := mix64(42), uint64(1000)
+	for range 3 {
+		f.TouchAt(h, f.horizon, now)
+	}
+	ran := false
+	testHookOneStep = func() {
+		testHookOneStep = nil
+		ran = true
+		f.TouchAt(h, f.horizon, now)
+	}
+	defer func() { testHookOneStep = nil }()
+	r := f.TouchAt(h, f.horizon, now)
+	if !ran {
+		t.Fatal("the one-step didn't reach its swap")
+	}
+	if r.Count != 5 || r.Upper != 5 {
+		t.Fatalf("the touch after the interleaved one reads %+v, want a count of 5", r)
+	}
+	if c := f.CountAt(h, f.horizon, now); c.Count != 5 {
+		t.Fatalf("the key counts %+v, want 5", c)
+	}
+}
+
+// TestOneStepRefuses: oneStep refuses a slot that breaks any one of its
+// conditions, and leaves it as it was; the unchanged slot it counts. One-thread
+// runs can't reach some of these (word1 held by a writer mid-move: a busy tag;
+// a drip log invalid at a same-tick repeat), so each is set by hand.
+func TestOneStepRefuses(t *testing.T) {
+	if !cpu.HasCAS2 {
+		t.Skip("no 16-byte swap")
+	}
+	f, err := New(Config{Capacity: 1024, Horizon: time.Minute, Resolution: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	h, now := mix64(7), uint64(1000)
+	for range 3 {
+		f.TouchAt(h, f.horizon, now)
+	}
+	fp, tg := fingerprint(h), tag(h)
+	i, fpd := f.locateAt(h, fp, tg)
+	if i < 0 {
+		t.Fatal("the key isn't in the table")
+	}
+	w0, w1 := f.words[i], f.words[i+1]
+	cases := []struct {
+		name           string
+		n0, n1         uint64
+		fpd, window, t uint64
+		skip           bool
+	}{
+		{"another key's fingerprint", w0, w1, fpd ^ 2, f.horizon, now, false},
+		{"another key's tag", w0, w1 ^ 1<<tagShift, fpd, f.horizon, now, false},
+		{"word1 held by a writer", w0, tagBusy<<tagShift | w1&regMask, fpd, f.horizon, now, false},
+		{"a hot entry", w0, w1&^regMask | 1<<bucketBits0, fpd, f.horizon, now, false},
+		{"an earlier tick", w0&^tsMask | (now - 1), w1, fpd, f.horizon, now, false},
+		{"saturated", w0 | satBit, w1, fpd, f.horizon, now, false},
+		{"an empty register", w0, w1 &^ regMask, fpd, f.horizon, now, false},
+		{"a full bucket", w0, w1&^regMask | (satPerUnit - 1), fpd, f.horizon, now, false},
+		{"a window under a unit", w0, w1, fpd, f.unit - 1, now, false},
+		{"an invalid drip log", w0 &^ (dripV << dripShift), w1, fpd, f.horizon, now, !dripOn},
+	}
+	for _, c := range cases {
+		if c.skip {
+			continue
+		}
+		f.words[i], f.words[i+1] = c.n0, c.n1
+		if _, ok := f.oneStep(i, c.fpd, tg, c.window, c.t, true, &pushTally{}); ok {
+			t.Errorf("%s: the one-step counted", c.name)
+		}
+		if f.words[i] != c.n0 || f.words[i+1] != c.n1 {
+			t.Errorf("%s: the slot changed to %#x %#x", c.name, f.words[i], f.words[i+1])
+		}
+	}
+	f.words[i], f.words[i+1] = w0, w1
+	if r, ok := f.oneStep(i, fpd, tg, f.horizon, now, true, &pushTally{}); !ok || r.Count != 4 || r.Upper != 4 || !r.Seen {
+		t.Fatalf("the slot as it was: %+v %v, want a count of 4", r, ok)
+	}
+}

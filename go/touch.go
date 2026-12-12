@@ -333,6 +333,19 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			mu.Unlock() // another first touch got there first: count as a hit
 			fpd = w0 >> 47
 		}
+		// A repeat within its last touch's tick, on the first look: one swap
+		// (S4). Not in lab/sw's W16 builds, whose tallies follow today's path.
+		if first && !ct && !w16On {
+			if r, ok := f.oneStep(i, fpd, tg, window, now, wantCount, &pt); ok {
+				if f.sketchLive(now) && wantCount { // Seen already: CheckAndTouch skips the overflow read, as below
+					f.addSketch(&r, h, window, now)
+				}
+				if pushOn {
+					pt.done(f, h, now)
+				}
+				return r
+			}
+		}
 		// The count: slot i held h when it was found.
 		w0 := atomic.LoadUint64(&f.words[i])
 		if w0>>47 != fpd {

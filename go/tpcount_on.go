@@ -21,6 +21,9 @@ var (
 
 func tpInc(i int) { tpC[i].Add(1) }
 
+// tpGet is counter i's value (tests).
+func tpGet(i int) uint64 { return tpC[i].Load() }
+
 // tpLock is the miss path's claim-stripe Lock, counting a stripe found held.
 func tpLock(mu *stripeLock) {
 	if !mu.TryLock() {

@@ -53,6 +53,9 @@ const (
 	ghSubBits   = ghCntBits + ghSlBits // a floor: count and slice, no fingerprint
 	ghSubMask   = 1<<ghSubBits - 1
 	ghSubMax    = ghEntryBits / ghSubBits // floors that fit in entry 0
+	// ghLanes puts a fingerprint in each of a word's three entry lanes:
+	// cpu.GhScan's pattern is fp * ghLanes.
+	ghLanes = 1<<(ghCntBits+ghSlBits) | 1<<(ghEntryBits+ghCntBits+ghSlBits) | 1<<(2*ghEntryBits+ghCntBits+ghSlBits)
 )
 
 type ghost struct {

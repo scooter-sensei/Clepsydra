@@ -4,13 +4,28 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/scooter-sensei/clepsydra/go/internal/cpu"
 )
 
 // TestGhostFloorRace: TestGhostReadAcrossFloor's interleaving, waited for
 // instead of made to happen, with no hook. One full bucket's lightest history
 // is pushed out to a floor by a heavier newcomer while another goroutine reads
-// it, over and over: no read may find it in neither place.
+// it, over and over: no read may find it in neither place. Both reads: the
+// loop's, and the scan's (GhScan), which loads the floors' word in assembly.
 func TestGhostFloorRace(t *testing.T) {
+	for _, scan := range []bool{false, true} {
+		name := map[bool]string{false: "loop", true: "scan"}[scan]
+		t.Run(name, func(t *testing.T) {
+			if scan && !cpu.HasGhScan {
+				t.Skip("no vector scan on this architecture")
+			}
+			ghostFloorRace(t, scan)
+		})
+	}
+}
+
+func ghostFloorRace(t *testing.T, scan bool) {
 	budget := time.Second
 	if testing.Short() {
 		budget = 250 * time.Millisecond
@@ -20,6 +35,7 @@ func TestGhostFloorRace(t *testing.T) {
 	for start := time.Now(); time.Since(start) < budget; {
 		rounds++
 		g := newGhost(ghWords*8, horizon, 1, ghSubMax)
+		g.scan = scan
 		id := uint64(rounds) << 32
 		fps := map[uint64]bool{}
 		next := func() uint64 { // a history with a fingerprint of its own

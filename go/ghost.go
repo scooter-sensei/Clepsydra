@@ -4,6 +4,8 @@ import (
 	"math/bits"
 	"sync"
 	"sync/atomic"
+
+	"github.com/scooter-sensei/clepsydra/go/internal/cpu"
 )
 
 // Ghost table: an overflow store that keeps each dropped history as a
@@ -65,6 +67,7 @@ type ghost struct {
 	sub      int    // floors per bucket, picked by fingerprint: 1..3
 	sliceLen uint64
 	horizon  uint64
+	scan     bool          // read with cpu.GhScan (set by ghostTable: amd64, not ConstantTime, not a race build)
 	epoch    atomic.Uint64 // newest slice + 1 seen by an add (0: none)
 	until    atomic.Uint64 // tick before which an entry may be live
 	// Every read loads the fields above; the ones below are written by adds,
@@ -134,6 +137,55 @@ func (g *ghost) slot(id uint64) (base [2]int, nb int, fp uint64) {
 		}
 	}
 	return base, nb, fp
+}
+
+// scanEstimate is estimate's read with cpu.GhScan (g.scan), for the key's
+// buckets and fingerprint (slot). The scan tests the fingerprint against
+// all 46 entries at once and loads each bucket's floors' word after them,
+// as the loop does. If an entry may hold the fingerprint, the loop reads
+// the buckets again. If none can, only the floors are decoded, as the loop
+// decodes them, so the answer is the loop's for the same words: with no
+// floor, none; else the floors' Upper, re-checked against the epoch first
+// and counted only if hasFloor, loaded after them, is set.
+func (g *ghost) scanEstimate(bases [2]int, nb int, fp, window, now uint64) (r Result, ok bool) {
+	for {
+		ep := g.epoch.Load()
+		if ep == 0 || now > g.until.Load() {
+			return Result{}, false
+		}
+		hit, wa, wb := cpu.GhScan(&g.words[bases[0]], &g.words[bases[1]], fp*ghLanes)
+		if hit {
+			return g.loopEstimate(bases, nb, fp, window, now)
+		}
+		sh := g.floorShift(fp)
+		fa, fb := wa>>sh&ghSubMask, wb>>sh&ghSubMask
+		if nb == 1 {
+			fb = 0 // one bucket, scanned twice
+		}
+		if fa|fb == 0 {
+			return Result{}, false
+		}
+		if testHookGhostRead != nil {
+			testHookGhostRead()
+		}
+		if g.epoch.Load() != ep {
+			continue
+		}
+		if !g.hasFloor.Load() {
+			return Result{}, false
+		}
+		for _, e := range [2]uint64{fa, fb} {
+			if e != 0 && g.live(g.real(e, ep), window, now) {
+				c := int(ghCnt(e))
+				r.Upper += c
+				r.Saturated = r.Saturated || c == ghCntMax
+			}
+		}
+		if r.Upper == 0 {
+			return Result{}, false
+		}
+		return r, true
+	}
 }
 
 // real decodes an entry's slice against epoch ep (newest slice + 1).
@@ -404,8 +456,19 @@ var testHookGhostRead, testHookGhostReading, testHookGhostAdding, testHookGhostF
 // overwrites its entry: a read that finds the entry overwritten loads the
 // floor after that, raised. Loaded first, the floor could be the old one and
 // the entry gone, and Upper read below the truth (TestGhostReadAcrossFloor).
-func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
+//
+// With g.scan the read is scanEstimate's, which gives the same answer.
+func (g *ghost) estimate(id, window, now uint64) (Result, bool) {
 	bases, nb, fp := g.slot(id)
+	if g.scan {
+		return g.scanEstimate(bases, nb, fp, window, now)
+	}
+	return g.loopEstimate(bases, nb, fp, window, now)
+}
+
+// loopEstimate is estimate's read entry by entry, for the key's buckets
+// and fingerprint (slot).
+func (g *ghost) loopEstimate(bases [2]int, nb int, fp, window, now uint64) (r Result, ok bool) {
 	var line [2][ghWords]uint64
 	var ep uint64
 	for {

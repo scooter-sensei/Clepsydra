@@ -96,14 +96,14 @@ func TestGhostWordsAligned(t *testing.T) {
 
 // TestGhostTableScan: a filter's overflow table reads with the scan where it
 // can (amd64, not a race build) and never under ConstantTime, whose loads
-// must not depend on the key.
+// must not depend on the key (TF_CT=1 makes every filter one).
 func TestGhostTableScan(t *testing.T) {
 	for _, ct := range []time.Duration{0, 200 * time.Nanosecond} {
 		f, err := New(Config{Capacity: 1024, Horizon: time.Minute, Resolution: time.Millisecond, ConstantTime: ct})
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := cpu.HasGhScan && !raceBuild && ct == 0
+		want := cpu.HasGhScan && !raceBuild && ct == 0 && !forceCT
 		if got := f.ghostTable().scan; got != want {
 			t.Errorf("ConstantTime %v: scan %v, want %v", ct, got, want)
 		}

@@ -397,7 +397,7 @@ struct Ghost {
   unsigned floorShift(u64 fp) const;
   u64 floorOf(i64 base, u64 fp, u64 ep, u64 now) const;
   void add(u64 id, u64 n, u64 last, bool sat, u64 now);
-  void raiseFloor(i64 base, u64 fp, u64 n, u64 sl, u64 now);
+  void raiseFloor(i64 base, u64 fp, u64 n, u64 sl, u64 now, bool counted);
   void advance(u64 ns);
   std::pair<Result, bool> estimate(u64 id, u64 window, u64 now) const;
 

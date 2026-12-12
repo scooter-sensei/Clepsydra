@@ -6,6 +6,7 @@
 # lab/tp/expected-<build>/<check>.txt (this script's clone), byte for byte. Steps:
 #   equal   tfbench -exact and the regression tier's deterministic outputs; TestRegress*, TestConformance as pass/fail lists
 #   snap    the snapshot check's tpsnap lines (TF_TP_SNAP=1) and TestTPMaxTick's tpmaxtick line
+#   tallies the one-thread Upper fuzzer's cases 1-60, one at a time (TF_FUZZ_CASE), each case's summary line
 #   suites  build, vet (and vet under lab/sw's tag sets), gofmt; the unit suite -short plain, TF_CT, TF_BG, TF_NOCAS2,
 #           each as its normalized failure output (exit status not judged: the diff is)
 #   short   G5 per arm: soak and concurrent fuzzer under -race 5 min, the fuzzer with tags shared 8 ways 5 min,
@@ -21,7 +22,7 @@ export PATH=$HOME/sdk/go1.24.7/bin:$HOME/go/bin:$HOME/bin:/usr/local/bin:/usr/bi
 unset TF_CT TF_BG TF_NOCAS2 TF_EXP TF_TP_SNAP TF_STRESS TF_STRESS_TAGS TF_FUZZ TF_CFUZZ TF_CFUZZ_TAGS TF_CFUZZ_STRAGGLE \
 	TF_DRIP_RACE_ROUNDS TF_DRIP_FRESH_ROUNDS TF_DRIP_ROUNDS TF_DRIP_MODES TF_DRIP_SHAPES TF_TABLES TF_CTEXP TF_TIMING
 LAB=$(cd "$(dirname "$0")" && pwd)
-[ $# -ge 4 ] || { sed -n '2,22p' "$0"; exit 2; }
+[ $# -ge 4 ] || { sed -n '2,23p' "$0"; exit 2; }
 tree=$1 name=$2 build=$3
 shift 3
 case $build in
@@ -45,6 +46,15 @@ fmtcheck() { local f; f=$(gofmt -l .); [ -z "$f" ] || { echo "not gofmt-ed: $f";
 tpsnap() { TF_TP_SNAP=1 TF_EXP=1 go test -count=1 -run '^TestAnswerDigest$' -v . | grep '^tpsnap '; }
 maxtick() { go test -count=1 -run '^TestTPMaxTick$' -v . | grep -o 'tpmaxtick [0-9]*'; }
 w13only() { "$@" 2>&1 | grep -E 'W13|^(--- |ok|FAIL|PASS)' | strip; }
+tallies() {
+	local b c
+	b=$(mktemp)
+	go test -c -o "$b" . || return 1
+	for c in $(seq 1 60); do
+		TF_FUZZ_CASE=$c "$b" -test.run '^TestFuzzUpper$' -test.v 2>&1 | grep -E 'case [0-9]+:|FAIL|panic' | sed -E 's/^\s*[a-z_]+\.go:[0-9]+: //'
+	done
+	rm -f "$b"
+}
 twice0() { "$@" >"$OUT/$1.raw" 2>&1; grep -q 'cases with a touch twice 0$' "$OUT/$1.raw"; }
 for step in "$@"; do
 	say "== $name $build $step ($(date +%T))"
@@ -57,6 +67,9 @@ for step in "$@"; do
 		done
 		check regress-list "$(want regress-list)" passfail '^TestRegress'
 		check conformance-list "$(want conformance-list)" passfail '^TestConformance$'
+		;;
+	tallies)
+		check tallies "$(want tallies)" tallies
 		;;
 	snap)
 		check tpsnap "$(want tpsnap)" tpsnap

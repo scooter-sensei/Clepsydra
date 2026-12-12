@@ -78,6 +78,28 @@ Committed before any stage's reading.
   above 1.00.
 - One thread: 3 pairs a flood against the map (`TP_PASS=t1`), reported, not judged.
 
+## The rule (S3, S4, S5)
+
+Committed before any of these stages' readings, from S0-S2's rule with the same numbers. The stages are
+`parity-design.md`'s: the fast overflow scan, the one-step repeat, the full-line bits.
+
+- A stage is read against the last kept stage (`set.sh <stage> <last kept> 12`) and against the map
+  (`set.sh <stage> map 12`).
+- **Kept** if its gates pass and `lab/tp/verdict.sh` says kept on its reading against the last kept stage: G at or
+  above 1.0095, and no flood's median below its floor (the table above).
+- **Dropped** otherwise: listed with its readings; the next stage stacks on what was kept. A stage dropped in Go is not
+  ported to Rust.
+- **The gates** are S0-S2's, plus `tallies` in G1: the one-thread Upper fuzzer's cases 1-60, run one at a time, each
+  case's summary line equal to S2's (`lab/tp/expected-<build>/tallies.txt`). Run in parallel, the fuzzer's case count
+  follows thread timing, so its totals vary from run to run; one case at a time, each line repeats exactly.
+- **The full-line bits** grow `Bytes()`, so their stage's G1 (`equal`, `tallies`) runs with the bits left out of
+  `Bytes()` (tag `tpnolinebytes`, a lab instrument), and targets 5 and 6 are judged on the real `Bytes()`.
+- Reported beside G for each stage: each flood's median, range and pairs at or above 1.00, against the last kept
+  stage and against the map.
+- **Stop 1** reports the last kept Go stack against the map (its own reading's 12 pairs a flood), not judged: the bar
+  is read in Rust.
+- One thread: 3 pairs a flood against the map (`TP_PASS=t1`), reported, not judged.
+
 ## Readings
 
 The stages as read, each stacked on the one before (`lab/tp-s0`, `lab/tp-s1`, `lab/tp-s2`; binaries

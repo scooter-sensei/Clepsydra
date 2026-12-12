@@ -58,7 +58,7 @@ func TestOneStepMatchesTouch(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer f.Close()
-				if m.bg {
+				if m.bg || forceBG { // also under TF_BG=1: no placer goroutine, so the twins stay in step
 					f.bg, f.bgManual = true, true
 				}
 				fs[j] = f
@@ -108,7 +108,7 @@ func TestOneStepMatchesTouch(t *testing.T) {
 				if i, _ := a.locateAt(h, fingerprint(h), tag(h)); i >= 0 && isHot(atomic.LoadUint64(&a.words[i+1])) {
 					hot++
 				}
-				if m.bg && rng.IntN(16) == 0 {
+				if (m.bg || forceBG) && rng.IntN(16) == 0 {
 					a.placeNext(a.room.Load(), 0)
 					b.placeNext(b.room.Load(), 0)
 				}
@@ -127,7 +127,7 @@ func TestOneStepMatchesTouch(t *testing.T) {
 			if hot == 0 && cfg.Hot >= 0 {
 				t.Fatal("no key took a hot entry")
 			}
-			if m.never && fired != 0 || !m.never && cpu.HasCAS2 && fired == 0 {
+			if (m.never || forceCT) && fired != 0 || !m.never && !forceCT && cpu.HasCAS2 && fired == 0 {
 				t.Fatalf("%d one-step swaps (never: %v)", fired, m.never)
 			}
 		})
@@ -159,7 +159,7 @@ func TestOneStepFires(t *testing.T) {
 		}
 	}
 	want := keys * min(touches-1, satPerUnit-2)
-	if !cpu.HasCAS2 {
+	if !cpu.HasCAS2 || forceCT { // TF_CT=1: every filter ConstantTime, where it never fires
 		want = 0
 	}
 	if fired != want {
@@ -176,6 +176,9 @@ func TestOneStepFires(t *testing.T) {
 func TestOneStepRetryTakesTodaysPath(t *testing.T) {
 	if !cpu.HasCAS2 {
 		t.Skip("no 16-byte swap")
+	}
+	if forceCT {
+		t.Skip("TF_CT=1: every filter ConstantTime, where the one-step never fires")
 	}
 	f, err := New(Config{Capacity: 1024, Horizon: time.Minute, Resolution: time.Millisecond})
 	if err != nil {

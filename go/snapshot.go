@@ -268,6 +268,7 @@ func (f *Filter) ReadFrom(r io.Reader) (int64, error) {
 	if s.err != nil {
 		return s.n, s.err
 	}
+	f.lineBits.Store(nil) // the full-line bits describe the old table
 	for i := range f.words {
 		f.words[i] = s.u()
 	}

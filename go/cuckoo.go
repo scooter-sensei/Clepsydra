@@ -249,10 +249,9 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 		// back to cheap eviction instead of searching in vain.
 		p := f.pressure.Load()
 		budget := 8 + int(uint64(relocBudget-8)*(pressureOne-uint64(p))>>pressureShift)
-		if testNoLineBits {
+		if testNoLineBits || f.ct || f.lineBits.Load() == nil { // the full-line bits (linebits.go): from the first eviction, never under ConstantTime
 			f.warmAlts(lines)
 		} else {
-			f.lineBitsFor()
 			f.warmAltsUnlessFull(lines, f.lineQuarter(now))
 		}
 		for depth := 0; depth <= relocDepth; depth++ {
@@ -431,6 +430,9 @@ func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, vict
 		}
 	}
 	m.evictions.Add(1) // the victim's move count, written above
+	if !f.ct {
+		f.lineBitsFor() // the full-line bits come with the first eviction (linebits.go)
+	}
 	f.stashPut(f.slotID(line, victimW0, victimW1), victimW0, victimW1, now)
 	return victim
 }
@@ -551,7 +553,7 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 		testHookPicked(i)
 	}
 	a := f.alt(line, w0>>48)
-	bits := depth == 0 && !testNoLineBits // the full-line bits (linebits.go): the budget is spent either way
+	bits := depth == 0 && !testNoLineBits && !f.ct // the full-line bits (linebits.go), off under ConstantTime: the budget is spent either way
 	var q uint64
 	if bits {
 		if q = f.lineQuarter(now); f.lineIsFull(a, q) {

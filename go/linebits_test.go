@@ -246,14 +246,17 @@ func TestLineBitsMatchSearch(t *testing.T) {
 					a.Evictions(), b.Evictions(), a.Folded(), b.Folded(), a.Promoted(), b.Promoted(), a.Waited(), b.Waited())
 			}
 			t.Logf("flood %d keys, %d calls: %d lines skipped, %d evictions", flood, ops, skips, a.Evictions())
-			if skips == 0 {
+			switch {
+			case forceCT && skips != 0: // TF_CT=1: every filter ConstantTime, which makes no line bits
+				t.Fatalf("ConstantTime: %d lines skipped", skips)
+			case !forceCT && skips == 0:
 				t.Fatal("no search skipped a line")
 			}
 		})
 	}
 }
 
-// TestLineBitsBytes: the bits count in Bytes() once a search has made them,
+// TestLineBitsBytes: the bits count in Bytes() once they are made,
 // except in the lab's tpnolinebytes build.
 func TestLineBitsBytes(t *testing.T) {
 	f, err := New(Config{Capacity: 1024, Horizon: time.Minute, Resolution: time.Millisecond})
@@ -272,5 +275,52 @@ func TestLineBitsBytes(t *testing.T) {
 	}
 	if len(bits) != int((f.lines+31)/32) {
 		t.Fatalf("%d words of line bits for %d lines", len(bits), f.lines)
+	}
+}
+
+// TestLineBitsOffUnderConstantTime: a ConstantTime filter neither makes nor
+// reads the full-line bits, evicting or not: its search stays today's.
+func TestLineBitsOffUnderConstantTime(t *testing.T) {
+	f, err := New(Config{Capacity: 4096, Horizon: time.Minute, Resolution: time.Millisecond, ConstantTime: time.Microsecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	skips := 0
+	testHookLineSkip = func() { skips++ }
+	defer func() { testHookLineSkip = nil }()
+	for i := range uint64(f.Slots() * 3) {
+		f.TouchAt(mix64(i), 0, 1)
+	}
+	if f.Evictions() == 0 {
+		t.Fatal("no evictions: the test exercises nothing")
+	}
+	if f.lineBits.Load() != nil || skips != 0 {
+		t.Fatalf("ConstantTime: line bits made %v, %d lines skipped; want none", f.lineBits.Load() != nil, skips)
+	}
+}
+
+// TestLineBitsOnFirstEviction: the bits come with a filter's first eviction,
+// not its first search: a filter that searches but never evicts has none.
+func TestLineBitsOnFirstEviction(t *testing.T) {
+	if forceCT || forceBG {
+		t.Skip("ConstantTime makes no line bits; Background evicts in its own goroutine")
+	}
+	f := newTest(t, 4096, time.Minute)
+	defer f.Close()
+	for i := range uint64(f.Slots() * 85 / 100) {
+		f.TouchAt(mix64(i), 0, 1)
+	}
+	if f.Relocations() == 0 || f.Evictions() != 0 {
+		t.Fatalf("at 85%% load: %d relocations, %d evictions; want some and none", f.Relocations(), f.Evictions())
+	}
+	if f.lineBits.Load() != nil {
+		t.Fatal("line bits made before the first eviction")
+	}
+	for i := uint64(1 << 40); f.Evictions() == 0; i++ {
+		f.TouchAt(mix64(i), 0, 1)
+	}
+	if f.lineBits.Load() == nil {
+		t.Fatal("no line bits after the first eviction")
 	}
 }

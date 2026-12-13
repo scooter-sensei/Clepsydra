@@ -18,8 +18,9 @@ import (
 // Touches only move a slot's last touch on.
 //
 // A word holds 32 lines' bits (bits 0-31) and the quarter they hold for,
-// mod 2^32 (bits 32-63). The words are made by the first search; a restored
-// snapshot drops them.
+// mod 2^32 (bits 32-63). The words are made by the first eviction (until
+// then a search skips nothing); a restored snapshot drops them. ConstantTime
+// filters neither make nor read them: their search stays today's.
 
 // testNoLineBits: searches neither read nor set the line bits (tests: the
 // twin in TestLineBitsMatchSearch).
@@ -28,7 +29,8 @@ var testNoLineBits bool
 // testHookLineSkip runs when a search skips a line (tests).
 var testHookLineSkip func()
 
-// lineBitsFor is the line bits, made if this is the first search.
+// lineBitsFor is the line bits, made if there are none yet (evict: the
+// first eviction).
 func (f *Filter) lineBitsFor() []uint64 {
 	if p := f.lineBits.Load(); p != nil {
 		return *p

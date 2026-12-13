@@ -209,7 +209,7 @@ type Filter struct {
 	bgManual   bool        // tests: Background without the goroutine (the test places)
 	_          [64]byte
 	room       atomic.Pointer[stashTable] // Background: keys waiting for a slot, nil until the first waits
-	lineBits   atomic.Pointer[[]uint64]   // full-line bits (linebits.go), nil until the first search
+	lineBits   atomic.Pointer[[]uint64]   // full-line bits (linebits.go), nil until the first eviction
 	roomN      uint64                     // sets of the wait room
 	ownClock   bool                       // the built-in clock: ReadFrom re-anchors it (claims D27)
 	clockAdd   atomic.Uint64              // ticks the built-in clock is moved on by

@@ -88,6 +88,9 @@ func TestLineBitsCleared(t *testing.T) {
 		}
 	})
 	t.Run("restore", func(t *testing.T) {
+		if forceCT || forceBG {
+			t.Skip("snapshots of ConstantTime and Background filters are not supported")
+		}
 		f, _, _, _ := full(t)
 		var buf bytes.Buffer
 		if _, err := f.WriteTo(&buf); err != nil {
@@ -173,6 +176,7 @@ func TestLineBitsMatchSearch(t *testing.T) {
 			if m.cfg != nil {
 				m.cfg(&cfg)
 			}
+			bg := m.bg || forceBG // TF_BG=1: every filter Background, placed by hand so the twins stay in step
 			var fs [2]*Filter
 			for j := range fs {
 				f, err := New(cfg)
@@ -180,7 +184,7 @@ func TestLineBitsMatchSearch(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer f.Close()
-				if m.bg {
+				if bg {
 					f.bg, f.bgManual = true, true
 				}
 				fs[j] = f
@@ -216,13 +220,13 @@ func TestLineBitsMatchSearch(t *testing.T) {
 				if ra != rb {
 					t.Fatalf("call %d on %#x at %d (newest %d): with the line bits %+v, without %+v", n, h, at, now, ra, rb)
 				}
-				if m.bg && rng.IntN(16) == 0 {
+				if bg && rng.IntN(16) == 0 {
 					a.placeNext(a.room.Load(), 0)
 					testNoLineBits = true
 					b.placeNext(b.room.Load(), 0)
 					testNoLineBits = false
 				}
-				if n == ops/2 && !m.bg { // Background filters take no snapshots
+				if n == ops/2 && !bg && !forceCT { // Background and ConstantTime filters take no snapshots
 					for _, f := range fs {
 						var buf bytes.Buffer
 						if _, err := f.WriteTo(&buf); err != nil {

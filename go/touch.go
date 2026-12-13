@@ -333,20 +333,6 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			mu.Unlock() // another first touch got there first: count as a hit
 			fpd = w0 >> 47
 		}
-		// A repeat within its last touch's tick, on the first look: one swap
-		// (S4). Drip builds only (oneStep); not in lab/sw's W16 builds, whose
-		// tallies follow today's path.
-		if dripOn && first && !ct && !w16On && min(window, f.horizon) >= f.unit {
-			if r, ok := f.oneStep(i, fpd, tg, window, now, wantCount, &pt); ok {
-				if f.sketchLive(now) && wantCount { // Seen already: CheckAndTouch skips the overflow read, as below
-					f.addSketch(&r, h, window, now)
-				}
-				if pushOn {
-					pt.done(f, h, now)
-				}
-				return r
-			}
-		}
 		// The count: slot i held h when it was found.
 		w0 := atomic.LoadUint64(&f.words[i])
 		if w0>>47 != fpd {
@@ -356,6 +342,21 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			continue // slot was reclaimed, or handed to another key, between find and load; retry
 		}
 		last := w0 & tsMask
+		// A repeat within its last touch's tick, on the first look: one swap
+		// (S4), from the word0 just loaded. Drip builds only (oneStep); not in
+		// lab/sw's W16 builds, whose tallies follow today's path. A swap that
+		// fails leaves w0 stale: today's path then fails its own and retries.
+		if dripOn && first && !ct && !w16On && last == now && min(window, f.horizon) >= f.unit {
+			if r, ok := f.oneStep(i, w0, tg, window, now, wantCount, &pt); ok {
+				if f.sketchLive(now) && wantCount { // Seen already: CheckAndTouch skips the overflow read, as below
+					f.addSketch(&r, h, window, now)
+				}
+				if pushOn {
+					pt.done(f, h, now)
+				}
+				return r
+			}
+		}
 		stale := age(now, last) > f.horizon
 		var w1, ref uint64
 		var over, ok bool

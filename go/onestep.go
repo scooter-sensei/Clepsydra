@@ -24,17 +24,19 @@ var testHookOneStep func()
 // a hot entry (word1 points to it), a saturated key, or a drip log that
 // isn't valid (next0 would restart or regrow it); not without a 16-byte
 // swap. A swap that fails leaves the touch to today's path. pt (lab/sw W13)
-// tallies the push as today's table path does.
-func (f *Filter) oneStep(i int, fpd, tg, window, now uint64, wantCount bool, pt *pushTally) (Result, bool) {
+// tallies the push as today's table path does. w0 is the slot's word0 as
+// touch's count path loaded it, its fingerprint checked: touch calls only
+// when its last touch is this tick, so a touch the one-step can't count
+// pays no call. A slot that no longer holds w0 fails the swap.
+func (f *Filter) oneStep(i int, w0, tg, window, now uint64, wantCount bool, pt *pushTally) (Result, bool) {
 	if !dripOn || !cpu.HasCAS2 || testNoOneStep || min(window, f.horizon) < f.unit { // the call's own terms first: no loads
 		return Result{}, false
 	}
 	w := f.words[i : i+2 : i+2]
-	w0 := atomic.LoadUint64(&w[0])
 	w1 := atomic.LoadUint64(&w[1])
 	c := w1 & regMask
-	if w0>>47 != fpd || w1>>tagShift != tg || isHot(w1) || w0&tsMask != now || w0&satBit != 0 ||
-		c == 0 || c >= satPerUnit-1 || dripOn && dripOf(w0)&dripV == 0 {
+	if w1>>tagShift != tg || isHot(w1) || w0&tsMask != now || w0&satBit != 0 ||
+		c == 0 || c >= satPerUnit-1 || dripOf(w0)&dripV == 0 {
 		return Result{}, false
 	}
 	n0 := f.next0(w0, now)

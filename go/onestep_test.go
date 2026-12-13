@@ -240,30 +240,34 @@ func TestOneStepRefuses(t *testing.T) {
 		t.Fatal("the key isn't in the table")
 	}
 	w0, w1 := f.words[i], f.words[i+1]
+	if w0>>47 != fpd {
+		t.Fatalf("word0 %#x doesn't hold the key's fingerprint %#x", w0, fpd)
+	}
 	cases := []struct {
-		name           string
-		n0, n1         uint64
-		fpd, window, t uint64
-		skip           bool
+		name      string
+		n0, n1    uint64
+		stale     uint64 // the caller's word0 is n0 ^ stale: a slot that no longer holds it
+		window, t uint64
+		skip      bool
 	}{
-		{"another key's fingerprint", w0, w1, fpd ^ 2, f.horizon, now, false},
-		{"another key's tag", w0, w1 ^ 1<<tagShift, fpd, f.horizon, now, false},
-		{"word1 held by a writer", w0, tagBusy<<tagShift | w1&regMask, fpd, f.horizon, now, false},
-		{"a hot entry", w0, w1&^regMask | 1<<bucketBits0, fpd, f.horizon, now, false},
-		{"an earlier tick", w0&^tsMask | (now - 1), w1, fpd, f.horizon, now, false},
-		{"saturated", w0 | satBit, w1, fpd, f.horizon, now, false},
-		{"an empty register", w0, w1 &^ regMask, fpd, f.horizon, now, false},
-		{"a full bucket", w0, w1&^regMask | (satPerUnit - 1), fpd, f.horizon, now, false},
-		{"a window under a unit", w0, w1, fpd, f.unit - 1, now, false},
-		{"an invalid drip log", w0 &^ (dripV << dripShift), w1, fpd, f.horizon, now, false},
-		{"a log next0 leaves as it is", w0 &^ (dripMask << dripShift), w1, fpd, f.horizon, now, false},
+		{"a word0 the slot no longer holds", w0, w1, 2 << 47, f.horizon, now, false},
+		{"another key's tag", w0, w1 ^ 1<<tagShift, 0, f.horizon, now, false},
+		{"word1 held by a writer", w0, tagBusy<<tagShift | w1&regMask, 0, f.horizon, now, false},
+		{"a hot entry", w0, w1&^regMask | 1<<bucketBits0, 0, f.horizon, now, false},
+		{"an earlier tick", w0&^tsMask | (now - 1), w1, 0, f.horizon, now, false},
+		{"saturated", w0 | satBit, w1, 0, f.horizon, now, false},
+		{"an empty register", w0, w1 &^ regMask, 0, f.horizon, now, false},
+		{"a full bucket", w0, w1&^regMask | (satPerUnit - 1), 0, f.horizon, now, false},
+		{"a window under a unit", w0, w1, 0, f.unit - 1, now, false},
+		{"an invalid drip log", w0 &^ (dripV << dripShift), w1, 0, f.horizon, now, false},
+		{"a log next0 leaves as it is", w0 &^ (dripMask << dripShift), w1, 0, f.horizon, now, false},
 	}
 	for _, c := range cases {
 		if c.skip {
 			continue
 		}
 		f.words[i], f.words[i+1] = c.n0, c.n1
-		if _, ok := f.oneStep(i, c.fpd, tg, c.window, c.t, true, &pushTally{}); ok {
+		if _, ok := f.oneStep(i, c.n0^c.stale, tg, c.window, c.t, true, &pushTally{}); ok {
 			t.Errorf("%s: the one-step counted", c.name)
 		}
 		if f.words[i] != c.n0 || f.words[i+1] != c.n1 {
@@ -271,7 +275,7 @@ func TestOneStepRefuses(t *testing.T) {
 		}
 	}
 	f.words[i], f.words[i+1] = w0, w1
-	if r, ok := f.oneStep(i, fpd, tg, f.horizon, now, true, &pushTally{}); !ok || r.Count != 4 || r.Upper != 4 || !r.Seen {
+	if r, ok := f.oneStep(i, w0, tg, f.horizon, now, true, &pushTally{}); !ok || r.Count != 4 || r.Upper != 4 || !r.Seen {
 		t.Fatalf("the slot as it was: %+v %v, want a count of 4", r, ok)
 	}
 }

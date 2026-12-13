@@ -397,34 +397,41 @@ func TestCoarseClock(t *testing.T) {
 	f.Close() // idempotent
 }
 
-// TestMemoryOnFirstUse: a filter that never evicts holds only its table;
-// the stash comes with the first eviction, the overflow table with the
-// first history the stash drops.
+// TestMemoryOnFirstUse: a filter that never evicts holds only its table,
+// and the full-line bits once a search has made them; the stash comes with
+// the first eviction, the overflow table with the first history the stash
+// drops.
 func TestMemoryOnFirstUse(t *testing.T) {
 	if forceCT || forceBG {
 		t.Skip("ConstantTime and Background allocate the stash on the first insert that waits for a slot")
 	}
 	f := newTest(t, 4096, time.Minute)
 	table := 16 * f.Slots()
+	bits := func() int { // the full-line bits (linebits.go), made by the first search
+		if p := f.lineBits.Load(); p != nil && !lineBytesOff {
+			return 8 * len(*p)
+		}
+		return 0
+	}
 	for i := range uint64(f.Slots() * 85 / 100) {
 		f.TouchAt(mix64(i), 0, 1)
 	}
-	if f.Evictions() != 0 || f.Bytes() != table {
-		t.Fatalf("at 85%% load: %d evictions, %d bytes, want 0 and the table's %d", f.Evictions(), f.Bytes(), table)
+	if f.Evictions() != 0 || f.Bytes() != table+bits() {
+		t.Fatalf("at 85%% load: %d evictions, %d bytes, want 0 and the table's %d + line bits %d", f.Evictions(), f.Bytes(), table, bits())
 	}
 	stash := int(f.stashN)*stashWays*int(unsafe.Sizeof(stashEntry{})) + 8*int((f.stashN+63)/64)
 	for i := uint64(1 << 40); f.Evictions() == 0; i++ {
 		f.TouchAt(mix64(i), 0, 1)
 	}
-	if f.Bytes() != table+stash {
-		t.Fatalf("after the first eviction: %d bytes, want table %d + stash %d", f.Bytes(), table, stash)
+	if f.Bytes() != table+bits()+stash {
+		t.Fatalf("after the first eviction: %d bytes, want table %d + line bits %d + stash %d", f.Bytes(), table, bits(), stash)
 	}
 	for i := uint64(1 << 41); f.Folded() == 0; i++ {
 		for range 4 { // SpillMin: lighter histories are shed, not kept
 			f.TouchAt(mix64(i), 0, 1)
 		}
 	}
-	if g := f.gh.Load(); g == nil || f.Bytes() != table+stash+8*len(g.words) {
+	if g := f.gh.Load(); g == nil || f.Bytes() != table+bits()+stash+8*len(g.words) {
 		t.Fatalf("after the first fold: %d bytes, want the overflow table's too", f.Bytes())
 	}
 }

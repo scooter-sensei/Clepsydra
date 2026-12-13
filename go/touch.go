@@ -334,8 +334,9 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			fpd = w0 >> 47
 		}
 		// A repeat within its last touch's tick, on the first look: one swap
-		// (S4). Not in lab/sw's W16 builds, whose tallies follow today's path.
-		if first && !ct && !w16On {
+		// (S4). Drip builds only (oneStep); not in lab/sw's W16 builds, whose
+		// tallies follow today's path.
+		if dripOn && first && !ct && !w16On && min(window, f.horizon) >= f.unit {
 			if r, ok := f.oneStep(i, fpd, tg, window, now, wantCount, &pt); ok {
 				if f.sketchLive(now) && wantCount { // Seen already: CheckAndTouch skips the overflow read, as below
 					f.addSketch(&r, h, window, now)

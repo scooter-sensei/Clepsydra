@@ -17,14 +17,16 @@ var testHookOneStep func()
 // touch, when all of the register's events are in its newest bucket and the
 // bucket can take one more. One 16-byte swap stores word0 as next0 moves it
 // (the drip log's push) and word1 + 1, where today's path swaps word0, then
-// word1 (bump). The answer is today's: the count is the newest bucket's,
-// which a window of a unit or more holds whole. Not for a hot entry (word1
-// points to it), a saturated key, or a drip log that isn't valid (next0
-// would restart or regrow it); not without a 16-byte swap. A swap that fails
-// leaves the touch to today's path. pt (lab/sw W13) tallies the push as
-// today's table path does.
+// word1 (bump). Only where next0 moves word0: where it doesn't (no drip log,
+// or a log whose field has emptied) today's path is one 8-byte swap, which a
+// 16-byte one would replace at a loss. The answer is today's: the count is
+// the newest bucket's, which a window of a unit or more holds whole. Not for
+// a hot entry (word1 points to it), a saturated key, or a drip log that
+// isn't valid (next0 would restart or regrow it); not without a 16-byte
+// swap. A swap that fails leaves the touch to today's path. pt (lab/sw W13)
+// tallies the push as today's table path does.
 func (f *Filter) oneStep(i int, fpd, tg, window, now uint64, wantCount bool, pt *pushTally) (Result, bool) {
-	if !cpu.HasCAS2 || testNoOneStep || min(window, f.horizon) < f.unit { // the call's own terms first: no loads
+	if !dripOn || !cpu.HasCAS2 || testNoOneStep || min(window, f.horizon) < f.unit { // the call's own terms first: no loads
 		return Result{}, false
 	}
 	w := f.words[i : i+2 : i+2]
@@ -35,10 +37,13 @@ func (f *Filter) oneStep(i int, fpd, tg, window, now uint64, wantCount bool, pt 
 		c == 0 || c >= satPerUnit-1 || dripOn && dripOf(w0)&dripV == 0 {
 		return Result{}, false
 	}
+	n0 := f.next0(w0, now)
+	if n0 == w0 {
+		return Result{}, false
+	}
 	if testHookOneStep != nil {
 		testHookOneStep()
 	}
-	n0 := f.next0(w0, now)
 	if !cpu.CAS2(&w[0], w0, w1, n0, w1+1) {
 		return Result{}, false
 	}

@@ -127,7 +127,8 @@ func TestOneStepMatchesTouch(t *testing.T) {
 			if hot == 0 && cfg.Hot >= 0 {
 				t.Fatal("no key took a hot entry")
 			}
-			if (m.never || forceCT) && fired != 0 || !m.never && !forceCT && cpu.HasCAS2 && fired == 0 {
+			canFire := dripOn && cpu.HasCAS2 && !forceCT // only where today's path swaps word0 and word1 (drip builds); never ConstantTime
+			if (m.never || !canFire) && fired != 0 || !m.never && canFire && fired == 0 {
 				t.Fatalf("%d one-step swaps (never: %v)", fired, m.never)
 			}
 		})
@@ -150,20 +151,28 @@ func TestOneStepFires(t *testing.T) {
 	before := tpGet(tpOneStep)
 	const keys, touches = 100, 20
 	now := uint64(1000)
+	want := 0 // the repeats whose slot, read before the touch, meets every condition
 	for k := range keys {
 		h := mix64(uint64(k) + 1)
 		for j := range touches {
+			if i, _ := f.locateAt(h, fingerprint(h), tag(h)); i >= 0 {
+				w0, w1 := f.words[i], f.words[i+1]
+				c := w1 & regMask
+				if dripOn && cpu.HasCAS2 && !forceCT && w0&tsMask == now && w0&satBit == 0 && !isHot(w1) &&
+					0 < c && c < satPerUnit-1 && dripOf(w0)&dripV != 0 && f.next0(w0, now) != w0 {
+					want++
+				}
+			}
 			if r := f.TouchAt(h, f.horizon, now); r.Count != j+1 || r.Upper != j+1 || !r.Seen && j > 0 {
 				t.Fatalf("key %d, touch %d: %+v", k, j+1, r)
 			}
 		}
 	}
-	want := keys * min(touches-1, satPerUnit-2)
-	if !cpu.HasCAS2 || forceCT { // TF_CT=1: every filter ConstantTime, where it never fires
-		want = 0
-	}
 	if fired != want {
 		t.Fatalf("%d one-step swaps, want %d", fired, want)
+	}
+	if dripOn && cpu.HasCAS2 && !forceCT && want < keys*5 {
+		t.Fatalf("%d one-step swaps for %d keys: the log stops moving too soon", want, keys)
 	}
 	if got := tpGet(tpOneStep) - before; tpCount && got != uint64(want) {
 		t.Fatalf("tpcount: %d one-step swaps, want %d", got, want)
@@ -174,8 +183,8 @@ func TestOneStepFires(t *testing.T) {
 // one-step's loads and its swap fails the swap, and the touch counts by
 // today's path: each touch counted once.
 func TestOneStepRetryTakesTodaysPath(t *testing.T) {
-	if !cpu.HasCAS2 {
-		t.Skip("no 16-byte swap")
+	if !cpu.HasCAS2 || !dripOn {
+		t.Skip("no 16-byte swap, or no drip log (the one-step is off)")
 	}
 	if forceCT {
 		t.Skip("TF_CT=1: every filter ConstantTime, where the one-step never fires")
@@ -213,8 +222,8 @@ func TestOneStepRetryTakesTodaysPath(t *testing.T) {
 // runs can't reach some of these (word1 held by a writer mid-move: a busy tag;
 // a drip log invalid at a same-tick repeat), so each is set by hand.
 func TestOneStepRefuses(t *testing.T) {
-	if !cpu.HasCAS2 {
-		t.Skip("no 16-byte swap")
+	if !cpu.HasCAS2 || !dripOn {
+		t.Skip("no 16-byte swap, or no drip log (the one-step is off)")
 	}
 	f, err := New(Config{Capacity: 1024, Horizon: time.Minute, Resolution: time.Millisecond})
 	if err != nil {
@@ -246,7 +255,8 @@ func TestOneStepRefuses(t *testing.T) {
 		{"an empty register", w0, w1 &^ regMask, fpd, f.horizon, now, false},
 		{"a full bucket", w0, w1&^regMask | (satPerUnit - 1), fpd, f.horizon, now, false},
 		{"a window under a unit", w0, w1, fpd, f.unit - 1, now, false},
-		{"an invalid drip log", w0 &^ (dripV << dripShift), w1, fpd, f.horizon, now, !dripOn},
+		{"an invalid drip log", w0 &^ (dripV << dripShift), w1, fpd, f.horizon, now, false},
+		{"a log next0 leaves as it is", w0 &^ (dripMask << dripShift), w1, fpd, f.horizon, now, false},
 	}
 	for _, c := range cases {
 		if c.skip {

@@ -246,7 +246,9 @@ TEST(TestCTWaitingKeysUnderRaces) {
 
 // TestDisplacedBitTracksLine (go/disp_test.go): under concurrent churn with
 // relocations, evictions and sweeps, every entry's displaced bit must say
-// which of its two lines it is in; otherwise locate would miss it.
+// which of its two lines it is in; otherwise locate would miss it. A key whose
+// two lines are one (alt(p, fp) == p) may sit there with either bit: locate
+// looks in p with the bit clear, then in p again with it set.
 TEST(TestDisplacedBitTracksLine) {
   const u64 capN = 20'000;
   const int workers = 8;
@@ -274,8 +276,9 @@ TEST(TestDisplacedBitTracksLine) {
     u64 h = key(k, now);
     u64 hfp = fingerprint(h), tg = tag(h);
     u64 p = c.primary(h);
-    i64 inP = findAny(c, p, hfp, tg), inAlt = findAny(c, c.alt(p, hfp), hfp, tg);
-    if (inP >= 0 && (c.words[static_cast<std::size_t>(inP)].load() & dispBit) != 0)
+    u64 a = c.alt(p, hfp);
+    i64 inP = findAny(c, p, hfp, tg), inAlt = findAny(c, a, hfp, tg);
+    if (inP >= 0 && a != p && (c.words[static_cast<std::size_t>(inP)].load() & dispBit) != 0)
       FATALF("key %d in its primary line marked displaced", k);
     if (inP < 0 && inAlt >= 0 && (c.words[static_cast<std::size_t>(inAlt)].load() & dispBit) == 0)
       FATALF("key %d in its alternate line not marked displaced", k);

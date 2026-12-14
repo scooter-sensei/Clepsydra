@@ -17,7 +17,9 @@ func (f *Filter) findAny(line, fp, tg uint64) int {
 
 // Under concurrent churn with relocations, evictions and sweeps, every
 // entry's displaced bit must say which of its two lines it is in; otherwise
-// locate would miss it.
+// locate would miss it. A key whose two lines are one (alt(p, fp) == p) may
+// sit there with either bit: locate looks in p with the bit clear, then in
+// p again with it set.
 func TestDisplacedBitTracksLine(t *testing.T) {
 	const capN, workers = 20_000, 8
 	f := newTest(t, capN, time.Second)
@@ -48,8 +50,9 @@ func TestDisplacedBitTracksLine(t *testing.T) {
 		h := key(k, now)
 		fp, tg := fingerprint(h), tag(h)
 		p := f.primary(h)
-		inP, inAlt := f.findAny(p, fp, tg), f.findAny(f.alt(p, fp), fp, tg)
-		if inP >= 0 && atomic.LoadUint64(&f.words[inP])&dispBit != 0 {
+		a := f.alt(p, fp)
+		inP, inAlt := f.findAny(p, fp, tg), f.findAny(a, fp, tg)
+		if inP >= 0 && a != p && atomic.LoadUint64(&f.words[inP])&dispBit != 0 {
 			t.Fatalf("key %d in its primary line marked displaced", k)
 		}
 		if inP < 0 && inAlt >= 0 && atomic.LoadUint64(&f.words[inAlt])&dispBit == 0 {

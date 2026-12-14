@@ -15,10 +15,12 @@ import (
 // every call alike and end with the same words, in each mode: any window,
 // half a unit (the one-step never fires), a unit, the horizon, Background
 // (the placer run at seeded points, as the one-thread fuzzer runs it), no
-// hot entries, few, and SpillMin 1 and 4. The
+// hot entries, few, SpillMin 1 and 4, and long runs. The
 // calls mix TouchAt, CheckAndTouchAt, TouchIfUnderAt (limits on both sides
 // of the exact log's) and CountAt on 2,000 keys over about four horizons, a
-// third of them the last call's key again in the same tick. A quarter of the
+// third of them the last call's key again in the same tick (fifteen in
+// sixteen in long runs, which empty the drip field: next0 then leaves word0
+// as it is). A quarter of the
 // keys drawn are one of 8 heavy keys, which saturate and take hot entries;
 // an eighth of the calls run at a clock up to two units behind (a drip log
 // goes invalid there, and regrows).
@@ -30,16 +32,18 @@ func TestOneStepMatchesTouch(t *testing.T) {
 		bg     bool
 		window func(*Filter, *rand.Rand) uint64
 		never  bool // the one-step must not fire
+		runs   bool // the last call's key again in fifteen calls of sixteen
 	}{
-		{"any-window", nil, false, anyWindow, false},
-		{"half-unit", nil, false, func(f *Filter, _ *rand.Rand) uint64 { return max(1, f.unit/2) }, true},
-		{"unit", nil, false, func(f *Filter, _ *rand.Rand) uint64 { return f.unit }, false},
-		{"horizon", nil, false, func(f *Filter, _ *rand.Rand) uint64 { return f.horizon }, false},
-		{"background", nil, true, anyWindow, false},
-		{"no-hot", func(c *Config) { c.Hot = -1 }, false, anyWindow, false},
-		{"few-hot", func(c *Config) { c.Hot = 2 }, false, anyWindow, false},
-		{"spill1", func(c *Config) { c.SpillMin = 1 }, false, anyWindow, false},
-		{"spill4", func(c *Config) { c.SpillMin = 4 }, false, anyWindow, false},
+		{"any-window", nil, false, anyWindow, false, false},
+		{"half-unit", nil, false, func(f *Filter, _ *rand.Rand) uint64 { return max(1, f.unit/2) }, true, false},
+		{"unit", nil, false, func(f *Filter, _ *rand.Rand) uint64 { return f.unit }, false, false},
+		{"horizon", nil, false, func(f *Filter, _ *rand.Rand) uint64 { return f.horizon }, false, false},
+		{"background", nil, true, anyWindow, false, false},
+		{"no-hot", func(c *Config) { c.Hot = -1 }, false, anyWindow, false, false},
+		{"few-hot", func(c *Config) { c.Hot = 2 }, false, anyWindow, false, false},
+		{"spill1", func(c *Config) { c.SpillMin = 1 }, false, anyWindow, false, false},
+		{"spill4", func(c *Config) { c.SpillMin = 4 }, false, anyWindow, false, false},
+		{"long-runs", nil, false, anyWindow, false, true},
 	}
 	ops := 100_000
 	if testing.Short() {
@@ -70,9 +74,10 @@ func TestOneStepMatchesTouch(t *testing.T) {
 			rng := rand.New(rand.NewPCG(uint64(mi), 7))
 			salt := rng.Uint64()
 			now, at, h, w := uint64(1), uint64(1), uint64(0), uint64(1)
-			hot := 0
+			hot, emptied := 0, 0
+			canFire := dripOn && cpu.HasCAS2 && !forceCT // only where today's path swaps word0 and word1 (drip builds); never ConstantTime
 			for n := range ops {
-				if n == 0 || rng.IntN(3) > 0 { // else the last call's key again, in the same tick
+				if n == 0 || !m.runs && rng.IntN(3) > 0 || m.runs && rng.IntN(16) == 0 { // else the last call's key again, in the same tick
 					h = mix64(salt ^ rng.Uint64N(2000))
 					if rng.IntN(4) == 0 {
 						h = mix64(salt ^ 1<<62 ^ rng.Uint64N(8))
@@ -97,7 +102,23 @@ func TestOneStepMatchesTouch(t *testing.T) {
 						return f.CountAt(h, w, at), true
 					}
 				}
+				take := false // a TouchAt whose slot meets every one of the one-step's conditions
+				if op < 10 && canFire && min(w, a.horizon) >= a.unit {
+					if i, _ := a.locateAt(h, fingerprint(h), tag(h)); i >= 0 {
+						w0, w1 := a.words[i], a.words[i+1]
+						c := w1 & regMask
+						take = w0&tsMask == at && w0&satBit == 0 && !isHot(w1) && 0 < c && c < satPerUnit-1 && dripOf(w0)&dripV != 0
+						if take && a.next0(w0, at) == w0 {
+							emptied++
+						}
+					}
+				}
+				f0 := fired
 				ra, oka := call(a)
+				if take && fired == f0 {
+					t.Fatalf("call %d on %#x at %d: a repeat meeting every condition, not taken by the one-step (%d with an emptied drip field so far)",
+						n, h, at, emptied)
+				}
 				testNoOneStep = true
 				rb, okb := call(b)
 				testNoOneStep = false
@@ -123,13 +144,18 @@ func TestOneStepMatchesTouch(t *testing.T) {
 				t.Fatalf("counters differ: evictions %d %d, folded %d %d, promoted %d %d, waited %d %d",
 					a.Evictions(), b.Evictions(), a.Folded(), b.Folded(), a.Promoted(), b.Promoted(), a.Waited(), b.Waited())
 			}
-			t.Logf("%d one-step swaps in %d calls, %d on a key with a hot entry", fired, ops, hot)
+			if pa, pb := a.pushCounts(), b.pushCounts(); pa != pb { // tfpush builds (lab/sw W13): the push tallied as today's path tallies it
+				t.Fatalf("push tallies differ: with the one-step %v, without %v", pa.N, pb.N)
+			}
+			t.Logf("%d one-step swaps in %d calls, %d on a key with a hot entry, %d on an emptied drip field", fired, ops, hot, emptied)
 			if hot == 0 && cfg.Hot >= 0 {
 				t.Fatal("no key took a hot entry")
 			}
-			canFire := dripOn && cpu.HasCAS2 && !forceCT // only where today's path swaps word0 and word1 (drip builds); never ConstantTime
 			if (m.never || !canFire) && fired != 0 || !m.never && canFire && fired == 0 {
 				t.Fatalf("%d one-step swaps (never: %v)", fired, m.never)
+			}
+			if m.runs && canFire && emptied == 0 {
+				t.Fatal("no repeat on an emptied drip field")
 			}
 		})
 	}
@@ -137,8 +163,8 @@ func TestOneStepMatchesTouch(t *testing.T) {
 
 // TestOneStepFires: 100 keys touched 20 times each in one tick. The first
 // touch claims the slot; each later one counts by the one-step while the
-// register's newest bucket can take one more: satPerUnit-2 of them a key, or
-// all 19.
+// register's newest bucket can take one more, the drip field emptied or not:
+// satPerUnit-2 of them a key, or all 19.
 func TestOneStepFires(t *testing.T) {
 	f, err := New(Config{Capacity: 1024, Horizon: time.Minute, Resolution: time.Millisecond})
 	if err != nil {
@@ -159,7 +185,7 @@ func TestOneStepFires(t *testing.T) {
 				w0, w1 := f.words[i], f.words[i+1]
 				c := w1 & regMask
 				if dripOn && cpu.HasCAS2 && !forceCT && w0&tsMask == now && w0&satBit == 0 && !isHot(w1) &&
-					0 < c && c < satPerUnit-1 && dripOf(w0)&dripV != 0 && f.next0(w0, now) != w0 {
+					0 < c && c < satPerUnit-1 && dripOf(w0)&dripV != 0 {
 					want++
 				}
 			}
@@ -171,8 +197,8 @@ func TestOneStepFires(t *testing.T) {
 	if fired != want {
 		t.Fatalf("%d one-step swaps, want %d", fired, want)
 	}
-	if dripOn && cpu.HasCAS2 && !forceCT && want < keys*5 {
-		t.Fatalf("%d one-step swaps for %d keys: the log stops moving too soon", want, keys)
+	if dripOn && cpu.HasCAS2 && !forceCT && want != keys*min(touches-1, satPerUnit-2) {
+		t.Fatalf("%d one-step swaps for %d keys' %d repeats each: a repeat refused", want, keys, touches-1)
 	}
 	if got := tpGet(tpOneStep) - before; tpCount && got != uint64(want) {
 		t.Fatalf("tpcount: %d one-step swaps, want %d", got, want)
@@ -260,7 +286,6 @@ func TestOneStepRefuses(t *testing.T) {
 		{"a full bucket", w0, w1&^regMask | (satPerUnit - 1), 0, f.horizon, now, false},
 		{"a window under a unit", w0, w1, 0, f.unit - 1, now, false},
 		{"an invalid drip log", w0 &^ (dripV << dripShift), w1, 0, f.horizon, now, false},
-		{"a log next0 leaves as it is", w0 &^ (dripMask << dripShift), w1, 0, f.horizon, now, false},
 	}
 	for _, c := range cases {
 		if c.skip {
@@ -277,5 +302,40 @@ func TestOneStepRefuses(t *testing.T) {
 	f.words[i], f.words[i+1] = w0, w1
 	if r, ok := f.oneStep(i, w0, tg, f.horizon, now, true, &pushTally{}); !ok || r.Count != 4 || r.Upper != 4 || !r.Seen {
 		t.Fatalf("the slot as it was: %+v %v, want a count of 4", r, ok)
+	}
+}
+
+// TestOneStepEmptiedLog: a same-tick repeat whose drip field has emptied
+// (next0 leaves word0 as it is) counts by the one-step: its swap writes
+// word0 back as it was and word1 + 1, the slot today's path leaves with its
+// one swap of word1.
+func TestOneStepEmptiedLog(t *testing.T) {
+	if !cpu.HasCAS2 || !dripOn {
+		t.Skip("no 16-byte swap, or no drip log (the one-step is off)")
+	}
+	f, err := New(Config{Capacity: 1024, Horizon: time.Minute, Resolution: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	h, now := mix64(7), uint64(1000)
+	for range 3 {
+		f.TouchAt(h, f.horizon, now)
+	}
+	tg := tag(h)
+	i, _ := f.locateAt(h, fingerprint(h), tg)
+	if i < 0 {
+		t.Fatal("the key isn't in the table")
+	}
+	w0, w1 := f.words[i]&^(dripMask<<dripShift), f.words[i+1]
+	if dripOf(w0)&dripV == 0 || f.next0(w0, now) != w0 {
+		t.Fatalf("word0 %#x: not a valid log whose field has emptied", w0)
+	}
+	f.words[i] = w0
+	if r, ok := f.oneStep(i, w0, tg, f.horizon, now, true, &pushTally{}); !ok || r.Count != 4 || r.Upper != 4 || !r.Seen {
+		t.Fatalf("an emptied field: %+v %v, want a count of 4", r, ok)
+	}
+	if f.words[i] != w0 || f.words[i+1] != w1+1 {
+		t.Fatalf("the slot is %#x %#x, want %#x %#x", f.words[i], f.words[i+1], w0, w1+1)
 	}
 }

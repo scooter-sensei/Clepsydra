@@ -17,9 +17,10 @@ var testHookOneStep func()
 // touch, when all of the register's events are in its newest bucket and the
 // bucket can take one more. One 16-byte swap stores word0 as next0 moves it
 // (the drip log's push) and word1 + 1, where today's path swaps word0, then
-// word1 (bump). Only where next0 moves word0: where it doesn't (no drip log,
-// or a log whose field has emptied) today's path is one 8-byte swap, which a
-// 16-byte one would replace at a loss. The answer is today's: the count is
+// word1 (bump), then reads the count back (estimateAt). Where next0 leaves
+// word0 as it is (a log whose field has emptied), the swap writes word0 back
+// as it was, in place of today's one 8-byte swap of word1 and the same read
+// (S6). Drip builds only. The answer is today's: the count is
 // the newest bucket's, which a window of a unit or more holds whole. Not for
 // a hot entry (word1 points to it), a saturated key, or a drip log that
 // isn't valid (next0 would restart or regrow it); not without a 16-byte
@@ -40,9 +41,6 @@ func (f *Filter) oneStep(i int, w0, tg, window, now uint64, wantCount bool, pt *
 		return Result{}, false
 	}
 	n0 := f.next0(w0, now)
-	if n0 == w0 {
-		return Result{}, false
-	}
 	if testHookOneStep != nil {
 		testHookOneStep()
 	}

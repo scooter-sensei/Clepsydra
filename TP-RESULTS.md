@@ -205,3 +205,252 @@ both sides; its last seven alone read 1.07.
 | S2 / map, t1 | 0.4295 | 0.3265 | 0.2936 | 0.2760 | 0.2764 | 0.3772 | 0.3253 |
 
 Ranges: 0.3908-0.4331, 0.3174-0.3320, 0.2877-0.2964, 0.2701-0.2781, 0.2668-0.2775 and 0.3768-0.3812.
+
+## Readings (S3, S4, S5)
+
+Each stage stacked on the last kept one (`lab/tp-s3` on `lab/tp-s2`, then `lab/tp-s4`, `lab/tp-s5`), read by the
+rule above; binaries as for S0-S2.
+
+- **S3** (51ca6d8): the overflow table's floors loaded after its entries (ca5041b, main's 76211c5); its 46 entries
+  matched at once on amd64 with SSE2, each bucket's floors word loaded last (a488689); a read that no entry can
+  match decodes only the floors (0e0d7a5). Off under ConstantTime and `-race`, where the loop reads.
+- **S4** (e7fcace): a repeat within the tick of its key's last touch, all its events in the newest bucket, counted by
+  one 16-byte swap of both slot words (the drip log's push and the count), where today's path swaps word0, then word1
+  (b5e1cf0). Drip builds only, and only where next0 moves word0 (34c57b7): once a drip field has emptied (11 pushes in
+  a tick) today's path is one 8-byte swap. Called from the count path once it has loaded word0, and only when its
+  last touch is this tick (e7fcace); called straight after the lookup, it cost every touch, and Batch read 1.16 of
+  S3's. Off under ConstantTime, for hot entries and saturated keys, and without a 16-byte swap.
+- **S5** (c9d7394): a word of bits for every 32 lines, a line's bit set when every slot in it holds an entry live past
+  the end of the current quarter of the horizon; a search moving an entry to its alternate line skips a line whose
+  bit holds for this quarter, as the scan of a full line would (f977593). An install of an entry that frees within
+  the quarter, an abandoned copy and the expiry sweep clear the bit; a restored snapshot drops the words. Made by a
+  filter's first eviction and off under ConstantTime (c9d7394): a filter that never evicts holds only its table, and a
+  ConstantTime filter searches as before.
+
+### Gates (S3)
+
+- **G1-G3.** Answers and the one-thread fuzzer's 60 tallies equal S2's in all three builds; `tpsnap`'s snapshot
+  word differs from G0's as since S1, its answers the same.
+- **G4.** `Bytes()` and `MaxTick` unchanged; no allocation added.
+- **G5.** `short` and `shortd` pass; `full` passes except `race-full`, which fails exactly G0's known `tfdrip`
+  failures with no data race, its output equal to S2's.
+- **G6.** Not run: the scan loads the loop's words in the loop's order, floors last, and answers alike on the same
+  words (`TestScanMatchesLoop`, 10^6 fills; `TestGhostFloorRace`'s scan leg).
+- **G7.** Benchmark medians 0.94-1.01 of S2's; target 8 is 88.4 ns. `tail` passes.
+- **G8.** Touch at the 1 µs pad 50.5-50.8%; AutoPad Count 50.7-51.6% (3 runs).
+
+### S3 (12 pairs a flood, t12)
+
+Median (min-max, pairs at or above 1.00).
+
+| flood | S3 / S2 | S3 / map |
+|---|---|---|
+| heavy1x | 0.9331 (0.6643-1.1473, 3) | 0.7036 (0.6681-0.7740, 0) |
+| heavy2x | 1.0380 (0.4335-1.3609, 8) | 0.5999 (0.5477-0.6459, 0) |
+| heavy4x | 1.1530 (0.8930-1.8102, 10) | 0.5530 (0.5314-0.5887, 0) |
+| heavy8x | 1.1349 (0.9993-1.3075, 11) | 0.6132 (0.3791-0.8643, 0) |
+| heavy16x | 1.1553 (1.1329-1.1690, 12) | 0.6932 (0.6058-0.7424, 0) |
+| light16x | 1.0108 (0.8528-1.0854, 8) | 0.8490 (0.8092-0.9147, 0) |
+| **G** | **1.0676** | **0.6621** |
+| verdict | kept | |
+
+heavy1x's median is 0.005 above its floor (0.9280), over the widest range of the six.
+
+### Gates (S4)
+
+- **G1-G3.** Answers and the one-thread fuzzer's 60 tallies equal S3's in all three builds; `tpsnap`'s output is
+  byte-identical to S3's.
+- **G4.** `Bytes()` and `MaxTick` unchanged (`flood-sizing` and `maxtick` equal S3's); no field added.
+- **G5.** `short` and `shortd` pass; `full` passes except `race-full`, which fails exactly G0's known `tfdrip`
+  failures with no data race. The racy regressions read 0 of 300 each; W13's legs pass, with no touch counted twice.
+- **G6.** Not run: the swap compares both words and moves the slot to the state today's two swaps reach with no step
+  between them, so it adds no state a model of today's path lacks; a slot changed since its loads sends the touch down
+  today's path (`TestOneStepRetryTakesTodaysPath`). The race detector can't see a 16-byte swap; the fuzzers test it.
+- **G7.** Benchmark medians against S3's: in `tfdrip,tfregrow` Batch 1.02 (90.6 ns, target 8), Hit 1.02, MissInsert
+  1.00; in the default build 1.00, 0.99, 1.00. `tail` passes.
+- **G8.** Touch at the 1 µs pad 50.4-50.7%; AutoPad Count 50.9-51.1% (3 runs).
+- **Shared tags.** `TestAbandonedMoveKeepsCounts` with every cold key on a hot key's tag and the window at the
+  horizon, 1,500 runs each: S3 read a hot key one high in 4, S4 in 9, all with A29's signature. Thirteen events can't
+  tell the two apart (p ≈ 0.27). The one-step lands on 0.93% of that test's hot-key touches (11 a key a round, at the
+  round's start), so its swap racing an abandoned move is barely exercised there.
+
+### S4 (12 pairs a flood, t12)
+
+Median (min-max, pairs at or above 1.00).
+
+| flood | S4 / S3 | S4 / map |
+|---|---|---|
+| heavy1x | 1.0495 (0.9573-1.9751, 9) | 0.7583 (0.6921-0.8785, 0) |
+| heavy2x | 1.0396 (0.5474-1.2694, 7) | 0.6563 (0.5867-0.7454, 0) |
+| heavy4x | 1.0642 (1.0379-1.2336, 12) | 0.6091 (0.5501-0.6746, 0) |
+| heavy8x | 1.0631 (0.8980-1.0845, 11) | 0.6386 (0.5566-0.7257, 0) |
+| heavy16x | 1.0569 (1.0285-1.0697, 12) | 0.6753 (0.6284-0.7301, 0) |
+| light16x | 1.0021 (0.9108-1.0957, 7) | 0.8417 (0.5387-1.0873, 1) |
+| **G** | **1.0457** | **0.6922** |
+| verdict | kept | |
+
+light16x, where the one-step lands on 11 thousand of 5.2 million touches, reads level with S3.
+
+### Gates (S5)
+
+- **G1-G3.** Built with `tpnolinebytes` (the bits kept out of `Bytes()`, a lab instrument), answers and the
+  one-thread fuzzer's 60 tallies equal S4's in all three builds; `tpsnap`'s output is byte-identical to S4's.
+- **G4.** `MaxTick` unchanged. The bits are 8 bytes per 32 lines (1/16 byte a slot, 0.074 B/key at the steady
+  sizing's 1.18 slots a key), made at a filter's first eviction. Without `tpnolinebytes`, steady `Bytes()`
+  (`tfbench -exact`'s memory line, no flood) is 18.8 B/key as before (target 5: a filter that never evicts makes no
+  bits). Every `flood-sizing` row floods and evicts, so each holds the bits; the rows equal S4's but for B/key, 67 of
+  96 rows 0.1 higher after rounding: the default row 31.1 (target 6; the plan foresaw 31.2), its 16x-once row 20.6 to
+  20.7, the off-default rows' highest 32.8 to 32.9 (above 32 since S0).
+- **G5.** `short` and `shortd` pass; `full` passes except `race-full`, which fails exactly G0's known `tfdrip`
+  failures with no data race; `fulld` passes (run after the reading). The racy regressions read 0 of 300 each; W13's
+  legs, races and fuzzers pass in `tfdrip` and `tfdrip,tfregrow`.
+- **G6.** Not run: the bits change no slot word, and a skip returns what the scan of a full line returns, its budget
+  spent as before. Every change that frees a slot within the quarter clears the bit, and the set reads the line again
+  after its store. A bit wrongly held costs a move, not an answer; `tpLineStale` counts the skips it causes.
+- **G7.** Benchmark medians against S4's: in `tfdrip,tfregrow` Batch 1.00 (90.2 ns, target 8), Hit 1.01,
+  MissInsert 0.91; in the default build 1.01, 1.00, 0.91. `tail` passes.
+- **G8.** Touch at the 1 µs pad 50.6-50.8%; AutoPad Count 50.9-51.4% (3 runs).
+- **A test's flaw.** `TestDisplacedBitTracksLine` failed once under `TF_CT=1` on S5's first head (d796f9c, where the
+  bits still ran under ConstantTime), then passed 150 runs each on S4 and S5. Its key was self-alternate (its
+  alternate line its own); such a key can be placed through the displaced word into its own line, where lookups still
+  find it, and the test calls that an error. S4 placed one so in 30 plain runs (none in 30 under `TF_CT=1`), S5
+  (c9d7394) none in either; from c9d7394, S5's ConstantTime search is S4's. The test is left as it is here.
+
+### S5 (12 pairs a flood, t12)
+
+Median (min-max, pairs at or above 1.00).
+
+| flood | S5 / S4 | S5 / map |
+|---|---|---|
+| heavy1x | 1.0246 (0.6200-1.8379, 7) | 0.7403 (0.7159-0.8434, 0) |
+| heavy2x | 1.0171 (0.8530-1.5967, 7) | 0.6590 (0.6179-0.7062, 0) |
+| heavy4x | 1.0409 (0.8736-2.0523, 10) | 0.6577 (0.5805-0.7088, 0) |
+| heavy8x | 1.0629 (0.8424-1.2972, 9) | 0.6895 (0.6449-0.7508, 0) |
+| heavy16x | 1.0276 (0.6633-1.0857, 11) | 0.6970 (0.6295-0.7850, 0) |
+| light16x | 1.0904 (1.0579-1.1254, 12) | 0.9339 (0.8941-0.9864, 0) |
+| **G** | **1.0436** | **0.7240** |
+| verdict | kept | |
+
+One t12 round under `tpcount`: heavy4x skipped 10.2 million lines and light16x 39.8 million, none of them stale
+(`tpLineStale` 0), and no bit was taken back after its set (`tpLineUndone` 0). light16x gains the most, every pair
+above 1.00.
+
+### The Go stack against the map (S3-S5)
+
+All three stages kept, none dropped:
+
+| stage | against the last kept stage | against the map |
+|---|---|---|
+| S3 (51ca6d8) | 1.0676 (S2) | 0.6621 |
+| S4 (e7fcace) | 1.0457 (S3) | 0.6922 |
+| S5 (c9d7394) | 1.0436 (S4) | 0.7240 |
+
+The last kept stack of S3-S5, S5, against the map: at t12 its own stage reading (12 pairs a flood); at t1 3 pairs a
+flood (`TP_PASS=t1`), reported, not judged. S2's rows for reference; each set ran in its own minutes, so rows are read
+against the map, not against each other.
+
+| flood | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x | G |
+|---|---|---|---|---|---|---|---|
+| S5 / map, t12 | 0.7403 | 0.6590 | 0.6577 | 0.6895 | 0.6970 | 0.9339 | 0.7240 |
+| S5 short of 1.00 by | x1.35 | x1.52 | x1.52 | x1.45 | x1.43 | x1.07 | |
+| S2 / map, t12 | 0.7113 | 0.5554 | 0.5148 | 0.5560 | 0.5595 | 0.8479 | 0.6141 |
+| S5 / map, t1 | 0.4018 | 0.3827 | 0.3786 | 0.3738 | 0.3624 | 0.4758 | 0.3942 |
+| S2 / map, t1 | 0.4295 | 0.3265 | 0.2936 | 0.2760 | 0.2764 | 0.3772 | 0.3253 |
+
+S5's t1 ranges: 0.3622-0.4202, 0.3820-0.4152, 0.3730-0.4022, 0.3560-0.3738, 0.3603-0.3651 and 0.4560-0.4831.
+
+The bar is not met in Go: no flood's median reaches 1.00, and none of S5's 72 t12 pairs does. By the rule the bar is
+read in Rust.
+
+- **Bytes added.** S3 and S4 none. S5 8 bytes per 32 lines (1/16 byte a slot), made at a filter's first eviction:
+  steady `Bytes()` 18.8 B/key unchanged (target 5); the flood rows 0.1 B/key higher or the same after rounding, the
+  default row 31.1 (target 6).
+- **What the gates checked.** For each stage: answers, snapshots and the one-thread fuzzer's tallies equal the stage
+  before in all three builds (G1-G3); `Bytes()` and `MaxTick` (G4); the short suites, `full` with the race detector,
+  the racy regressions 300 times each, and from S4 W13's legs and fuzzers (G5); the benchmark medians and `tail` (G7);
+  the timing distinguisher under ConstantTime (G8). G6, a TLA+ model, was run for none of the three: S3 adds no
+  protocol and S4 no state today's path lacks; S5 adds words of its own, shared between threads and set and cleared by
+  their own compare-and-swaps, whose correctness was argued and tested (its tests, the fuzzers, the stale-skip count)
+  but not modelled. On S5, the last stack, `fulld` (the default build's soak and both concurrent fuzzers) also
+  passes, run after its reading.
+
+## Readings (S6)
+
+A stage after S5, from a count of the one-step's refusals on S5 (`tpcount`, one round a flood at t1 and at t12).
+On the heavy floods every hit was a repeat within its key's tick, 0.915-0.950 of touches at t12. The one-step took
+55% of them (0.504-0.523 of touches). It refused 45% (0.412-0.427 of touches), all because the key's drip field had
+emptied, where next0 leaves word0 as it is. No refusal was for a hot entry, a saturated key, a full or empty newest
+bucket, or an invalid log. Tag mismatches (3-897 a run) and lost swaps (0-160) were under 0.001% of touches. On light16x,
+repeats were 0.4% of touches. S6 is read by the rule for S3-S5 (e41a336) as written, against S5, binaries as
+before.
+
+- **S6** (c4baa6a, `lab/tp-s6` on `lab/tp-s5`): the one-step also counts a repeat whose drip field has emptied. There
+  next0 leaves word0 as it is, and the 16-byte swap writes word0 back as it was and word1 + 1, in place of today's
+  8-byte swap of word1 and the count read back. Drip builds only; S4's other conditions are unchanged.
+
+### Gates (S6)
+
+- **G1-G3.** Built with `tpnolinebytes`, answers and the one-thread fuzzer's 60 tallies equal S5's in all three
+  builds. `tpsnap`'s output is byte-identical to S5's, in the drip builds too, where the one-step now takes the
+  emptied fields' repeats.
+- **G4.** `MaxTick` unchanged. With the real `Bytes()`, the 12 outputs of `equal` (`flood-sizing` among them) equal
+  S5's in each build. No field added.
+- **G5.** `short` and `shortd` pass. `full` passes except `race-full`, which fails exactly G0's known `tfdrip`
+  failures (the four tests S5 fails) with no data race. `fulld` passes. The racy regressions read 0 of 300 each.
+  W13's legs, races and fuzzers pass in `tfdrip` and `tfdrip,tfregrow`, with no touch counted twice.
+- **G6.** Not run, as for S4: the swap is S4's with next0's word0 equal to the one loaded. It compares both words and
+  leaves the slot in the state today's one 8-byte swap of word1 reaches. A slot changed since its loads sends the
+  touch down today's path.
+- **G7.** Benchmark medians against S5's: in `tfdrip,tfregrow` Batch 0.98 (90.5 ns, target 8), Hit 1.00, MissInsert
+  0.96; in the default build 1.00, 1.00, 1.00. `tail` passes.
+- **G8.** Touch at the 1 µs pad 50.5-50.7%; AutoPad Count 50.9-51.1% (3 runs).
+- **Shared tags.** `TestAbandonedMoveKeepsCounts` as for S4 (window at the horizon, every cold key on a hot key's
+  tag), 1,500 runs each: S5 read a hot key one high in 10, S6 in 6, all with A29's signature. The one-step can now
+  land on up to 29 of a hot key's touches in a round, where S5's took 11.
+- **The tests.**
+  - `TestOneStepMatchesTouch` gains a mode whose keys repeat long enough to empty their drip fields: 25,264 swaps
+    in 10^5 calls, 5,606 of them on an emptied field.
+  - Before each touch, it checks that every repeat meeting the one-step's conditions is taken. Under `tfpush`, it
+    checks that the twins' push tallies agree.
+  - `TestOneStepEmptiedLog` checks the slot after an emptied field's swap.
+  - These tests fail on c9d7394. Three changes to S6's code are each caught:
+    - the full-bucket check removed;
+    - an emptied field's count one low;
+    - the push tallied as a store, not as silent. Only the tally check catches this one.
+
+### S6 (12 pairs a flood, t12)
+
+Median (min-max, pairs at or above 1.00).
+
+| flood | S6 / S5 | S6 / map |
+|---|---|---|
+| heavy1x | 1.1492 (0.9747-2.1628, 11) | 0.8241 (0.7727-0.9194, 0) |
+| heavy2x | 1.1200 (0.6737-1.2479, 11) | 0.7349 (0.7026-0.7495, 0) |
+| heavy4x | 1.1442 (1.0930-1.1999, 12) | 0.7235 (0.6653-0.8919, 0) |
+| heavy8x | 1.1497 (1.0918-1.1733, 12) | 0.7643 (0.4398-0.8543, 0) |
+| heavy16x | 1.1506 (1.1168-1.1685, 12) | 0.8326 (0.7480-0.9498, 0) |
+| light16x | 0.9924 (0.9221-1.0548, 4) | 0.9471 (0.9138-1.0339, 2) |
+| **G** | **1.1161** | **0.8010** |
+| verdict | kept | |
+
+light16x reads level with S5. Its repeats are 0.4% of touches. Its median is 0.003 above its floor (0.9895), with
+4 of 12 pairs at or above 1.00. The S6/S5 set began 75 s after the gates ended (load 1.43 at its start); heavy1x's
+and heavy2x's ranges are its widest.
+
+### The Go stack against the map (S6)
+
+The last kept stack, S6, against the map: at t12 its own stage reading (12 pairs a flood); at t1 3 pairs a flood
+(`TP_PASS=t1`), reported, not judged. S5's rows for reference; each set ran in its own minutes.
+
+| flood | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x | G |
+|---|---|---|---|---|---|---|---|
+| S6 / map, t12 | 0.8241 | 0.7349 | 0.7235 | 0.7643 | 0.8326 | 0.9471 | 0.8010 |
+| S6 short of 1.00 by | x1.21 | x1.36 | x1.38 | x1.31 | x1.20 | x1.06 | |
+| S5 / map, t12 | 0.7403 | 0.6590 | 0.6577 | 0.6895 | 0.6970 | 0.9339 | 0.7240 |
+| S6 / map, t1 | 0.5013 | 0.4282 | 0.4359 | 0.4281 | 0.4252 | 0.4504 | 0.4441 |
+| S5 / map, t1 | 0.4018 | 0.3827 | 0.3786 | 0.3738 | 0.3624 | 0.4758 | 0.3942 |
+
+S6's t1 ranges: 0.4955-0.5117, 0.4255-0.4457, 0.4122-0.4364, 0.4205-0.4316, 0.4244-0.4284 and 0.4242-0.4564.
+
+The bar is not met in Go: no flood's median reaches 1.00. Two of S6's 72 t12 pairs reach it, both on light16x. By
+the rule the bar is read in Rust. S6 adds no bytes.

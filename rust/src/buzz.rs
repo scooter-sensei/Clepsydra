@@ -63,6 +63,7 @@ use std::sync::atomic::Ordering::SeqCst;
 
 use crate::Result;
 use crate::cpu::{self, mul_hi};
+use crate::drip::drip_of;
 use crate::filter::Core;
 use crate::hooks;
 use crate::hot::is_hot;
@@ -363,7 +364,7 @@ impl Core {
         let live = src != 0 && age(now, last) <= self.horizon;
         let mut r = Result::default();
         if live {
-            r = self.estimate_at(h, w1, last, now, window, (w0 & SAT_BIT) != 0);
+            r = self.estimate_at(h, w1, last, drip_of(w0), now, window, (w0 & SAT_BIT) != 0);
             r.seen = r.count > 0;
         } else {
             r.degraded = self.lost_recently(now);

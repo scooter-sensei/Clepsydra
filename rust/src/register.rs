@@ -22,6 +22,7 @@ use std::sync::atomic::Ordering::SeqCst;
 
 use crate::Result;
 use crate::cpu::{self, mul_hi};
+use crate::drip::{DRIP_ON, DRIP_V};
 use crate::filter::Core;
 use crate::hooks;
 use crate::hot::{SAT_NONE, View, is_hot};
@@ -474,7 +475,8 @@ impl Core {
     /// ok is false if w1 points to an entry that is no longer the key's (a
     /// touch demoted it meanwhile).
     #[inline]
-    pub(crate) fn estimate(&self, id: u64, w1: u64, last: u64, now: u64, window: u64, sat: bool) -> (Result, bool) {
+    #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
+    pub(crate) fn estimate(&self, id: u64, w1: u64, last: u64, drip: u64, now: u64, window: u64, sat: bool) -> (Result, bool) {
         let window = window.min(self.horizon);
         if age(now, last) > window {
             return (Result::default(), true);
@@ -507,6 +509,7 @@ impl Core {
         let mut top = (e + 1) as f64 * unit;
         let mut newest = true;
         let (mut est, mut upper, mut hit) = (0.0f64, 0u64, false);
+        let mut cut = false; // the window cuts a bucket: only then can the drip log move Count (W4c)
         for j in 0..N_BUCKETS {
             let lo = bucket_start(e, j) as f64 * unit;
             let c = v.c[j];
@@ -532,6 +535,7 @@ impl Core {
                 est += c as f64;
                 continue;
             }
+            cut = true;
             if j == 0 && v.on != 0 && (c as f64) > a {
                 // The newest bucket's events lie from its onset to the last
                 // touch (hi), not from the unit's start: all inside a window
@@ -551,6 +555,9 @@ impl Core {
                 est += a + (c as f64 - a) * (hi - from) / (hi - lo);
             }
             break;
+        }
+        if DRIP_ON && cut && (drip & DRIP_V) != 0 && v.e == self.unit_of(last) {
+            est = self.drip_count(&v, last, now, window, drip); // lab/sw W4: the drip log (drip.rs)
         }
         let n = 1.max((est + 0.5) as i64);
         let mut r = Result { count: n, upper: n.max(upper as i64), saturated: sat && hit, ..Result::default() };

@@ -35,6 +35,9 @@
 //! each path here is the one Go takes with them off.
 
 use crate::filter::Core;
+use crate::hot::View;
+use crate::register::{N_BUCKETS, bucket_start};
+use crate::slots::{cas, ld};
 
 #[cfg(all(feature = "tfregrow", not(feature = "tfdrip")))]
 compile_error!("the feature tfregrow regrows the drip log, so it needs the feature tfdrip (go/regrow_needs_drip.go)");
@@ -122,5 +125,100 @@ impl Core {
             d = drip_regrow(d << 1);
         }
         (w0 & !(crate::slots::TS_MASK | DRIP_WORD)) | (d << DRIP_SHIFT) | now.max(last)
+    }
+
+    /// dripCount is Count's estimate from the register view v (at the unit
+    /// of last), the last touch and the drip log d (non-zero): the count in
+    /// [now-window, now], as W1's interval model reads it (swIvals, swCount).
+    pub(crate) fn drip_count(&self, v: &View, last: u64, now: u64, window: u64, d: u64) -> f64 {
+        let mut d = d & DRIP_MASK;
+        let unit = self.unit as f64;
+        let r = unit / 16.0;
+        let from = now as f64 - window as f64;
+        let l = last as f64;
+        let mut qs = [0i64; 16];
+        let mut n = 0usize;
+        let mut q_prev = self.quantum(last);
+        let mut lb = 0i64;
+        let mut avail = DRIP_BITS as usize;
+        loop {
+            if avail == 0 {
+                break; // the next code is cut at its first bit: a gap of 0 or more
+            }
+            let mut ones = 0usize;
+            while ones < avail && ((d >> ones) & 1) == 1 {
+                ones += 1;
+            }
+            if ones == avail {
+                lb = ones as i64; // a cut code: at least that many quanta
+                break;
+            }
+            q_prev -= ones as i64;
+            qs[n] = q_prev;
+            n += 1;
+            d >>= ones + 1;
+            avail -= ones + 1;
+        }
+        let hi_cap = ((q_prev - lb) + 1) as f64 * r;
+        // the event at the last touch, and the logged ones
+        let mut est = 0.0f64;
+        if from <= l {
+            est = 1.0;
+        }
+        let inside = |lo: f64, hi: f64, c: f64| -> f64 {
+            if c <= 0.0 {
+                0.0
+            } else if from <= lo {
+                c
+            } else if from < hi {
+                (c * (hi - from)) / (hi - lo)
+            } else {
+                0.0
+            }
+        };
+        for &q in &qs[..n] {
+            est += inside(q as f64 * r, ((q + 1) as f64 * r).min(l), 1.0);
+        }
+        // each bucket's other events, spread below the log's bound
+        let mut top = v.e + 1;
+        for j in 0..N_BUCKETS {
+            let start = bucket_start(v.e, j);
+            let (mut lo, mut hi) = (start as f64 * unit, top as f64 * unit);
+            let mut c = v.c[j] as f64;
+            if j == 0 {
+                c -= 1.0;
+                hi = l;
+                if v.on != 0 {
+                    lo += (v.on as f64 * unit) / 16.0;
+                }
+            }
+            for &q in &qs[..n] {
+                let u = q >> 4;
+                if u >= start && u < top {
+                    c -= 1.0;
+                }
+            }
+            hi = hi.min(hi_cap);
+            if hi < lo {
+                hi = lo;
+            }
+            est += inside(lo, hi, c);
+            top = start;
+        }
+        est
+    }
+
+    /// dripForget makes the drip log of slot i (word0 index), if it still
+    /// holds the key fpd (fingerprint and displaced bit), say nothing: the
+    /// touch's count landed at a later unit than its event's (a touch moved
+    /// the last touch into a later unit between this touch's word0 CAS and
+    /// its count), where the log keeps the event at its own tick (W4b).
+    pub(crate) fn drip_forget(&self, i: isize, fpd: u64) {
+        loop {
+            let x = ld(self.w(i));
+            if (x >> 47) != fpd || (drip_of(x) & DRIP_V) == 0 || cas(self.w(i), x, x & !DRIP_WORD) {
+                return;
+            }
+        }
     }
 }

@@ -9,7 +9,9 @@ use std::time::Instant;
 use crate::Result;
 use crate::cpu;
 use crate::ct::OP_COUNT;
+use crate::cuckoo::MISS_PLACED;
 use crate::decay::DECAY_EVERY;
+use crate::drip::{DRIP_ON, REGROW_ON, drip_of};
 use crate::filter::{Core, check_tick};
 use crate::hooks;
 use crate::hot::is_hot;
@@ -32,7 +34,7 @@ impl Core {
         let (w0, w1, src) = self.read(h, now, i0);
         let mut r = Result::default();
         if src != 0 && age(now, w0 & TS_MASK) <= self.horizon {
-            r = self.estimate_at(h, w1, w0 & TS_MASK, now, window, (w0 & SAT_BIT) != 0);
+            r = self.estimate_at(h, w1, w0 & TS_MASK, drip_of(w0), now, window, (w0 & SAT_BIT) != 0);
             r.seen = r.count > 0;
         } else {
             r.degraded = self.lost_recently(now);
@@ -52,22 +54,26 @@ impl Core {
     /// without its stripe (the caller may hold it). If it can't be found, the
     /// answer fails closed.
     #[inline]
-    pub(crate) fn estimate_at(&self, h: u64, mut w1: u64, mut last: u64, now: u64, window: u64, mut sat: bool) -> Result {
+    #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
+    pub(crate) fn estimate_at(&self, h: u64, mut w1: u64, mut last: u64, mut drip: u64, now: u64, window: u64, mut sat: bool) -> Result {
         if !is_hot(w1) {
             // A register's estimate never fails and reads no id (viewOf
             // needs it only for a hot entry): the loop's first answer.
-            return self.estimate(0, w1, last, now, window, sat).0;
+            return self.estimate(0, w1, last, drip, now, window, sat).0;
         }
         let (fp, tg) = (fingerprint(h), tag(h));
         let id = self.stash_id(h, fp, tg);
         for _ in 0..8 {
-            let (r, ok) = self.estimate(id, w1, last, now, window, sat);
+            let (r, ok) = self.estimate(id, w1, last, drip, now, window, sat);
             if ok {
                 return r;
             }
             let (i, w0, nw1) = self.lookup_stable(h, fp, tg, false);
             if i < 0 {
                 break;
+            }
+            if (w0 & TS_MASK) >= last {
+                drip = drip_of(w0);
             }
             (w1, last, sat) = (nw1, last.max(w0 & TS_MASK), (w0 & SAT_BIT) != 0);
         }
@@ -242,6 +248,9 @@ impl Core {
         let (fp, tg) = (fingerprint(h), tag(h));
         let stripe = (h >> (64 - CLAIM_STRIPE_BITS)) as usize;
         let mut held: Option<MutexGuard<'_, ()>> = None; // ConstantTime: h's stripe, while held
+        // this touch's event is in its slot's drip log (W4c; or in the history miss placed: W4e). W13's tally
+        // of the touch's stores (Go's pt, tfpush) stays in Go.
+        let mut pushed = false;
         let mut first = true;
         loop {
             let was_first = first;
@@ -256,8 +265,9 @@ impl Core {
                 i = li;
                 let (s0, s1, src) = self.recall(h, fp, tg, now, true);
                 if i < 0 {
-                    let mut r = self.miss(h, fp, tg, window, now, want_count, s0, s1, src);
+                    let mut r = self.miss(h, fp, tg, window, now, want_count, s0, s1, src, pushed);
                     if r.count < 0 {
+                        pushed = pushed || r.count == MISS_PLACED; // the history went in with this touch's push (W4e)
                         continue;
                     }
                     drop(held.take());
@@ -301,9 +311,10 @@ impl Core {
                         drop(mu);
                         continue;
                     }
-                    let mut r = self.miss(h, fp, tg, window, now, want_count, s0, s1, src);
+                    let mut r = self.miss(h, fp, tg, window, now, want_count, s0, s1, src, pushed);
                     drop(mu);
                     if r.count < 0 {
+                        pushed = pushed || r.count == MISS_PLACED; // the history went in with this touch's push (W4e)
                         continue;
                     }
                     if self.sketch_live(now) {
@@ -347,9 +358,13 @@ impl Core {
                     if !self.stamp(i, w0, old, tg, now) {
                         continue;
                     }
-                } else if now > last && !cas(self.w(i), w0, (w0 & !TS_MASK) | now) {
-                    continue;
+                } else {
+                    let n0 = self.next0(w0, now);
+                    if !(pushed && now <= last) && n0 != w0 && !cas(self.w(i), w0, n0) {
+                        continue; // (a touch that pushed its event and starts over pushes it again only into a history from before it: W4c)
+                    }
                 }
+                pushed = true;
                 if nu > lu {
                     hooks::STAMPED.run(());
                 }
@@ -358,13 +373,24 @@ impl Core {
             if !ok {
                 continue; // the slot was handed to another key, or moved on, meanwhile; look again
             }
+            if DRIP_ON && !REGROW_ON && rf > now && self.unit_of(rf) > nu {
+                self.drip_forget(i, fpd); // counted at a later unit than its own (W4b)
+            }
             let mut sat = (w0 & SAT_BIT) != 0;
             if over != sat {
                 sat = self.mark_sat(i, fpd, over);
             }
             let mut r = Result::default();
             if want_count {
-                r = self.estimate_at(h, w1, now.max(rf), now, window, sat);
+                let mut drip = 0u64;
+                if DRIP_ON {
+                    // the drip log the slot holds at max(now, ref)
+                    let x = ld(self.w(i));
+                    if (x >> 47) == fpd && (x & TS_MASK) == now.max(rf) {
+                        drip = drip_of(x);
+                    }
+                }
+                r = self.estimate_at(h, w1, now.max(rf), drip, now, window, sat);
             }
             r.seen = !stale && age(now, last) <= window;
             drop(held.take());
@@ -408,7 +434,7 @@ impl Core {
     /// not leave without it (demoteSlot pins that unit the same way). False:
     /// a word changed; look again.
     pub(crate) fn stamp(&self, i: isize, w0: u64, p: u64, tg: u64, now: u64) -> bool {
-        let n0 = (w0 & !TS_MASK) | now;
+        let n0 = self.next0(w0, now);
         if cpu::has_cas2() {
             return cpu::cas2(&self.words[i as usize..i as usize + 2], w0, p, n0, p);
         }
@@ -449,7 +475,7 @@ impl Core {
         if !cas(self.w(i + 1), old, BUSY) {
             return (0, false, false);
         }
-        if !cas(self.w(i), w0, (w0 & !TS_MASK) | now) {
+        if !cas(self.w(i), w0, self.next0(w0, now)) {
             st(self.w(i + 1), old);
             return (0, false, false);
         }
@@ -486,7 +512,7 @@ impl Core {
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
     pub(crate) fn realign2_u(&self, i: isize, w0: u64, old: u64, tg: u64, now: u64, nu: i64, lu: i64) -> (u64, bool, bool) {
         let last = w0 & TS_MASK;
-        let n0 = (w0 & !TS_MASK) | now;
+        let n0 = self.next0(w0, now);
         let (mut w1, mut over) = self.next_reg_u(old, tg, last, now, lu, nu, age(now, last) > self.horizon);
         let (mut idx, mut id) = (0u64, 0u64);
         if over {

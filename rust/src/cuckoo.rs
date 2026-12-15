@@ -4,6 +4,7 @@ use std::hint::black_box;
 use std::sync::atomic::Ordering::SeqCst;
 
 use crate::Result;
+use crate::drip::{DRIP_ON, DRIP_WORD, drip_fresh, drip_of};
 use crate::filter::Core;
 use crate::hooks;
 use crate::hot::is_hot;
@@ -29,6 +30,11 @@ pub(crate) const CLAIM_FULL: i32 = 0;
 pub(crate) const CLAIM_DEFER: i32 = 1;
 pub(crate) const CLAIM_WAIT: isize = -2;
 
+/// missPlaced, as miss's Count: look again, but the history went in (or
+/// waits) with this touch's event pushed into its drip log, so the look must
+/// not push it again (W4e). -1: look again, nothing was placed.
+pub(crate) const MISS_PLACED: i64 = -2;
+
 /// putFunc installs a new key's entry in slot i (word index) if the slot
 /// still holds w0/w1, as install does; a Background placement's put also
 /// takes the key out of the wait room as it goes in. `(i, w0, w1, mine0,
@@ -37,11 +43,26 @@ pub(crate) type PutFunc<'a> = Option<&'a dyn Fn(isize, u64, u64, u64, u64) -> bo
 
 impl Core {
     /// miss installs h, absent from the table, with this touch counted: a
-    /// fresh register, or its evicted history from the stash. Count < 0 means
-    /// it lost a race for a slot and the caller should look again. The caller
+    /// fresh register, or its evicted history from the stash. Count < 0
+    /// means the caller should look again: -1 if it lost a race for a slot
+    /// (the recalled words went back as they were), missPlaced if the history
+    /// was placed but its hot entry was reclaimed since hotGone. The caller
     /// holds h's claim stripe, so no other first touch of h runs meanwhile.
+    /// (Go's pt, W13's tally of the touch's stores under tfpush, stays in Go.)
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
-    pub(crate) fn miss(&self, h: u64, fp: u64, tg: u64, window: u64, now: u64, want_count: bool, s0: u64, s1: u64, src: i32) -> Result {
+    pub(crate) fn miss(
+        &self,
+        h: u64,
+        fp: u64,
+        tg: u64,
+        window: u64,
+        now: u64,
+        want_count: bool,
+        s0: u64,
+        s1: u64,
+        src: i32,
+        pushed: bool,
+    ) -> Result {
         let mut r = Result::default();
         // Taken out of the wait room (srcRoom): its move ends once it is
         // placed, or as a panic out of the placement unwinds (a lazy table
@@ -52,9 +73,9 @@ impl Core {
         let room_done = room.then(|| Defer(|| inc(&self.move_of(tg).done)));
         let (mut w1, _) = self.next_reg(0, tg, now, now, true); // first event, published with the key
         let (mut last, mut sat) = (now, 0u64);
-        let mut hot_restore = false;
+        let (mut hot_restore, mut recalled) = (false, false);
         if src != 0 && age(now, s0 & TS_MASK) <= self.horizon && !self.hot_gone(self.stash_id(h, fp, tg), s1) {
-            last = s0 & TS_MASK;
+            (last, recalled) = (s0 & TS_MASK, true);
             if is_hot(s1) {
                 // it keeps its hot entry; the touch is counted once it is installed
                 (w1, hot_restore) = (s1, true);
@@ -75,18 +96,28 @@ impl Core {
         // too): stamped with the older clock, a later window starting between
         // the two would miss the history's newest event.
         let stamp = now.max(last);
+        let mut low = stamp; // the installed word0's last touch, and its drip log
+        if DRIP_ON {
+            if recalled && pushed && now <= last {
+                low = s0 & (TS_MASK | DRIP_WORD); // this touch's event is in it already (W4d)
+            } else if recalled {
+                low = self.next0(s0, now) & (TS_MASK | DRIP_WORD);
+            } else {
+                low = drip_fresh(now);
+            }
+        }
         let mut mode = CLAIM_FULL;
         if self.ct || self.bg {
             mode = CLAIM_DEFER;
         }
-        let mut ci = self.claim(h, fp, w1, now, stamp, sat, mode);
+        let mut ci = self.claim(h, fp, w1, now, low, sat, mode);
         if ci == CLAIM_WAIT {
             // No free slot: wait for one, in the stash (ConstantTime; pads
             // place it) or the wait room (Background; the placer thread
             // places it). If more than one key per 16 wait-room entries
             // waits, the placer isn't keeping up: search now.
             if (self.ct || self.deferred.load(SeqCst) <= (self.room_n * STASH_WAYS / 16) as i64)
-                && self.stash_wait(self.stash_id(h, fp, tg), (fp << 48) | sat | stamp, w1, now)
+                && self.stash_wait(self.stash_id(h, fp, tg), (fp << 48) | sat | low, w1, now)
             {
                 // An evicted history that waits came back all the same: this
                 // touch is Restored (and counted once; the touch that
@@ -97,7 +128,7 @@ impl Core {
                 }
             } else {
                 // its set is full: search (and evict) now rather than drop a history
-                ci = self.claim(h, fp, w1, now, stamp, sat, CLAIM_FULL);
+                ci = self.claim(h, fp, w1, now, low, sat, CLAIM_FULL);
             }
         }
         if ci == -1 && (src == SRC_STASH || room) {
@@ -112,8 +143,10 @@ impl Core {
             // The entry was reclaimed since hotGone: look again. The key's
             // slot (or wait) now points to another key's entry; the next look
             // finds that and counts this touch afresh (bump's reset, or
-            // hotGone).
-            return Result { count: -1, ..Result::default() };
+            // hotGone). The history went in with this touch's push (low):
+            // before, the look pushed it again, and the log held the event
+            // twice (lab/sw W9).
+            return Result { count: MISS_PLACED, ..Result::default() };
         }
         if src == SRC_STASH && r.restored {
             inc(&self.restored);
@@ -121,7 +154,7 @@ impl Core {
         if !want_count {
             return r;
         }
-        let mut e = self.estimate_at(h, w1, stamp, now, window, sat != 0);
+        let mut e = self.estimate_at(h, w1, stamp, drip_of(low), now, window, sat != 0);
         (e.seen, e.restored, e.degraded) = (r.seen, r.restored, r.degraded);
         e
     }

@@ -22,6 +22,8 @@ mod buzz_test;
 mod cas2_test;
 mod conformance_test;
 mod ctwait_test;
+#[cfg(feature = "tfdrip")]
+mod drip_regrow_test;
 mod filter_test;
 mod ghost_test;
 mod gorand_test;

@@ -19,7 +19,9 @@ pub(crate) const DISP_BIT: u64 = 1 << 47;
 /// satBit marks a slot whose register overflowed (an event spilled to an
 /// older bucket or was dropped) within its span; see estimate.
 pub(crate) const SAT_BIT: u64 = 1 << 46;
-pub(crate) const TS_MASK: u64 = SAT_BIT - 1;
+/// tsMask: the last touch's bits, SAT_BIT - 1 without the feature tfdrip
+/// (drip.rs), 34 bits with it.
+pub(crate) const TS_MASK: u64 = (1 << crate::drip::TS_BITS) - 1;
 pub(crate) const TAG_BITS: u32 = 12;
 pub(crate) const TAG_SHIFT: u32 = 64 - TAG_BITS;
 /// word1's bits 48-51, between the tag and the register: the onset of the

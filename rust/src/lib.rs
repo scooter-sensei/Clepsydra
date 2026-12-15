@@ -39,6 +39,7 @@ mod crc32c;
 mod ct;
 mod cuckoo;
 mod decay;
+mod drip;
 mod filter;
 mod ghost;
 mod hooks;

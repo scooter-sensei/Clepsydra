@@ -12,6 +12,15 @@ publish = false
 # No dependencies: the standard library only, as the reference and the C++ port.
 [dependencies]
 
+# The reference's lab build tags (lab/sw-2026-11), off by default as the tags
+# are: tfdrip the drip log (go/drip_on.go), tfregrow its regrowth
+# (go/regrow_on.go), which needs tfdrip (go/regrow_needs_drip.go: here a
+# compile_error!). Not additive: tfdrip shrinks MAX_TICK to 2^34-1, as the tag
+# shrinks Go's MaxTick.
+[features]
+tfdrip = []
+tfregrow = []
+
 # The suite runs optimized, as `go test` runs the reference, with the checks
 # Go makes at run time left on: integer overflow (every wrap the reference
 # relies on is spelled wrapping_*) and debug assertions.
@@ -37,6 +46,8 @@ missing_debug_implementations = "warn"
 unreachable_pub = "warn"
 trivial_casts = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
+# clepsydra_tsan: set by test.sh's ThreadSanitizer build (Go's race builds)
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(clepsydra_tsan)"] }
 
 [lints.clippy]
 # The reference's shape (README, Porting rules): its loops, index for index,

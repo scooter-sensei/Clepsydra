@@ -24,9 +24,12 @@
 #   ./test.sh all          smoke, sanity, regression, stress (perf is host-dependent: run it on purpose)
 #
 # Environment: CARGO (default cargo; ./cg.sh on a Windows drive under WSL), NIGHTLY (the toolchain for
-# TSan, default nightly), OUT (reports, default ./verify-report/<tier>). The suite's tests share
-# process-wide hooks, so they run one at a time (RUST_TEST_THREADS=1, set here as .cargo/config.toml sets
-# it for cargo test).
+# TSan, default nightly), OUT (reports, default ./verify-report/<tier>), FEATURES (Cargo features for every
+# build here but the perf tier's, as go/test.sh takes build tags: tfdrip, tfregrow), EXPECTED (the outputs
+# the regression tier compares with, default ../go/verify/expected), TSAN_SCAN=1 (the TSan build keeps the
+# overflow table's vector scan, which is otherwise off there, as Go's race builds turn it off). The suite's
+# tests share process-wide hooks, so they run one at a time (RUST_TEST_THREADS=1, set here as
+# .cargo/config.toml sets it for cargo test).
 set -uo pipefail
 cd "$(dirname "$0")"
 tier=${1:-}
@@ -38,6 +41,9 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 CARGO=${CARGO:-cargo}
 NIGHTLY=${NIGHTLY:-nightly}
+FEATURES=${FEATURES:-}
+feat=()
+[ -z "$FEATURES" ] || feat=(--features "$FEATURES")
 export RUST_TEST_THREADS=1
 SUM="$OUT/summary.txt"
 : >"$SUM"
@@ -70,6 +76,7 @@ skip() { # skip <name> <why>
 env_info() {
 	echo "commit:   $(git rev-parse HEAD 2>/dev/null)$([ -z "$(git status --porcelain --untracked-files=all -- . 2>/dev/null)" ] || echo ' (uncommitted changes)')"
 	echo "cargo:    $($CARGO --version 2>/dev/null)"
+	echo "features: ${FEATURES:-none}"
 	echo "rustc:    $(rustc --version 2>/dev/null)"
 	echo "kernel:   $(uname -srm)"
 	echo "cpu:      $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- | sed 's/^ //') x $(nproc 2>/dev/null)"
@@ -83,9 +90,9 @@ executable() {
 
 BIN= TFBENCH=
 build_suite() {
-	"$CARGO" build --all-targets &&
-		BIN=$(executable test --lib --no-run) && [ -x "$BIN" ] &&
-		TFBENCH=$(executable build --release --bin tfbench) && [ -x "$TFBENCH" ]
+	"$CARGO" build --all-targets "${feat[@]}" &&
+		BIN=$(executable test --lib --no-run "${feat[@]}") && [ -x "$BIN" ] &&
+		TFBENCH=$(executable build --release --bin tfbench "${feat[@]}") && [ -x "$TFBENCH" ]
 }
 
 # names <regex>: the suite's tests whose Go name (the last path segment) matches, as libtest's paths.
@@ -138,10 +145,10 @@ case "$(uname -m)" in x86_64 | amd64) x86=1 ;; esac
 
 smoke() {
 	check build build_suite
-	check clippy "$CARGO" clippy --all-targets -- -D warnings
+	check clippy "$CARGO" clippy --all-targets "${feat[@]}" -- -D warnings
 	check rustfmt "$CARGO" fmt --check
-	check rustdoc env RUSTDOCFLAGS="-D warnings" "$CARGO" doc --no-deps
-	check doctest "$CARGO" test --doc
+	check rustdoc env RUSTDOCFLAGS="-D warnings" "$CARGO" doc --no-deps "${feat[@]}"
+	check doctest "$CARGO" test --doc "${feat[@]}"
 	[ -x "$BIN" ] || return
 	check smoke run -- -run '^(TestSmoke|TestSmokeOptional|TestSipHashVectors)$' -v
 }
@@ -157,8 +164,9 @@ sanity() {
 }
 
 # expect <name> <command...>: PASS if the command exits 0 and its output equals the Go reference's
-# ../go/verify/expected/<name>.txt byte for byte (go/verify/lib/checks.sh's check with an expected file).
-EXPECTED=$(cd ../go/verify/expected 2>/dev/null && pwd)
+# $EXPECTED/<name>.txt byte for byte (go/verify/lib/checks.sh's check with an expected file; EXPECTED defaults
+# to ../go/verify/expected).
+EXPECTED=${EXPECTED:-$(cd ../go/verify/expected 2>/dev/null && pwd)}
 expect() {
 	local name=$1
 	shift
@@ -170,7 +178,7 @@ expect() {
 		say "FAIL  $name (exit $rc, ${secs}s; see $name.txt, $name.stderr)"
 		failed=1
 	elif ! diff -u "$EXPECTED/$name.txt" "$log" >"$OUT/$name.diff"; then
-		say "FAIL  $name (differs from go/verify/expected/$name.txt, ${secs}s; see $name.diff)"
+		say "FAIL  $name (differs from $EXPECTED/$name.txt, ${secs}s; see $name.diff)"
 		failed=1
 	else
 		say "PASS  $name (${secs}s)"
@@ -278,8 +286,11 @@ tsan_ready() {
 build_tsan() {
 	local target
 	target=$(rustc "+$NIGHTLY" -vV | sed -n 's/^host: //p')
-	TSAN_BIN=$(RUSTFLAGS='-Zsanitizer=thread' RUSTDOCFLAGS='-Zsanitizer=thread' \
-		executable "+$NIGHTLY" test --lib --no-run -Zbuild-std --target "$target") &&
+	local flags='-Zsanitizer=thread'
+	# clepsydra_tsan turns the vector scan off, as Go's race builds do: TSan can't see its assembly loads.
+	[ "${TSAN_SCAN:-0}" = 1 ] || flags="$flags --cfg clepsydra_tsan"
+	TSAN_BIN=$(RUSTFLAGS="$flags" RUSTDOCFLAGS='-Zsanitizer=thread' \
+		executable "+$NIGHTLY" test --lib --no-run -Zbuild-std --target "$target" "${feat[@]}") &&
 		[ -x "$TSAN_BIN" ]
 }
 run_tsan() { # run_tsan <env...> -- <libtest args...>: the instrumented suite, ASLR off where setarch exists

@@ -89,6 +89,7 @@ func (f *Filter) sweepLine(line, now uint64) {
 		}
 		if atomic.CompareAndSwapUint64(&f.words[base+s], w0, 0) {
 			atomic.StoreUint64(&f.words[base+s+1], 0)
+			f.linePut(base+s, 0, true) // whatever this caller's clock: the bit's quarter may be a lagging caller's
 			f.slotDrop(f.slotID(line, w0, w1), w1)
 		} else {
 			atomic.StoreUint64(&f.words[base+s+1], w1) // touched since: put word1 back

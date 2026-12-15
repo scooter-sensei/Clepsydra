@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+
+	"github.com/scooter-sensei/clepsydra/go/internal/cpu"
 )
 
 // Count-min overflow sketch: where a history went when the stash had to drop
@@ -332,6 +334,7 @@ func (f *Filter) ghostTable() *ghost {
 		return g
 	}
 	g := newGhost(f.skShape.bytes(f.skW), f.horizon, f.ghChoices, f.ghSub)
+	g.scan = cpu.HasGhScan && !raceBuild && !f.ct
 	f.gh.Store(g)
 	return g
 }

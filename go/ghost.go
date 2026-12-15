@@ -4,6 +4,8 @@ import (
 	"math/bits"
 	"sync"
 	"sync/atomic"
+
+	"github.com/scooter-sensei/clepsydra/go/internal/cpu"
 )
 
 // Ghost table: an overflow store that keeps each dropped history as a
@@ -53,6 +55,9 @@ const (
 	ghSubBits   = ghCntBits + ghSlBits // a floor: count and slice, no fingerprint
 	ghSubMask   = 1<<ghSubBits - 1
 	ghSubMax    = ghEntryBits / ghSubBits // floors that fit in entry 0
+	// ghLanes puts a fingerprint in each of a word's three entry lanes:
+	// cpu.GhScan's pattern is fp * ghLanes.
+	ghLanes = 1<<(ghCntBits+ghSlBits) | 1<<(ghEntryBits+ghCntBits+ghSlBits) | 1<<(2*ghEntryBits+ghCntBits+ghSlBits)
 )
 
 type ghost struct {
@@ -62,6 +67,7 @@ type ghost struct {
 	sub      int    // floors per bucket, picked by fingerprint: 1..3
 	sliceLen uint64
 	horizon  uint64
+	scan     bool // read with cpu.GhScan (set by ghostTable: amd64, not ConstantTime, not a race build)
 	mu       sync.Mutex
 	epoch    atomic.Uint64 // newest slice + 1 seen by an add (0: none)
 	until    atomic.Uint64 // tick before which an entry may be live
@@ -105,6 +111,56 @@ func (g *ghost) slot(id uint64) (base [2]int, nb int, fp uint64) {
 		}
 	}
 	return base, nb, fp
+}
+
+// scanEstimate is estimate's read with cpu.GhScan (g.scan), for the key's
+// buckets and fingerprint (slot). The scan tests the fingerprint against
+// all 46 entries at once and loads each bucket's floors' word after them,
+// as the loop does. If an entry may hold the fingerprint, the loop reads
+// the buckets again. If none can, only the floors are decoded, as the loop
+// decodes them, so the answer is the loop's for the same words: with no
+// floor, none; else the floors' Upper, re-checked against the epoch first
+// and counted only if floored, loaded after them, is above 0 (as the loop's
+// hasFloor: raiseFloor counts a floor before it writes it).
+func (g *ghost) scanEstimate(bases [2]int, nb int, fp, window, now uint64) (r Result, ok bool) {
+	for {
+		ep := g.epoch.Load()
+		if ep == 0 || now > g.until.Load() {
+			return Result{}, false
+		}
+		hit, wa, wb := cpu.GhScan(&g.words[bases[0]], &g.words[bases[1]], fp*ghLanes)
+		if hit {
+			return g.loopEstimate(bases, nb, fp, window, now)
+		}
+		sh := g.floorShift(fp)
+		fa, fb := wa>>sh&ghSubMask, wb>>sh&ghSubMask
+		if nb == 1 {
+			fb = 0 // one bucket, scanned twice
+		}
+		if fa|fb == 0 {
+			return Result{}, false
+		}
+		if testHookGhostRead != nil {
+			testHookGhostRead()
+		}
+		if g.epoch.Load() != ep {
+			continue
+		}
+		if g.floored.Load() == 0 {
+			return Result{}, false
+		}
+		for _, e := range [2]uint64{fa, fb} {
+			if e != 0 && g.live(g.real(e, ep), window, now) {
+				c := int(ghCnt(e))
+				r.Upper += c
+				r.Saturated = r.Saturated || c == ghCntMax
+			}
+		}
+		if r.Upper == 0 {
+			return Result{}, false
+		}
+		return r, true
+	}
 }
 
 // real decodes an entry's slice against epoch ep (newest slice + 1).
@@ -246,7 +302,8 @@ outer:
 		}
 		// Full: the lightest history leaves (the newcomer if it is the
 		// lightest) and its bucket's floor rises to cover it. The floor goes
-		// up first, so no reader sees the history in neither place.
+		// up first, and a read loads it last, so no reader sees the history
+		// in neither place.
 		if n <= vc {
 			// The newcomer may go to either bucket's floor: the one already
 			// higher, so a clean bucket stays clean.
@@ -329,13 +386,15 @@ func (g *ghost) advance(ns uint64) {
 }
 
 // Test hooks, if set: testHookGhostRead runs after estimate loads its
-// buckets, before it checks the epoch again; testHookGhostAdding after an
-// add's pass loads the epoch, before it scans its buckets; testHookGhostFloor
-// after a floor raise loads the epoch, before it loads the floor. The last
-// two open the window an epoch move must not slip into: what the pass loads
-// next it decodes against an epoch that may no longer be current
+// buckets, before it checks the epoch again; testHookGhostReading after it
+// loads a bucket's other words, before word 0, which holds the floors
+// (TestGhostReadAcrossFloor); testHookGhostAdding after an add's pass loads
+// the epoch, before it scans its buckets; testHookGhostFloor after a floor
+// raise loads the epoch, before it loads the floor. The last two open the
+// window an epoch move must not slip into: what the pass loads next it
+// decodes against an epoch that may no longer be current
 // (TestGhostAddAcrossEpoch, TestGhostFloorAcrossEpoch, TestGhostEpochRace).
-var testHookGhostRead, testHookGhostAdding, testHookGhostFloor func()
+var testHookGhostRead, testHookGhostReading, testHookGhostAdding, testHookGhostFloor func()
 
 // estimate is id's dropped events within window: matching entries count in
 // Count and Upper, the floors in Upper only. It loads both candidate lines
@@ -349,8 +408,25 @@ var testHookGhostRead, testHookGhostAdding, testHookGhostFloor func()
 // written for the new epoch decodes as four slices older, dead
 // (TestGhostReadAcrossEpoch). An add moves the epoch at most once per slice,
 // so a read loads again at most once per slice.
-func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
+//
+// Each line's word 0, which holds the floors, is loaded last. An add that
+// pushes a history out of a full bucket raises the floor over it, then
+// overwrites its entry: a read that finds the entry overwritten loads the
+// floor after that, raised. Loaded first, the floor could be the old one and
+// the entry gone, and Upper read below the truth (TestGhostReadAcrossFloor).
+//
+// With g.scan the read is scanEstimate's, which gives the same answer.
+func (g *ghost) estimate(id, window, now uint64) (Result, bool) {
 	bases, nb, fp := g.slot(id)
+	if g.scan {
+		return g.scanEstimate(bases, nb, fp, window, now)
+	}
+	return g.loopEstimate(bases, nb, fp, window, now)
+}
+
+// loopEstimate is estimate's read entry by entry, for the key's buckets
+// and fingerprint (slot).
+func (g *ghost) loopEstimate(bases [2]int, nb int, fp, window, now uint64) (r Result, ok bool) {
 	var line [2][ghWords]uint64
 	var ep uint64
 	for {
@@ -360,12 +436,20 @@ func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 		}
 		empty := true
 		for bi, base := range bases[:nb] {
-			for i := range line[bi] {
+			for i := 1; i < ghWords; i++ {
 				w := atomic.LoadUint64(&g.words[base+i])
 				line[bi][i] = w
 				if w != 0 {
 					empty = false
 				}
+			}
+			if testHookGhostReading != nil {
+				testHookGhostReading()
+			}
+			w := atomic.LoadUint64(&g.words[base]) // the floors' word last
+			line[bi][0] = w
+			if w != 0 {
+				empty = false
 			}
 		}
 		// Both buckets empty: nothing to decode against the wrong epoch, so

@@ -398,14 +398,20 @@ func TestCoarseClock(t *testing.T) {
 }
 
 // TestMemoryOnFirstUse: a filter that never evicts holds only its table;
-// the stash comes with the first eviction, the overflow table with the
-// first history the stash drops.
+// the stash and the full-line bits come with the first eviction, the
+// overflow table with the first history the stash drops.
 func TestMemoryOnFirstUse(t *testing.T) {
 	if forceCT || forceBG {
 		t.Skip("ConstantTime and Background allocate the stash on the first insert that waits for a slot")
 	}
 	f := newTest(t, 4096, time.Minute)
 	table := 16 * f.Slots()
+	bits := func() int { // the full-line bits (linebits.go), made by the first eviction
+		if p := f.lineBits.Load(); p != nil && !lineBytesOff {
+			return 8 * len(*p)
+		}
+		return 0
+	}
 	for i := range uint64(f.Slots() * 85 / 100) {
 		f.TouchAt(mix64(i), 0, 1)
 	}
@@ -416,15 +422,15 @@ func TestMemoryOnFirstUse(t *testing.T) {
 	for i := uint64(1 << 40); f.Evictions() == 0; i++ {
 		f.TouchAt(mix64(i), 0, 1)
 	}
-	if f.Bytes() != table+stash {
-		t.Fatalf("after the first eviction: %d bytes, want table %d + stash %d", f.Bytes(), table, stash)
+	if f.Bytes() != table+bits()+stash {
+		t.Fatalf("after the first eviction: %d bytes, want table %d + line bits %d + stash %d", f.Bytes(), table, bits(), stash)
 	}
 	for i := uint64(1 << 41); f.Folded() == 0; i++ {
 		for range 4 { // SpillMin: lighter histories are shed, not kept
 			f.TouchAt(mix64(i), 0, 1)
 		}
 	}
-	if g := f.gh.Load(); g == nil || f.Bytes() != table+stash+8*len(g.words) {
+	if g := f.gh.Load(); g == nil || f.Bytes() != table+bits()+stash+8*len(g.words) {
 		t.Fatalf("after the first fold: %d bytes, want the overflow table's too", f.Bytes())
 	}
 }

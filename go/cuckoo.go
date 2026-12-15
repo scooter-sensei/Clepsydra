@@ -225,7 +225,11 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 		// back to cheap eviction instead of searching in vain.
 		p := f.pressure.Load()
 		budget := 8 + int(uint64(relocBudget-8)*(pressureOne-uint64(p))>>pressureShift)
-		f.warmAlts(lines)
+		if testNoLineBits || f.ct || f.lineBits.Load() == nil { // the full-line bits (linebits.go): from the first eviction, never under ConstantTime
+			f.warmAlts(lines)
+		} else {
+			f.warmAltsUnlessFull(lines, f.lineQuarter(now))
+		}
 		for depth := 0; depth <= relocDepth; depth++ {
 			for li, line := range lines {
 				base := int(line * wordsPerLine)
@@ -325,6 +329,9 @@ func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, vict
 		}
 	}
 	f.evictions.Add(1)
+	if !f.ct {
+		f.lineBitsFor() // the full-line bits come with the first eviction (linebits.go)
+	}
 	f.stashPut(f.slotID(line, victimW0, victimW1), victimW0, victimW1, now)
 	return victim
 }
@@ -401,6 +408,7 @@ func (f *Filter) install(i int, w0, w1, mine0, mine1 uint64) bool {
 		atomic.StoreUint64(&f.words[i+1], w1) // lost the slot; put word1 back
 		return false
 	}
+	f.linePut(i, mine0&tsMask, false)
 	atomic.StoreUint64(&f.words[i+1], mine1)
 	return true
 }
@@ -444,6 +452,14 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 		testHookPicked(i)
 	}
 	a := f.alt(line, w0>>48)
+	bits := depth == 0 && !testNoLineBits && !f.ct // the full-line bits (linebits.go), off under ConstantTime: the budget is spent either way
+	var q uint64
+	if bits {
+		if q = f.lineQuarter(now); f.lineIsFull(a, q) {
+			f.lineSkipped(a, q)
+			return false
+		}
+	}
 	base := int(a * wordsPerLine)
 	moved := w0 ^ dispBit         // displaced iff it wasn't
 	m := f.moveOf(w1 >> tagShift) // the entry's key's stripe
@@ -468,9 +484,11 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 		f.abandon(d) // a touch reached the source first, or the key was evicted
 		return false
 	}
+	live, minLast := 0, uint64(1<<64-1)
 	for s := 0; s < wordsPerLine; s += 2 {
 		d0 := atomic.LoadUint64(&f.words[base+s])
 		if d0 != 0 && age(now, d0&tsMask) <= f.horizon {
+			live, minLast = live+1, min(minLast, d0&tsMask)
 			continue
 		}
 		m.begun.Add(1)
@@ -489,6 +507,9 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 		}
 		m.done.Add(1)
 	}
+	if bits && live == slotsPerLine && minLast+f.horizon >= f.lineEnd(q) {
+		f.lineSetFull(a, q)
+	}
 	if depth > 0 {
 		f.warmLine(a) // the next lines of a's entries together, not one miss at a time
 		for s := 0; s < wordsPerLine; s += 2 {
@@ -506,4 +527,5 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 func (f *Filter) abandon(d int) {
 	atomic.StoreUint64(&f.words[d], 0)
 	atomic.StoreUint64(&f.words[d+1], 0)
+	f.linePut(d, 0, true)
 }

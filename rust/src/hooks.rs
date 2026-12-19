@@ -105,12 +105,14 @@ pub(crate) static RESTORE_ADD: Hook = Hook::new();
 pub(crate) static SKETCH_PART: Hook<(u64, i64)> = Hook::new();
 
 // GHOST_READ runs after the overflow table's estimate loads its buckets,
-// before it checks the epoch again; GHOST_ADDING after an add's pass loads
-// the epoch, before it scans its buckets; GHOST_FLOOR after a floor raise
-// loads the epoch, before it loads the floor. The last two open the window an
-// epoch move must not slip into: what the pass loads next it decodes against
-// an epoch that may no longer be current.
+// before it checks the epoch again; GHOST_READING after it loads a bucket's
+// other words, before word 0, which holds the floors; GHOST_ADDING after an
+// add's pass loads the epoch, before it scans its buckets; GHOST_FLOOR after
+// a floor raise loads the epoch, before it loads the floor. The last two open
+// the window an epoch move must not slip into: what the pass loads next it
+// decodes against an epoch that may no longer be current.
 pub(crate) static GHOST_READ: Hook = Hook::new();
+pub(crate) static GHOST_READING: Hook = Hook::new();
 pub(crate) static GHOST_ADDING: Hook = Hook::new();
 pub(crate) static GHOST_FLOOR: Hook = Hook::new();
 

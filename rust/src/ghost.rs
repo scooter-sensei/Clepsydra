@@ -54,6 +54,10 @@ pub(crate) const GH_ENTRY_MASK: u64 = (1 << GH_ENTRY_BITS) - 1;
 pub(crate) const GH_SUB_BITS: u32 = GH_CNT_BITS + GH_SL_BITS; // a floor: count and slice, no fingerprint
 pub(crate) const GH_SUB_MASK: u64 = (1 << GH_SUB_BITS) - 1;
 pub(crate) const GH_SUB_MAX: i64 = (GH_ENTRY_BITS / GH_SUB_BITS) as i64; // floors that fit in entry 0
+/// GH_LANES puts a fingerprint in each of a word's three entry lanes:
+/// cpu::gh_scan's pattern is fp * GH_LANES.
+pub(crate) const GH_LANES: u64 =
+    (1 << (GH_CNT_BITS + GH_SL_BITS)) | (1 << (GH_ENTRY_BITS + GH_CNT_BITS + GH_SL_BITS)) | (1 << (2 * GH_ENTRY_BITS + GH_CNT_BITS + GH_SL_BITS));
 
 pub(crate) struct Ghost {
     pub(crate) words: AlignedWords,
@@ -62,6 +66,7 @@ pub(crate) struct Ghost {
     pub(crate) sub: i64,     // floors per bucket, picked by fingerprint: 1..3
     pub(crate) slice_len: u64,
     pub(crate) horizon: u64,
+    pub(crate) scan: bool, // read with cpu::gh_scan (set by ghost_table: x86-64, not ConstantTime, not a race build)
     pub(crate) mu: Mutex<()>,
     pub(crate) epoch: AtomicU64,   // newest slice + 1 seen by an add (0: none)
     pub(crate) until: AtomicU64,   // tick before which an entry may be live
@@ -97,6 +102,7 @@ impl Ghost {
             sub: 1.max(sub.min(GH_SUB_MAX)),
             slice_len: (horizon + 1) / 2,
             horizon,
+            scan: false,
             mu: Mutex::new(()),
             epoch: AtomicU64::new(0),
             until: AtomicU64::new(0),
@@ -125,6 +131,62 @@ impl Ghost {
             }
         }
         (base, nb, fp)
+    }
+
+    /// bucket is the bucket whose first word is base, as cpu::gh_scan takes it.
+    #[inline(always)]
+    pub(crate) fn bucket(&self, base: usize) -> &[AtomicU64; GH_WORDS] {
+        (&self.words[base..base + GH_WORDS]).try_into().expect("a bucket's words")
+    }
+
+    /// scanEstimate is estimate's read with cpu::gh_scan (self.scan), for the
+    /// key's buckets and fingerprint (slot). The scan tests the fingerprint
+    /// against all 46 entries at once and loads each bucket's floors' word
+    /// after them, as the loop does. If an entry may hold the fingerprint,
+    /// the loop reads the buckets again. If none can, only the floors are
+    /// decoded, as the loop decodes them, so the answer is the loop's for the
+    /// same words: with no floor, none; else the floors' Upper, re-checked
+    /// against the epoch first and counted only if floored, loaded after
+    /// them, is above 0 (as the loop's has_floor: raise_floor counts a floor
+    /// before it writes it).
+    pub(crate) fn scan_estimate(&self, bases: [usize; 2], nb: usize, fp: u64, window: u64, now: u64) -> (Result, bool) {
+        loop {
+            let ep = self.epoch.load(SeqCst);
+            if ep == 0 || now > self.until.load(SeqCst) {
+                return (Result::default(), false);
+            }
+            let (hit, wa, wb) = crate::cpu::gh_scan(self.bucket(bases[0]), self.bucket(bases[1]), fp * GH_LANES);
+            if hit {
+                return self.loop_estimate(bases, nb, fp, window, now);
+            }
+            let sh = self.floor_shift(fp);
+            let (fa, mut fb) = ((wa >> sh) & GH_SUB_MASK, (wb >> sh) & GH_SUB_MASK);
+            if nb == 1 {
+                fb = 0; // one bucket, scanned twice
+            }
+            if fa | fb == 0 {
+                return (Result::default(), false);
+            }
+            hooks::GHOST_READ.run(());
+            if self.epoch.load(SeqCst) != ep {
+                continue;
+            }
+            if self.floored.load(SeqCst) == 0 {
+                return (Result::default(), false);
+            }
+            let mut r = Result::default();
+            for e in [fa, fb] {
+                if e != 0 && self.live(self.real(e, ep), window, now) {
+                    let c = gh_cnt(e) as i64;
+                    r.upper += c;
+                    r.saturated = r.saturated || c == GH_CNT_MAX as i64;
+                }
+            }
+            if r.upper == 0 {
+                return (Result::default(), false);
+            }
+            return (r, true);
+        }
     }
 
     /// real decodes an entry's slice against epoch ep (newest slice + 1).
@@ -280,7 +342,8 @@ impl Ghost {
             }
             // Full: the lightest history leaves (the newcomer if it is the
             // lightest) and its bucket's floor rises to cover it. The floor
-            // goes up first, so no reader sees the history in neither place.
+            // goes up first, and a read loads it last, so no reader sees the
+            // history in neither place.
             if n <= vc {
                 // The newcomer may go to either bucket's floor: the one
                 // already higher, so a clean bucket stays clean.
@@ -375,8 +438,27 @@ impl Ghost {
     /// the old one, an entry written for the new epoch decodes as four slices
     /// older, dead (TestGhostReadAcrossEpoch). An add moves the epoch at most
     /// once per slice, so a read loads again at most once per slice.
+    ///
+    /// Each line's word 0, which holds the floors, is loaded last. An add
+    /// that pushes a history out of a full bucket raises the floor over it,
+    /// then overwrites its entry: a read that finds the entry overwritten
+    /// loads the floor after that, raised. Loaded first, the floor could be
+    /// the old one and the entry gone, and Upper read below the truth
+    /// (TestGhostReadAcrossFloor).
+    ///
+    /// With self.scan the read is scan_estimate's, which gives the same
+    /// answer.
     pub(crate) fn estimate(&self, id: u64, window: u64, now: u64) -> (Result, bool) {
         let (bases, nb, fp) = self.slot(id);
+        if self.scan {
+            return self.scan_estimate(bases, nb, fp, window, now);
+        }
+        self.loop_estimate(bases, nb, fp, window, now)
+    }
+
+    /// loopEstimate is estimate's read entry by entry, for the key's
+    /// buckets and fingerprint (slot).
+    pub(crate) fn loop_estimate(&self, bases: [usize; 2], nb: usize, fp: u64, window: u64, now: u64) -> (Result, bool) {
         let mut line = [[0u64; GH_WORDS]; 2];
         let mut ep;
         loop {
@@ -387,12 +469,18 @@ impl Ghost {
             let mut empty = true;
             for bi in 0..nb {
                 let base = bases[bi];
-                for i in 0..GH_WORDS {
+                for i in 1..GH_WORDS {
                     let w = ld(&self.words[base + i]);
                     line[bi][i] = w;
                     if w != 0 {
                         empty = false;
                     }
+                }
+                hooks::GHOST_READING.run(());
+                let w = ld(&self.words[base]); // the floors' word last
+                line[bi][0] = w;
+                if w != 0 {
+                    empty = false;
                 }
             }
             // Both buckets empty: nothing to decode against the wrong epoch,

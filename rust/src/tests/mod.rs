@@ -34,6 +34,7 @@ mod drip_regrow_test;
 mod drip_test;
 mod dripcount_test;
 mod filter_test;
+mod ghost_scan_test;
 mod ghost_test;
 mod gorand_test;
 mod hot_test;

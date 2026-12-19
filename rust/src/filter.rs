@@ -52,6 +52,12 @@ pub const AUTO_PAD: Duration = Duration::MAX;
 /// the next insert panics.
 pub const MAX_TICK: u64 = TS_MASK;
 
+/// RACE_BUILD: built for ThreadSanitizer (test.sh's race tier, `--cfg
+/// clepsydra_tsan`; Go's raceBuild). The sanitizer doesn't see cpu::gh_scan's
+/// loads, which are assembly, so the overflow table reads with its loop
+/// there.
+pub(crate) const RACE_BUILD: bool = cfg!(clepsydra_tsan);
+
 pub(crate) const ERR_TICK: &str = "temporalfilter: tick past MaxTick (2^46-1): see Config.Resolution";
 
 /// The most lines a table can have: its bytes (64 a line) fit an allocation.

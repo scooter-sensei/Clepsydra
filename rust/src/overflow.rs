@@ -338,7 +338,11 @@ impl Core {
     /// ghostTable returns the ghost overflow table, allocating it on the
     /// first spill, with the bytes the sketch would take.
     pub(crate) fn ghost_table(&self) -> &Ghost {
-        self.gh.get_or_init(|| Ghost::new(self.sk_shape.bytes(self.sk_w), self.horizon, self.gh_choices, self.gh_sub))
+        self.gh.get_or_init(|| {
+            let mut g = Ghost::new(self.sk_shape.bytes(self.sk_w), self.horizon, self.gh_choices, self.gh_sub);
+            g.scan = crate::cpu::HAS_GH_SCAN && !crate::filter::RACE_BUILD && !self.ct;
+            g
+        })
     }
 
     /// Floored counts histories the overflow table had no room for: each

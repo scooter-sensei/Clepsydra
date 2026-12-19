@@ -167,3 +167,132 @@ pub(crate) fn div64(hi: u64, lo: u64, y: u64) -> u64 {
     assert!(y > hi, "integer overflow");
     (((u128::from(hi) << 64) | u128::from(lo)) / u128::from(y)) as u64
 }
+
+/// HAS_GH_SCAN reports gh_scan, the overflow table's vector match: it needs
+/// only SSE2, which every x86-64 CPU has (Go's cpu.HasGhScan).
+pub(crate) const HAS_GH_SCAN: bool = cfg!(target_arch = "x86_64");
+
+// gh_match leaves in x each lane's bit 20 set if the lane's fingerprint may
+// equal the pattern's (xmm0), for the lanes h selects: y = (x^pat)&FM, then
+// (y-L) &^ y & h (FM in xmm8, L in xmm9). A lane of y that is zero always
+// sets its bit; one that isn't sets it only when a zero lane below it
+// borrowed. Go's MATCH.
+#[cfg(target_arch = "x86_64")]
+macro_rules! gh_match {
+    ($x:literal, $h:literal) => {
+        concat!(
+            "pxor ",
+            $x,
+            ", xmm0\n",
+            "pand ",
+            $x,
+            ", xmm8\n",
+            "movdqa xmm14, ",
+            $x,
+            "\n",
+            "psubq xmm14, xmm9\n",
+            "pandn ",
+            $x,
+            ", xmm14\n",
+            "pand ",
+            $x,
+            ", ",
+            $h,
+            "\n",
+        )
+    };
+}
+
+/// gh_scan reports whether any entry of the overflow table's buckets a and b
+/// (each a bucket's 8 words, 64-byte aligned; the same bucket twice for one)
+/// may hold the fingerprint whose three lanes are pat. It never misses one
+/// that does; a near match can also report true. It loads each bucket's
+/// entries (words 1-7) before the floors' words (a bucket's word 0), and
+/// returns those: wa for a, wb for b. Go's cpu.GhScan (ghscan_amd64.s),
+/// lane for lane: three 21-bit lanes at bits 0, 21 and 42, each an entry
+/// whose fingerprint is its bits 7-20; lane 0 of word 0 holds the floors and
+/// is never a match.
+///
+/// Returns (hit, wa, wb).
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn gh_scan(a: &[AtomicU64; 8], b: &[AtomicU64; 8], pat: u64) -> (bool, u64, u64) {
+    let (hit, wa, wb): (u64, u64, u64);
+    // SAFETY: a and b are whole buckets of the overflow table, 8 words on a
+    // 64-byte line (AlignedWords; TestGhostWordsAligned), so the 16-byte
+    // loads at offsets 16, 32 and 48 are aligned and every load is in
+    // bounds. The block only loads memory and writes the registers it names;
+    // SSE2 is part of x86-64. Its loads are plain, as Go's are: x86-64 keeps
+    // loads in order with other loads, so the floors' words, loaded last, are
+    // no older than the entries (the reason they are last).
+    unsafe {
+        core::arch::asm!(
+            "movq xmm0, {pat}",
+            "punpcklqdq xmm0, xmm0",
+            "movq xmm8, {fm}",
+            "punpcklqdq xmm8, xmm8",
+            "movq xmm9, {l}",
+            "punpcklqdq xmm9, xmm9",
+            "movq xmm10, {h}",
+            "punpcklqdq xmm10, xmm10",
+            "movq xmm11, {h0}",
+            "punpcklqdq xmm11, xmm11",
+            // Each bucket's entries: words 2-7 (aligned 16-byte loads), then word 1.
+            "movdqa xmm1, [{a} + 16]",
+            "movdqa xmm2, [{a} + 32]",
+            "movdqa xmm3, [{a} + 48]",
+            "movq xmm7, [{a} + 8]",
+            "movdqa xmm4, [{b} + 16]",
+            "movdqa xmm5, [{b} + 32]",
+            "movdqa xmm6, [{b} + 48]",
+            "movq xmm12, [{b} + 8]",
+            "punpcklqdq xmm7, xmm12",
+            // The floors' words last: an add that pushes a history out raises
+            // the floor before it overwrites the entry, so a read that loads
+            // the entry first finds the history in one or the other.
+            "mov {wa}, [{a}]",
+            "mov {wb}, [{b}]",
+            "movq xmm12, {wa}",
+            "movq xmm13, {wb}",
+            "punpcklqdq xmm12, xmm13",
+            gh_match!("xmm1", "xmm10"),
+            gh_match!("xmm2", "xmm10"),
+            gh_match!("xmm3", "xmm10"),
+            gh_match!("xmm4", "xmm10"),
+            gh_match!("xmm5", "xmm10"),
+            gh_match!("xmm6", "xmm10"),
+            gh_match!("xmm7", "xmm10"),
+            gh_match!("xmm12", "xmm11"),
+            "por xmm1, xmm2",
+            "por xmm1, xmm3",
+            "por xmm1, xmm4",
+            "por xmm1, xmm5",
+            "por xmm1, xmm6",
+            "por xmm1, xmm7",
+            "por xmm1, xmm12",
+            "pshufd xmm2, xmm1, 0x4e",
+            "por xmm1, xmm2",
+            "movq {hit}, xmm1",
+            a = in(reg) a.as_ptr(),
+            b = in(reg) b.as_ptr(),
+            pat = in(reg) pat,
+            fm = in(reg) 0x7ffe_03ff_f01f_ff80u64, // each lane's fingerprint bits
+            l = in(reg) 0x0002_0000_1000_0080u64,  // each lane's bit 7
+            h = in(reg) 0x4000_0200_0010_0000u64,  // each lane's bit 20
+            h0 = in(reg) 0x4000_0200_0000_0000u64, // lanes 1 and 2: lane 0 of word 0 holds the floors
+            wa = out(reg) wa,
+            wb = out(reg) wb,
+            hit = lateout(reg) hit,
+            out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _, out("xmm4") _,
+            out("xmm5") _, out("xmm6") _, out("xmm7") _, out("xmm8") _, out("xmm9") _,
+            out("xmm10") _, out("xmm11") _, out("xmm12") _, out("xmm13") _, out("xmm14") _,
+            options(nostack, readonly, preserves_flags),
+        );
+    }
+    (hit != 0, wa, wb)
+}
+
+/// gh_scan is not available here: callers test HAS_GH_SCAN first.
+#[cfg(not(target_arch = "x86_64"))]
+pub(crate) fn gh_scan(_a: &[AtomicU64; 8], _b: &[AtomicU64; 8], _pat: u64) -> (bool, u64, u64) {
+    panic!("cpu: gh_scan without x86-64")
+}

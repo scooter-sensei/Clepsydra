@@ -116,6 +116,13 @@ pub(crate) static GHOST_READING: Hook = Hook::new();
 pub(crate) static GHOST_ADDING: Hook = Hook::new();
 pub(crate) static GHOST_FLOOR: Hook = Hook::new();
 
+/// testNoOneStep turns the one-step repeat off (tests: the twin in
+/// TestOneStepMatchesTouch).
+pub(crate) static NO_ONE_STEP: AtomicBool = AtomicBool::new(false);
+
+/// ONE_STEP runs after one_step's loads, before its swap (testHookOneStep).
+pub(crate) static ONE_STEP: Hook = Hook::new();
+
 /// forceCT turns ConstantTime on in every filter (tests: `TF_CT=1`).
 pub(crate) static FORCE_CT: AtomicBool = AtomicBool::new(false);
 

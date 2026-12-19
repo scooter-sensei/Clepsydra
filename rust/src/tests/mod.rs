@@ -39,6 +39,7 @@ mod ghost_test;
 mod gorand_test;
 mod hot_test;
 mod merge_test;
+mod onestep_test;
 mod overflowread_test;
 mod placement_test;
 mod properties_test;

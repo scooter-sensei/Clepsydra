@@ -332,6 +332,20 @@ impl Core {
                 continue; // slot was reclaimed, or handed to another key, between find and load; retry
             }
             let last = w0 & TS_MASK;
+            // A repeat within its last touch's tick, on the first look: one
+            // swap (S4), from the word0 just loaded. Drip builds only
+            // (one_step). A swap that fails leaves w0 stale: today's path then
+            // fails its own and retries.
+            if DRIP_ON && was_first && !self.ct && last == now && window.min(self.horizon) >= self.unit {
+                let (mut r, ok) = self.one_step(i, w0, tg, window, now, want_count);
+                if ok {
+                    if self.sketch_live(now) && want_count {
+                        // Seen already: CheckAndTouch skips the overflow read, as below
+                        self.add_sketch(&mut r, h, window, now);
+                    }
+                    return r;
+                }
+            }
             let stale = age(now, last) > self.horizon;
             let (w1, rf, over, ok);
             let (nu, lu) = (self.unit_of(now), self.unit_of(last));

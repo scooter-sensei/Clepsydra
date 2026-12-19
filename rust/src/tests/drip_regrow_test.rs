@@ -24,12 +24,12 @@ use crate::stash::{SRC_STASH, SRC_TABLE};
 /// the unit, in ticks, of new_minute_filter(1000)
 const RG_UNIT: u64 = 2_500;
 /// the last touch of the words below: unit 10, quantum 160
-const RG_LAST: u64 = 25_100;
+pub(crate) const RG_LAST: u64 = 25_100;
 /// RG_HIGH is the fingerprint, displaced and saturated bits above the field.
 /// Its clear bits are what make the "rest of word0 unchanged" checks
 /// sensitive to a stray bit above the field: marker-10-gap-10's overflow bit
 /// would land on a clear one, while marker-passes-bit-11's lands on a set one.
-const RG_HIGH: u64 = 0x2A5A5u64 << (DRIP_SHIFT + DRIP_BITS + 1);
+pub(crate) const RG_HIGH: u64 = 0x2A5A5u64 << (DRIP_SHIFT + DRIP_BITS + 1);
 
 /// w15Case logs a check's line and fails the test when it did not hold.
 #[track_caller]
@@ -194,15 +194,15 @@ fn TestDripRegrowNext() {
 /// L0's unit; A 4 quanta after D, in the next unit, so that D's event stays
 /// in the field (the zero of A's code); and a tick an earlier unit behind L0.
 /// unit 34, quantum 554
-const RG_L0: u64 = 86_600;
+pub(crate) const RG_L0: u64 = 86_600;
 /// unit 34, quantum 557
-const RG_D: u64 = 87_100;
+pub(crate) const RG_D: u64 = 87_100;
 /// unit 35, quantum 561
-const RG_A: u64 = 87_700;
+pub(crate) const RG_A: u64 = 87_700;
 /// unit 33, quantum 537
 const RG_LATE: u64 = 84_000;
 /// the races' key's line
-const RG_LINE: u64 = 7;
+pub(crate) const RG_LINE: u64 = 7;
 
 // The logs the races' pushes leave, worked by hand (rg_layout holds them to
 // rg_pushed and rg_grow).
@@ -211,7 +211,7 @@ const RG_LINE: u64 = 7;
 const RG_LOG_D: u64 = DRIP_V | 0x7f7;
 /// Then A's gap of 4: four ones, D's zero at bit 4, D's three ones, L0's zero
 /// at bit 8, two ones of the cut code.
-const RG_LOG_A: u64 = DRIP_V | 0x6ef;
+pub(crate) const RG_LOG_A: u64 = DRIP_V | 0x6ef;
 /// The bare marker after D's gap of 3 (0x17, the marker at bit 4) and A's of
 /// 4: the marker at bit 9 = q(A) - q(L0) + 2, D's zero at bit 4.
 const RG_GROW_A: u64 = 0x2ef;
@@ -220,7 +220,7 @@ const RG_GROW_A: u64 = 0x2ef;
 /// (A within 10 quanta of D, so that D's zero stays in the field; within 8
 /// of L0, so that a log restarted at L0 is still regrowing after A's push),
 /// and the logs against the hand arithmetic.
-fn rg_layout(f: &Filter) -> (bool, String) {
+pub(crate) fn rg_layout(f: &Filter) -> (bool, String) {
     let ticks: [(u64, i64, i64); 4] = [(RG_L0, 554, 34), (RG_D, 557, 34), (RG_A, 561, 35), (RG_LATE, 537, 33)];
     let mut ok = f.unit == RG_UNIT;
     for (t, q, u) in ticks {
@@ -249,7 +249,7 @@ fn rg_layout(f: &Filter) -> (bool, String) {
 }
 
 /// rgWords loads slot i's two words.
-fn rg_words(f: &Filter, i: isize) -> (u64, u64) {
+pub(crate) fn rg_words(f: &Filter, i: isize) -> (u64, u64) {
     (ld(f.w(i)), ld(f.w(i + 1)))
 }
 
@@ -480,7 +480,7 @@ fn TestDripRegrowRace() {
 
 /// rgRaceKey: a filter and K, a register key touched at L0 and, with late, an
 /// earlier unit behind it (which restarts K's log); and K's slots.
-fn rg_race_key(late: bool) -> (Filter, u64, Vec<isize>) {
+pub(crate) fn rg_race_key(late: bool) -> (Filter, u64, Vec<isize>) {
     let f = new_minute_filter(1000);
     let k = key_at(&f, RG_LINE, two_line_fps(&f, RG_LINE, 0x6600, 1)[0], 0x321);
     f.touch_at(k, 0, RG_L0);
@@ -1000,7 +1000,7 @@ struct RgRecall {
 /// and K, in line 1, with one fill; N, of another tag, is not yet in.
 ///
 /// Returns (f, k, n, ok, detail).
-fn rg_recall_layout() -> (Filter, u64, u64, bool, String) {
+pub(crate) fn rg_recall_layout() -> (Filter, u64, u64, bool, String) {
     let f = new_minute_filter(4);
     let fps = two_line_fps(&f, 0, 0x1100, 9);
     for j in 0..7usize {

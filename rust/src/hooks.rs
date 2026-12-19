@@ -83,6 +83,11 @@ pub(crate) static SWEEPING: Hook = Hook::new();
 pub(crate) static PICKED: Hook<isize> = Hook::new();
 pub(crate) static INSTALLING: Hook<isize> = Hook::new();
 pub(crate) static BUMPING: Hook<isize> = Hook::new();
+/// SLOT_WORDS runs with slot i's word index in each of slot_words_snap's
+/// attempts, between its loads of word0 and word1 (testHookSlotWords): the
+/// tests' place to land a write between the two. slot_words without the
+/// feature tfregrow holds no call of it.
+pub(crate) static SLOT_WORDS: Hook<isize> = Hook::new();
 pub(crate) static BUMPED: Hook<isize> = Hook::new();
 pub(crate) static OPEN_SEEN: Hook<isize> = Hook::new();
 pub(crate) static SWEEP_SEEN: Hook<isize> = Hook::new();

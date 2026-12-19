@@ -455,6 +455,13 @@ impl Core {
             self.hot_close(idx, id);
             return (0, false);
         }
+        if crate::drip::REGROW_ON && self.unit_of(now) < self.unit_of(last) && !self.cut_word0(i, w0 >> 47) {
+            // The entry counts the event at the last touch's unit, not its own:
+            // the log is cut before the pointer is published (W15).
+            st(self.w(i + 1), old);
+            self.hot_close(idx, id);
+            return (0, false);
+        }
         st(self.w(i + 1), w1);
         inc(&self.promoted);
         (w1, true)

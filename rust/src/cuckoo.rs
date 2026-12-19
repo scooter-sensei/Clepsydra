@@ -4,7 +4,7 @@ use std::hint::black_box;
 use std::sync::atomic::Ordering::SeqCst;
 
 use crate::Result;
-use crate::drip::{DRIP_ON, DRIP_WORD, drip_fresh, drip_of};
+use crate::drip::{DRIP_ON, DRIP_WORD, REGROW_ON, drip_cut, drip_fresh, drip_of};
 use crate::filter::Core;
 use crate::hooks;
 use crate::hot::is_hot;
@@ -88,6 +88,9 @@ impl Core {
         if DRIP_ON {
             if recalled && pushed && now <= last {
                 low = s0 & (TS_MASK | DRIP_WORD); // this touch's event is in it already (W4d)
+                if REGROW_ON && !hot_restore && self.unit_of(now) < self.unit_of(last) {
+                    low = drip_cut(low); // the register counts it at the last touch's unit, not its own (W15)
+                }
             } else if recalled {
                 low = self.next0(s0, now) & (TS_MASK | DRIP_WORD);
             } else {

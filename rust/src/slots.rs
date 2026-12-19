@@ -232,8 +232,21 @@ impl Core {
     /// lookup and the load. word0 is read again after word1: a realign
     /// between the two loads would pair the old last touch with the new
     /// register, whose epoch is read against it.
+    ///
+    /// It is a wrapper small enough to inline into touch's hit path: the
+    /// loads are slot_words_plain's (slot_words_snap's under tfregrow).
     #[inline]
     pub(crate) fn slot_words(&self, i: isize, fpd: u64, tg: u64) -> (u64, u64, bool) {
+        if crate::drip::REGROW_ON {
+            return self.slot_words_snap(i, fpd, tg); // a snapshot of both words (W15)
+        }
+        self.slot_words_plain(i, fpd, tg)
+    }
+
+    /// slotWordsPlain is slot_words' loads without the feature tfregrow (no
+    /// slot, i < 0: no match).
+    #[inline]
+    pub(crate) fn slot_words_plain(&self, i: isize, fpd: u64, tg: u64) -> (u64, u64, bool) {
         if i < 0 {
             return (0, 0, false);
         }
@@ -248,6 +261,55 @@ impl Core {
             return (w0, w1, false);
         }
         (w0, w1, true)
+    }
+
+    /// slotWordsSnap is slot_words under the feature tfregrow (W15), for a
+    /// slot (none, i < 0: no match): a snapshot of its two words. A count at
+    /// a later unit than its event's goes in with the drip log cut to the
+    /// bare marker, by one 16-byte CAS of both words or under a hold of word1
+    /// that stores word1 after the cut. slot_words_plain, whose re-read of
+    /// word0 may differ within its unit, would return the first word0 with
+    /// the word1 loaded after such a cut: the log that still holds the event
+    /// beside the register that counts it at another unit, a pair that never
+    /// held. Here a re-read that differs within the unit is tried again, the
+    /// three loads in place, up to 4 attempts. A re-read equal to the first
+    /// load returns the two words, which held together when word1 was loaded.
+    /// A fingerprint, displaced bit or tag that no longer match (a busy word1
+    /// among them), or a re-read in another unit, return false, as
+    /// slot_words_plain does, and the caller looks again; a hand-over of the
+    /// slot within the unit meets the first on the attempt after it, once,
+    /// since the key has left the slot. Once the attempts are spent, the last
+    /// attempt's first word0 is returned with its word1, the pair
+    /// slot_words_plain returns for the same loads: a false return there
+    /// would refuse a key that still holds the slot, and its readers (read,
+    /// lookup_stable) would spin on a key whose word0 keeps changing. So the
+    /// old log is paired with the cut's count only if word0 changes within
+    /// its unit on all four attempts and the cut lands in the last.
+    pub(crate) fn slot_words_snap(&self, i: isize, fpd: u64, tg: u64) -> (u64, u64, bool) {
+        if i < 0 {
+            return (0, 0, false);
+        }
+        let w = &self.words[i as usize..i as usize + 2]; // one bounds check for every load
+        let mut tr = 0;
+        loop {
+            let w0 = ld(&w[0]);
+            crate::hooks::SLOT_WORDS.run(i);
+            let w1 = ld(&w[1]);
+            if (w0 >> 47) != fpd || (w1 >> TAG_SHIFT) != tg {
+                return (w0, w1, false);
+            }
+            let a = ld(&w[0]);
+            if a == w0 {
+                return (w0, w1, true);
+            }
+            if self.unit_of(a & TS_MASK) != self.unit_of(w0 & TS_MASK) {
+                return (w0, w1, false); // a realign between the loads, as in slot_words_plain
+            }
+            if tr == 3 {
+                return (w0, w1, true); // the attempts are spent: slot_words_plain's pair, the first word0 with its word1
+            }
+            tr += 1;
+        }
     }
 
     /// markSat sets (on) or clears the saturated bit of the slot at word

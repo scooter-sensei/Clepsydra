@@ -26,6 +26,8 @@ mod ctwait_test;
 mod drip_hotfresh_test;
 #[cfg(feature = "tfdrip")]
 mod drip_hotlegs_test;
+#[cfg(feature = "tfregrow")]
+mod drip_regrow_cut_test;
 #[cfg(feature = "tfdrip")]
 mod drip_regrow_test;
 #[cfg(feature = "tfdrip")]
@@ -44,6 +46,7 @@ mod rate_test;
 mod register_test;
 mod registersim_test;
 mod regress_test;
+mod regrowdigest_test;
 mod resize_test;
 mod restore_test;
 mod roomrace_test;

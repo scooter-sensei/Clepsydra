@@ -74,7 +74,6 @@ pub(crate) fn drip_regrow(x: u64) -> u64 {
 /// valid) where the log holds more than the marker; a bare marker and a log
 /// that says nothing are as they were. Without the feature tfdrip drip_of is
 /// 0 and w0 is returned.
-#[expect(dead_code, reason = "regrow's cuts (the feature tfregrow) are its callers")]
 pub(crate) fn drip_cut(w0: u64) -> u64 {
     if drip_of(w0) > 1 {
         return (w0 & !DRIP_WORD) | (1 << DRIP_SHIFT);

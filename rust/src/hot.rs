@@ -568,6 +568,9 @@ impl Core {
     /// register (demote).
     #[inline]
     pub(crate) fn hot_add(&self, w1: u64, id: u64, now: u64, slot: isize) -> bool {
+        if slot < 0 {
+            crate::hooks::RESTORE_ADD.run(());
+        }
         match self.hot.get() {
             Some(t) => t.add(self, hot_idx(w1), id, 1, self.unit_of(now), now, slot, w1),
             None => false,

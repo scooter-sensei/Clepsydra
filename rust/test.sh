@@ -188,17 +188,19 @@ expect() {
 }
 
 # The experiments' outputs, extracted as go/verify/lib/checks.sh extracts the Go tests' (the -v lines are
-# the log indented by 4 spaces; t.Logf's file:line prefix has no counterpart here).
-t_logs() { grep -vE '^(=== |--- |ok: |FAIL)' | sed -E 's/^    //'; }
+# the log indented by 4 spaces; t.Logf's file:line prefix has no counterpart here, t.Errorf's is stripped as
+# checks.sh strips Go's).
+t_strip() { sed -E 's/^src\/tests\/[a-z_]+\.rs:[0-9]+: *//'; }
+t_logs() { grep -vE '^(=== |--- |ok: |FAIL)' | sed -E 's/^    //' | t_strip; }
 t_table() { sed -n '/normalized MAE/,/^--- /p' | grep -v '^--- '; }
 x_exact() { "$TFBENCH" -exact; }
 x_placement() {
 	gov -- TestPlacementLimit TestOracleMatchesMaxFlow TestLoadThreshold TestComparedEntries |
 		grep -E '^    (placement|agreed on)' | sed -E 's/^    //'
 }
-x_register_experiment() { gov -- TestRegisterExperiment | t_table | sed -E 's/^ +//'; }
-x_velocity_bound() { gov TF_EXP=1 -- TestVelocityBound | t_table | sed -E 's/^    //'; }
-x_velocity_information() { gov TF_EXP=1 -- TestVelocityInformation | t_table | sed -E 's/^    //'; }
+x_register_experiment() { gov -- TestRegisterExperiment | t_table | sed -E 's/^ +//' | t_strip; }
+x_velocity_bound() { gov TF_EXP=1 -- TestVelocityBound | t_table | sed -E 's/^    //' | t_strip; }
+x_velocity_information() { gov TF_EXP=1 -- TestVelocityInformation | t_table | sed -E 's/^    //' | t_strip; }
 x_attacks() {
 	gov -- TestAttackForgedIdentity TestAttackStripeFlood TestAttackEvictionReset TestAttackFloodCollateral \
 		TestAttackHeavyHitter TestUpperBoundRandom | t_logs

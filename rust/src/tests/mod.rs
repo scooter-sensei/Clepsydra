@@ -6,6 +6,7 @@
 #![allow(non_snake_case, reason = "the tests keep their Go names")]
 
 pub(crate) mod check;
+pub(crate) mod countcheck;
 pub(crate) mod goexp;
 pub(crate) mod gorand;
 pub(crate) mod gosort;
@@ -22,10 +23,14 @@ mod buzz_test;
 mod cas2_test;
 mod conformance_test;
 mod ctwait_test;
+mod drip_hotfresh_test;
+#[cfg(feature = "tfdrip")]
+mod drip_hotlegs_test;
 #[cfg(feature = "tfdrip")]
 mod drip_regrow_test;
 #[cfg(feature = "tfdrip")]
 mod drip_test;
+mod dripcount_test;
 mod filter_test;
 mod ghost_test;
 mod gorand_test;

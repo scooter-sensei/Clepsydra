@@ -74,6 +74,7 @@ pub(crate) fn drip_regrow(x: u64) -> u64 {
 /// valid) where the log holds more than the marker; a bare marker and a log
 /// that says nothing are as they were. Without the feature tfdrip drip_of is
 /// 0 and w0 is returned.
+#[expect(dead_code, reason = "regrow's cuts (the feature tfregrow) are its callers")]
 pub(crate) fn drip_cut(w0: u64) -> u64 {
     if drip_of(w0) > 1 {
         return (w0 & !DRIP_WORD) | (1 << DRIP_SHIFT);
@@ -95,6 +96,10 @@ impl Core {
 
     /// next0 is word0 w0 after an event at now: the last touch moves to now
     /// if now is later, and the drip log takes the event's gap.
+    #[cfg_attr(
+        not(feature = "tfdrip"),
+        expect(clippy::bad_bit_mask, reason = "DRIP_V is 0 without the feature tfdrip, and the log's tests fold away")
+    )]
     pub(crate) fn next0(&self, w0: u64, now: u64) -> u64 {
         let last = w0 & crate::slots::TS_MASK;
         if !DRIP_ON {
@@ -213,6 +218,10 @@ impl Core {
     /// touch's count landed at a later unit than its event's (a touch moved
     /// the last touch into a later unit between this touch's word0 CAS and
     /// its count), where the log keeps the event at its own tick (W4b).
+    #[cfg_attr(
+        not(feature = "tfdrip"),
+        expect(clippy::bad_bit_mask, reason = "DRIP_V is 0 without the feature tfdrip, and the log's tests fold away")
+    )]
     pub(crate) fn drip_forget(&self, i: isize, fpd: u64) {
         loop {
             let x = ld(self.w(i));

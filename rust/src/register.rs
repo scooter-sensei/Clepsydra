@@ -476,6 +476,10 @@ impl Core {
     /// touch demoted it meanwhile).
     #[inline]
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
+    #[cfg_attr(
+        not(feature = "tfdrip"),
+        expect(clippy::bad_bit_mask, reason = "DRIP_V is 0 without the feature tfdrip, and the log's tests fold away")
+    )]
     pub(crate) fn estimate(&self, id: u64, w1: u64, last: u64, drip: u64, now: u64, window: u64, sat: bool) -> (Result, bool) {
         let window = window.min(self.horizon);
         if age(now, last) > window {

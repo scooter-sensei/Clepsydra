@@ -50,19 +50,7 @@ impl Core {
     /// holds h's claim stripe, so no other first touch of h runs meanwhile.
     /// (Go's pt, W13's tally of the touch's stores under tfpush, stays in Go.)
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
-    pub(crate) fn miss(
-        &self,
-        h: u64,
-        fp: u64,
-        tg: u64,
-        window: u64,
-        now: u64,
-        want_count: bool,
-        s0: u64,
-        s1: u64,
-        src: i32,
-        pushed: bool,
-    ) -> Result {
+    pub(crate) fn miss(&self, h: u64, fp: u64, tg: u64, window: u64, now: u64, want_count: bool, s0: u64, s1: u64, src: i32, pushed: bool) -> Result {
         let mut r = Result::default();
         // Taken out of the wait room (srcRoom): its move ends once it is
         // placed, or as a panic out of the placement unwinds (a lazy table

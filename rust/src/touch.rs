@@ -197,6 +197,7 @@ impl Core {
         if !ok {
             return;
         }
+        hooks::SKETCH_PART.run((h, s.upper));
         r.count += s.count;
         r.upper += s.upper;
         r.saturated = r.saturated || s.saturated;

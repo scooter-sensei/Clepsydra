@@ -4,13 +4,14 @@
 //! TF_FUZZ, TF_CFUZZ). The tag amplifier (tagamp_test.go) is TagAmp in
 //! helpers.rs.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::check::*;
+use super::countcheck::*;
 use super::gorand::Rand;
 use super::helpers::*;
 use crate::slots::*;
@@ -28,12 +29,21 @@ use crate::{Config, Filter, Result};
 /// and moved by its own thread. TF_STRESS_TAGS=n amplifies tag coincidences
 /// as the concurrent fuzzer's TF_CFUZZ_TAGS does (TagAmp; the soak uses fewer
 /// than 20,000 keys).
+///
+/// It also checks the other direction (lab/sw W10; countcheck.rs): a Count's
+/// Upper, the overflow table's part aside, counts no event of the key from
+/// further back than the window reaches; and at the end, at rest, every live
+/// key's drip log (with tfdrip) holds no more events from any quantum on than
+/// the key had. Both are off with TF_STRESS_TAGS, where a same-tag hand-over
+/// is made common, which reads one high (claims A29). The overflow table's
+/// part is the one the call added (W10b: record_parts).
 #[test]
 fn TestStressSoak() {
     let t = T::new("TestStressSoak");
     let Some(d) = parse_duration(&getenv("TF_STRESS")).filter(|d| !d.is_zero()) else {
         skip!(t, "set TF_STRESS=<duration> to run");
     };
+    let _parts = record_parts();
     const CAPACITY: i64 = 4096;
     let workers = 4.max(2 * procs());
     let clock = TestClock::new(1);
@@ -61,6 +71,11 @@ fn TestStressSoak() {
     let (ops, queries, sat, low, floored) = (AtomicI64::new(0), AtomicI64::new(0), AtomicI64::new(0), AtomicI64::new(0), AtomicI64::new(0));
     let amp = TagAmp::from_env("TF_STRESS_TAGS");
     let first_low: Mutex<Option<String>> = Mutex::new(None);
+    let reach = count_reach(&f, 0); // one writer per key, its clock never behind its last touch
+    let (high_checks, high_ghost, high_shared, high_over, high_taken, part_over) =
+        (AtomicI64::new(0), AtomicI64::new(0), AtomicI64::new(0), AtomicI64::new(0), AtomicI64::new(0), AtomicI64::new(0));
+    let (first_high, first_part_over): (Mutex<Option<String>>, Mutex<Option<String>>) = (Mutex::new(None), Mutex::new(None));
+    let mut keys: Vec<HashMap<u64, Vec<u64>>> = Vec::new(); // each worker's events, for the logs' check at rest
     std::thread::scope(|s| {
         let t0 = Instant::now();
         {
@@ -73,10 +88,14 @@ fn TestStressSoak() {
                 }
             });
         }
+        let mut handles = Vec::new();
         for g in 0..workers as u64 {
             let (f, clock, stop, amp, first_low) = (&f, &clock, &stop, amp.as_ref(), &first_low);
             let (ops, queries, sat, low, floored) = (&ops, &queries, &sat, &low, &floored);
-            s.spawn(move || {
+            let (high_checks, high_ghost, high_shared, high_over, high_taken, part_over) =
+                (&high_checks, &high_ghost, &high_shared, &high_over, &high_taken, &part_over);
+            let (first_high, first_part_over) = (&first_high, &first_part_over);
+            handles.push(s.spawn(move || {
                 let mut rng = Rand::new(g, 1);
                 // Owned keys: a few heavy ones that always come back, plus a
                 // pool whose size cycles to push the table past capacity.
@@ -106,7 +125,40 @@ fn TestStressSoak() {
                         logs.entry(h).or_default().push(now);
                     } else if op < 9 {
                         let w = 1 + rng.uint64_n(HORIZON);
+                        if amp.is_none() {
+                            arm_part(h);
+                        }
                         let r = f.count_at(h, w, now);
+                        let (gh, mine) = part_of(h);
+                        if amp.is_none() && !mine {
+                            // W10b: the cell another key's call took over
+                            high_taken.fetch_add(1, SeqCst);
+                        } else if amp.is_none() {
+                            // W10b: the overflow table's part, as the call added it
+                            high_checks.fetch_add(1, SeqCst);
+                            if gh > 0 {
+                                high_ghost.fetch_add(1, SeqCst);
+                            }
+                            if gh > r.upper && part_over.fetch_add(1, SeqCst) == 0 {
+                                // the record can't be the call's part: it would hide an over
+                                *first_part_over.lock().unwrap() =
+                                    Some(format!("the overflow table's part {gh} > Upper (result {}); key {h:x}", show(&r)));
+                            }
+                            let l = logs.get(&h).map(Vec::as_slice).unwrap_or(&[]);
+                            let m = count_high(f, &r, gh, l, w, now, 0);
+                            if !m.is_empty() {
+                                if shares_identity(f, h, &logs) {
+                                    high_shared.fetch_add(1, SeqCst);
+                                } else if high_over.fetch_add(1, SeqCst) == 0 {
+                                    *first_high.lock().unwrap() = Some(format!(
+                                        "{m} (result {}); window {w} ms, now {now}, events {}; {}",
+                                        show(&r),
+                                        gov(l),
+                                        where_is(f, h, now)
+                                    ));
+                                }
+                            }
+                        }
                         // Other threads may have run at a later clock and
                         // rightly expired events that are older than the
                         // horizon by then; the clock read after the call
@@ -141,20 +193,22 @@ fn TestStressSoak() {
                     }
                     ops.fetch_add(1, SeqCst);
                     if n % 4096 == 0 {
-                        // forget events older than the horizon
+                        // forget events older than the horizon and the checks' reach
                         f.continuous_decay();
                         logs.retain(|_, l| {
-                            let i = l.iter().take_while(|&&ts| now - ts > HORIZON).count();
+                            let i = l.iter().take_while(|&&ts| now - ts > HORIZON + reach).count();
                             l.drain(..i);
                             !l.is_empty()
                         });
                     }
                     n += 1;
                 }
-            });
+                logs
+            }));
         }
         std::thread::sleep(d);
         stop.store(true, SeqCst);
+        keys = handles.into_iter().map(|j| j.join().unwrap_or_default()).collect();
     });
     logf!(
         t,
@@ -173,6 +227,65 @@ fn TestStressSoak() {
     let n = low.load(SeqCst);
     if n > 0 {
         errorf!(t, "{n} unflagged answers with Upper below the true count; first: {}", first_low.lock().unwrap().clone().unwrap_or_default());
+    }
+    if amp.is_some() {
+        logf!(t, "W10b: checks off (TF_STRESS_TAGS)");
+    } else {
+        let now = clock.get();
+        let (mut log_checks, mut log_vacuous, mut log_over, mut log_shared, mut expired) = (0, 0, 0, 0, 0);
+        let mut first_log = String::new();
+        for logs in &keys {
+            for (&h, l) in logs {
+                if l.is_empty() || now - l[l.len() - 1] > HORIZON {
+                    expired += 1;
+                    continue;
+                }
+                let (m, ok) = log_high(&f, h, now, 0, l);
+                if !ok {
+                    log_vacuous += 1;
+                    continue;
+                }
+                log_checks += 1;
+                if m.is_empty() {
+                } else if shares_identity(&f, h, logs) {
+                    log_shared += 1;
+                } else {
+                    log_over += 1;
+                    if log_over == 1 {
+                        first_log = format!("key {h:x}: {m}; events {}; {}", gov(tail(l, 12)), where_is(&f, h, now));
+                    }
+                }
+            }
+        }
+        logf!(
+            t,
+            "W10b: {} answers' Upper checked against the events in their reach ({} with an overflow table's part, as the call added it, taken out; {} over for a key whose identity another of its worker's shares; {} set apart, their record taken over by another key's call), {} over, {} with a part over Upper; at rest, {log_checks} live keys' drip logs checked ({log_vacuous} saying nothing or absent; {expired} keys past the horizon left out; {log_shared} over for a key whose identity another of its worker's shares), {log_over} over",
+            high_checks.load(SeqCst),
+            high_ghost.load(SeqCst),
+            high_shared.load(SeqCst),
+            high_taken.load(SeqCst),
+            high_over.load(SeqCst),
+            part_over.load(SeqCst)
+        );
+        let n = part_over.load(SeqCst);
+        if n > 0 {
+            errorf!(
+                t,
+                "{n} answers whose recorded overflow part is above their Upper; first: {}",
+                first_part_over.lock().unwrap().clone().unwrap_or_default()
+            );
+        }
+        let n = high_over.load(SeqCst);
+        if n > 0 {
+            errorf!(
+                t,
+                "{n} answers with Upper above the key's events in the window's reach; first: {}",
+                first_high.lock().unwrap().clone().unwrap_or_default()
+            );
+        }
+        if log_over > 0 {
+            errorf!(t, "{log_over} drip logs hold more events than their keys had; first: {first_log}");
+        }
     }
     let occ = f.occupancy(clock.get());
     if occ > f.slots() {
@@ -286,7 +399,23 @@ struct FuzzResult {
     folded: u64,
     promoted: u64,
     waited: u64,
+    // the concurrent fuzzer's W10 checks (countcheck.rs)
+    high: u64,
+    high_ghost: u64,
+    high_shared: u64,
+    logs: u64,
+    log_vacuous: u64,
+    // W10b: answers set apart (their part's record taken over), log overs for a shared identity
+    taken: u64,
+    log_shared: u64,
     fail: String,
+    /// W10b: the concurrent fuzzer's failures by kind, every one counted
+    fails: BTreeMap<String, u64>,
+    /// and the first of each kind
+    firsts: BTreeMap<String, String>,
+    /// the concurrent case's configuration
+    desc: String,
+    // (Go's push, W13's counts by mode under tfpush, stays in Go.)
 }
 
 impl FuzzResult {
@@ -308,6 +437,72 @@ impl FuzzResult {
         self.folded += o.folded;
         self.promoted += o.promoted;
         self.waited += o.waited;
+        self.high += o.high;
+        self.high_ghost += o.high_ghost;
+        self.high_shared += o.high_shared;
+        self.logs += o.logs;
+        self.log_vacuous += o.log_vacuous;
+        self.taken += o.taken;
+        self.log_shared += o.log_shared;
+        for (k, &n) in &o.fails {
+            if self.fails.get(k).copied().unwrap_or(0) == 0 {
+                let mut first = o.firsts.get(k).cloned().unwrap_or_default();
+                if !o.desc.is_empty() {
+                    first += &format!("; {}", o.desc);
+                }
+                self.firsts.insert(k.clone(), first);
+            }
+            *self.fails.entry(k.clone()).or_default() += n;
+        }
+    }
+
+    /// failed counts a failure of kind in a concurrent case and keeps the
+    /// first of each kind, formatted only then (W10b: a case goes on past a
+    /// failure).
+    fn failed(&mut self, kind: &str, msg: impl FnOnce() -> String) {
+        let n = self.fails.entry(kind.to_string()).or_default();
+        *n += 1;
+        if *n == 1 {
+            self.firsts.insert(kind.to_string(), msg());
+        }
+    }
+
+    /// failures lists a case's failures: how many of each kind, and the
+    /// first.
+    fn failures(&self) -> String {
+        let mut out = self
+            .fails
+            .iter()
+            .map(|(k, n)| format!("{n} {k} (first: {})", self.firsts.get(k).map(String::as_str).unwrap_or("")))
+            .collect::<Vec<_>>()
+            .join("; ");
+        if !self.desc.is_empty() {
+            out += &format!("; {}", self.desc);
+        }
+        out
+    }
+
+    /// w10b summarizes the concurrent fuzzer's W10b checks.
+    fn w10b(&self) -> String {
+        let f = |k: &str| self.fails.get(k).copied().unwrap_or(0);
+        format!(
+            "W10b: {} answers' Upper checked against the events in their reach ({} with an overflow table's part, as the call added it, taken out; {} over for a key whose identity another shares; {} set apart, their record taken over by another key's call), {} over; at rest, {} keys' drip logs checked ({} saying nothing or absent; {} over for a key whose identity another shares), {} over; failing answers and logs by kind: high {}, part over Upper {}, low {}, shared low {}, log {}, other {}",
+            self.high,
+            self.high_ghost,
+            self.high_shared,
+            self.taken,
+            f("high"),
+            self.logs,
+            self.log_vacuous,
+            self.log_shared,
+            f("log"),
+            f("high"),
+            f("part over Upper"),
+            f("low"),
+            f("shared low"),
+            f("log"),
+            f("New") + f("occupancy")
+        )
     }
 
     fn summary(&self) -> String {
@@ -404,7 +599,7 @@ impl FuzzTruth {
 }
 
 /// tail: the last n of l.
-fn tail(l: &[u64], n: usize) -> &[u64] {
+pub(crate) fn tail(l: &[u64], n: usize) -> &[u64] {
     &l[l.len().saturating_sub(n)..]
 }
 
@@ -761,6 +956,20 @@ fn fuzz_run(
 /// from its seed (TF_CFUZZ_SEED, default 1, for the first), but its run
 /// depends on its races: TF_CFUZZ_CASE=<seed> runs one case TF_CFUZZ_RUNS
 /// times (default 20).
+///
+/// On each thread's own keys (not the shared keys, nor a straggler's) it also
+/// checks the other direction, as TestFuzzUpper's high does (lab/sw W10;
+/// countcheck.rs): an answer's Upper, the overflow table's part aside, counts
+/// no event from further back than the window reaches by reach; and when a
+/// case's threads are done, at rest, every live key's drip log (with tfdrip)
+/// holds no more events from any quantum on than the key had. Both are off
+/// with TF_CFUZZ_TAGS, where a same-tag hand-over is made common, which reads
+/// one high (claims A29).
+///
+/// W10b: the overflow table's part is the one the call added (record_parts),
+/// and a case goes on past a failure: every failing answer and log is counted
+/// by kind, the first of each kind reported. (Go's W13 summary and W16's
+/// TF_CFUZZ_STOP stay in Go.)
 #[test]
 fn TestFuzzConcurrent() {
     let t = T::new("TestFuzzConcurrent");
@@ -774,20 +983,22 @@ fn TestFuzzConcurrent() {
         if runs <= 0 {
             runs = 20;
         }
+        let _parts = record_parts();
         let mut sum = FuzzResult::default();
         for _ in 0..runs {
             let r = cfuzz_case(seed);
             sum.add(&r);
-            if !r.fail.is_empty() {
-                fatalf!(t, "case {seed}: {}", r.fail);
+            if !r.fails.is_empty() {
+                fatalf!(t, "case {seed}: {}", r.failures());
             }
         }
-        logf!(t, "case {seed}: {}", sum.summary());
+        logf!(t, "case {seed}: {}; {}", sum.summary(), sum.w10b());
         return;
     }
     let Some(d) = parse_duration(&getenv("TF_CFUZZ")).filter(|d| !d.is_zero()) else {
         skip!(t, "set TF_CFUZZ=<duration> to run");
     };
+    let _parts = record_parts();
     let mut seed = 1u64;
     let s = getenv("TF_CFUZZ_SEED");
     if !s.is_empty() {
@@ -802,19 +1013,20 @@ fn TestFuzzConcurrent() {
     while t0.elapsed() < d {
         let r = cfuzz_case(seed);
         sum.add(&r);
-        if !r.fail.is_empty() {
-            errorf!(t, "case {seed}: {}", r.fail);
+        if !r.fails.is_empty() {
+            errorf!(t, "case {seed}: {}", r.failures());
         }
         seed += 1;
     }
     let el = t0.elapsed();
     logf!(
         t,
-        "{} cases from seed {first} in {} ({:.1} M ops/s): {}",
+        "{} cases from seed {first} in {} ({:.1} M ops/s): {}; {}",
         seed - first,
         go_duration(round_secs(el)),
         sum.ops as f64 / el.as_secs_f64() / 1e6,
-        sum.summary()
+        sum.summary(),
+        sum.w10b()
     );
 }
 
@@ -840,7 +1052,7 @@ fn cfuzz_case(seed: u64) -> FuzzResult {
     let mut f = match Filter::new(cfg.clone()) {
         Ok(f) => f,
         Err(e) => {
-            res.fail = format!("New({}): {e}", cfg_desc(&cfg));
+            res.failed("New", || format!("New({}): {e}", cfg_desc(&cfg)));
             return res;
         }
     };
@@ -869,9 +1081,12 @@ fn cfuzz_case(seed: u64) -> FuzzResult {
     for (i, k) in keys.iter_mut().enumerate() {
         *k = amp_h(amp.as_ref(), mix64((1 << 62) | i as u64), None);
     }
+    res.desc = desc.clone();
     let sh = CfuzzShared { keys, tr: Mutex::new(FuzzTruth { horizon: hz, ..FuzzTruth::default() }) };
     let total: Mutex<FuzzResult> = Mutex::new(res);
-    std::thread::scope(|s| {
+    // each thread's events, for the logs' check at rest
+    let trs: Vec<FuzzTruth> = std::thread::scope(|s| {
+        let mut handles = Vec::new();
         for g in 0..workers {
             let wseed = rng.uint64();
             let w = CfuzzWorker {
@@ -889,22 +1104,46 @@ fn cfuzz_case(seed: u64) -> FuzzResult {
                 sh: &sh,
                 amp: amp.as_ref(),
             };
-            let (total, desc) = (&total, &desc);
-            s.spawn(move || {
-                let r = w.run();
-                let mut res = total.lock().unwrap();
-                res.add(&r);
-                if !r.fail.is_empty() && res.fail.is_empty() {
-                    res.fail = format!("{}; {desc}", r.fail);
-                }
-            });
+            let total = &total;
+            handles.push(s.spawn(move || {
+                let (r, tr) = w.run();
+                total.lock().unwrap().add(&r);
+                tr
+            }));
         }
+        handles.into_iter().map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
     });
     let mut res = total.into_inner().unwrap();
+    if amp.is_none() {
+        // W10: every live key's drip log, at rest (W10b: every over counted, whatever failed before)
+        let now = newest.load(SeqCst);
+        for (g, tr) in trs.iter().enumerate() {
+            if straggle && g == 0 {
+                continue;
+            }
+            for (&h, l) in &tr.ev {
+                if l.is_empty() || now - l[l.len() - 1] > hz {
+                    continue;
+                }
+                let (m, ok) = log_high(&f, h, now, max_lag, l);
+                if !ok {
+                    res.log_vacuous += 1;
+                    continue;
+                }
+                res.logs += 1;
+                if m.is_empty() {
+                } else if shares_identity(&f, h, &tr.ev) {
+                    res.log_shared += 1;
+                } else {
+                    res.failed("log", || format!("at rest, goroutine {g}'s key {h:x}: {m}; events {}; {}", gov(tail(l, 12)), where_is(&f, h, now)));
+                }
+            }
+        }
+    }
     (res.evictions, res.folded, res.promoted, res.waited) = (f.evictions(), f.folded(), f.promoted(), f.waited());
     let occ = f.occupancy(newest.load(SeqCst));
-    if occ > f.slots() && res.fail.is_empty() {
-        res.fail = format!("occupancy {occ} > {} slots; {desc}", f.slots());
+    if occ > f.slots() {
+        res.failed("occupancy", || format!("occupancy {occ} > {} slots", f.slots()));
     }
     res
 }
@@ -952,7 +1191,8 @@ struct CfuzzWorker<'a> {
 }
 
 impl CfuzzWorker<'_> {
-    fn run(&self) -> FuzzResult {
+    /// Returns the thread's tally and its own keys' events.
+    fn run(&self) -> (FuzzResult, FuzzTruth) {
         let (f, g, hz, newest) = (self.f, self.g, self.hz, self.newest);
         let mut res = FuzzResult::default();
         let mut rng = Rand::new(self.seed, g);
@@ -960,7 +1200,9 @@ impl CfuzzWorker<'_> {
         let amp = self.amp;
         let mut key = |k: u64| amp_h(amp, mix64((g << 48) ^ k), Some(&mut cache));
         let heavy: Vec<u64> = (0..1 + rng.int_n(4) as u64).map(|i| key((1 << 40) | i)).collect();
-        let mut tr = FuzzTruth { ev: HashMap::new(), horizon: hz, newest: newest.load(SeqCst), keep: 0 };
+        // W10's checks: on this thread's own keys, unless it straggles or tags are amplified
+        let (cc, reach, max_lag) = (amp.is_none() && !self.straggler, count_reach(f, self.max_lag), self.max_lag);
+        let mut tr = FuzzTruth { ev: HashMap::new(), horizon: hz, newest: newest.load(SeqCst), keep: reach + max_lag };
         const POOLS: [f64; 6] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0];
         let (mut pool, mut phase_left) = (self.share as u64, 0i64);
         let (tick, mut acc) = (hz as f64 / self.per_h, 0.0f64);
@@ -968,34 +1210,78 @@ impl CfuzzWorker<'_> {
         let mut hs = [0u64; 16];
         let mut out = [false; 16];
         let mut cnt = [0i64; 16];
-        let check = |tr: &mut FuzzTruth, res: &mut FuzzResult, op: &str, h: u64, window: u64, now: u64, r: Result| -> bool {
+        // arm readies h's record of the overflow table's part before a
+        // checked call (W10b; countcheck.rs)
+        let arm = |h: u64| {
+            if cc {
+                arm_part(h);
+            }
+        };
+        // check checks a call's answer r for h; a failure is counted and the
+        // thread goes on (W10b)
+        let check = |tr: &mut FuzzTruth, res: &mut FuzzResult, op: &str, h: u64, window: u64, now: u64, r: Result| {
             res.checks += 1;
+            let (gh, mine) = part_of(h);
+            if cc && !mine {
+                // W10b: the record another key's call took over
+                res.taken += 1;
+            } else if cc {
+                // W10b: Upper, the overflow table's part as the call added it aside, within the events of the window's reach
+                res.high += 1;
+                if gh > 0 {
+                    res.high_ghost += 1;
+                }
+                if gh > r.upper {
+                    // the record can't be the call's part: it would hide an over
+                    let ops = res.ops;
+                    res.failed("part over Upper", || {
+                        format!("goroutine {g} op {ops} {op}: the overflow table's part {gh} > Upper (result {}); key {h:x}", show(&r))
+                    });
+                }
+                let m = count_high(f, &r, gh, tr.events(h), window, now, max_lag);
+                if !m.is_empty() {
+                    if shares_identity(f, h, &tr.ev) {
+                        res.high_shared += 1;
+                    } else {
+                        let ops = res.ops;
+                        res.failed("high", || {
+                            format!(
+                                "goroutine {g} op {ops} {op}: {m} (result {}); key {h:x} window {window} now {now} newest {}; events {}; {}",
+                                show(&r),
+                                tr.newest,
+                                gov(tail(tr.events(h), 12)),
+                                where_is(f, h, now)
+                            )
+                        });
+                    }
+                }
+            }
             if r.saturated {
                 res.sat += 1;
-                return true;
+                return;
             }
             tr.newest = tr.newest.max(newest.load(SeqCst)); // a call at this clock may have expired older events
             let exact = tr.count(h, window, now);
             if r.upper >= exact {
-                return true;
+                return;
             }
             if floor_live(f, h, window, now) {
                 res.floored += 1;
             } else if f.sk_w == 0 && f.lost_recently(now) {
                 res.lost_low += 1;
             } else {
-                res.fail = format!(
-                    "goroutine {g} op {} {op}: Upper {} < true {exact} (result {}); key {h:x} window {window} now {now} newest {}; events {}; {}",
-                    res.ops,
-                    r.upper,
-                    show(&r),
-                    tr.newest,
-                    gov(tail(tr.events(h), 12)),
-                    where_is(f, h, now)
-                );
-                return false;
+                let ops = res.ops;
+                res.failed("low", || {
+                    format!(
+                        "goroutine {g} op {ops} {op}: Upper {} < true {exact} (result {}); key {h:x} window {window} now {now} newest {}; events {}; {}",
+                        r.upper,
+                        show(&r),
+                        tr.newest,
+                        gov(tail(tr.events(h), 12)),
+                        where_is(f, h, now)
+                    )
+                });
             }
-            true
         };
         while res.ops < self.ops {
             if phase_left == 0 {
@@ -1052,17 +1338,17 @@ impl CfuzzWorker<'_> {
                             before.newest = tr.newest.max(newest.load(SeqCst));
                             let exact = before.count(h, window, now);
                             if r.upper < exact && !floor_live(f, h, window, now) && !(f.sk_w == 0 && f.lost_recently(now)) {
-                                res.checks += 1;
-                                res.fail = format!(
-                                    "goroutine {g} op {} shared Count: Upper {} < true {exact} (result {}); key {h:x} window {window} now {now} newest {}; events {}; {}",
-                                    res.ops,
-                                    r.upper,
-                                    show(&r),
-                                    before.newest,
-                                    gov(tail(before.events(h), 12)),
-                                    where_is(f, h, now)
-                                );
-                                return res;
+                                let ops = res.ops;
+                                res.failed("shared low", || {
+                                    format!(
+                                        "goroutine {g} op {ops} shared Count: Upper {} < true {exact} (result {}); key {h:x} window {window} now {now} newest {}; events {}; {}",
+                                        r.upper,
+                                        show(&r),
+                                        before.newest,
+                                        gov(tail(before.events(h), 12)),
+                                        where_is(f, h, now)
+                                    )
+                                });
                             }
                             res.checks += 1;
                         }
@@ -1083,10 +1369,9 @@ impl CfuzzWorker<'_> {
             let op = rng.int_n(100);
             if op < 40 {
                 tr.add(h, now);
+                arm(h);
                 let r = f.touch_at(h, window, now);
-                if !check(&mut tr, &mut res, "Touch", h, window, now, r) {
-                    return res;
-                }
+                check(&mut tr, &mut res, "Touch", h, window, now, r);
             } else if op < 45 {
                 let n = 1 + rng.int_n(64);
                 for _ in 0..n {
@@ -1101,10 +1386,9 @@ impl CfuzzWorker<'_> {
                 f.touch_and_count_at(h, window, now);
                 tr.add(h, now);
             } else if op < 85 {
+                arm(h);
                 let r = f.count_at(h, window, now);
-                if !check(&mut tr, &mut res, "Count", h, window, now, r) {
-                    return res;
-                }
+                check(&mut tr, &mut res, "Count", h, window, now, r);
             } else if op < 90 {
                 let _ = f.contains_at(h, window, now);
                 let _ = f.velocity_count_at(h, window, now);
@@ -1137,6 +1421,6 @@ impl CfuzzWorker<'_> {
             }
             res.ops += 1;
         }
-        res
+        (res, tr)
     }
 }

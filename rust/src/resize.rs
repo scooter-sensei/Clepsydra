@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use crate::cuckoo::CLAIM_FULL;
+use crate::drip::DRIP_WORD;
 use crate::filter::{Config, Core};
 use crate::hot::is_hot;
 use crate::slots::*;
@@ -201,7 +202,8 @@ impl Resizing {
         {
             let _mu = f.claim_mu[(h >> (64 - CLAIM_STRIPE_BITS)) as usize].lock();
             for _ in 0..8 {
-                if f.claim(h, fp, w1, now, w0 & TS_MASK, w0 & SAT_BIT, CLAIM_FULL) >= 0 {
+                if f.claim(h, fp, w1, now, w0 & (TS_MASK | DRIP_WORD), w0 & SAT_BIT, CLAIM_FULL) >= 0 {
+                    // the drip log with it (W4b)
                     ok = true;
                     break;
                 }

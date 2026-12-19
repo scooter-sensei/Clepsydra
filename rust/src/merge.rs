@@ -3,6 +3,7 @@
 use crate::Error;
 use crate::cpu;
 use crate::cuckoo::CLAIM_FULL;
+use crate::drip::DRIP_WORD;
 use crate::filter::Core;
 use crate::hot::View;
 use crate::register::{N_BUCKETS, Register, pack, reg_add, reg_advance};
@@ -74,13 +75,13 @@ impl Core {
                     sat = SAT_BIT;
                 }
                 st(f.w(j + 1), nw1);
-                st(f.w(j), (fw0 & !(TS_MASK | SAT_BIT)) | sat | last.max(fw0 & TS_MASK));
+                st(f.w(j), (fw0 & !(TS_MASK | SAT_BIT | DRIP_WORD)) | sat | last.max(fw0 & TS_MASK)); // a summed history: its drip log says nothing
             } else {
                 // f may hold the key's evicted history in its stash: take it
                 // and sum it in. Background is refused, so recall finds
                 // nothing or the stash (srcStash), and with hot entries
                 // refused its word1 is a register.
-                let (mut nw1, mut sat, mut stamp) = (w1, w0 & SAT_BIT, last);
+                let (mut nw1, mut sat, mut stamp) = (w1, w0 & SAT_BIT, w0 & (TS_MASK | DRIP_WORD)); // g's history as it is, its drip log with it
                 let (s0, s1, src) = f.recall(h, fp, tg, now, true);
                 if src == SRC_STASH {
                     let (vf, _) = f.view_of(id, s1, s0 & TS_MASK);
@@ -90,7 +91,7 @@ impl Core {
                     if over {
                         sat = SAT_BIT;
                     }
-                    stamp = last.max(s0 & TS_MASK);
+                    stamp = last.max(s0 & TS_MASK); // summed: its drip log says nothing
                 }
                 let mut placed = false;
                 for _ in 0..8 {

@@ -453,7 +453,7 @@ impl Core {
             } else {
                 let stamp = now.max(last);
                 e.log(stamp, t.q, self.horizon);
-                (e.w0, e.w1) = ((w0 & !TS_MASK) | stamp, want); // checked at the key's next conditional touch
+                (e.w0, e.w1) = (self.next0(w0, now), want); // checked at the key's next conditional touch
                 b.put(way as usize, &e);
             }
         }

@@ -88,6 +88,16 @@ pub(crate) static OPEN_SEEN: Hook<isize> = Hook::new();
 pub(crate) static SWEEP_SEEN: Hook<isize> = Hook::new();
 pub(crate) static SWEEP_READ: Hook<isize> = Hook::new();
 pub(crate) static HOT_ADDING: Hook<isize> = Hook::new();
+/// RESTORE_ADD runs in hot_add when it counts a hot restore's touch (slot
+/// -1: miss's add, after the history went in or waits with the touch's
+/// push), before the add (lab/sw W11).
+pub(crate) static RESTORE_ADD: Hook = Hook::new();
+/// SKETCH_PART, if set, is given the overflow table's part of an answer for
+/// h (its Upper) each time add_sketch adds one: the tests' check of Upper
+/// against a key's events takes out the part the call itself added (lab/sw
+/// W10b), which reads around the call can miss while other callers sweep the
+/// table. `(h, upper)`.
+pub(crate) static SKETCH_PART: Hook<(u64, i64)> = Hook::new();
 
 // GHOST_READ runs after the overflow table's estimate loads its buckets,
 // before it checks the epoch again; GHOST_ADDING after an add's pass loads

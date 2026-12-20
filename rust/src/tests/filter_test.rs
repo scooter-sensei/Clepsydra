@@ -432,8 +432,8 @@ fn TestCoarseClock() {
 }
 
 /// TestMemoryOnFirstUse: a filter that never evicts holds only its table;
-/// the stash comes with the first eviction, the overflow table with the
-/// first history the stash drops.
+/// the stash and the full-line bits come with the first eviction, the
+/// overflow table with the first history the stash drops.
 #[test]
 fn TestMemoryOnFirstUse() {
     let t = T::new("TestMemoryOnFirstUse");
@@ -442,6 +442,9 @@ fn TestMemoryOnFirstUse() {
     }
     let f = new_test(4096, MINUTE);
     let table = 16 * f.slots();
+    // the full-line bits (linebits.rs), made by the first eviction
+    let bits =
+        || -> i64 { if f.line_live.load(std::sync::atomic::Ordering::SeqCst) { 8 * f.line_bits.get().map_or(0, |b| b.len()) as i64 } else { 0 } };
     for i in 0..(f.slots() * 85 / 100) as u64 {
         f.touch_at(mix64(i), 0, 1);
     }
@@ -454,8 +457,8 @@ fn TestMemoryOnFirstUse() {
         f.touch_at(mix64(i), 0, 1);
         i += 1;
     }
-    if f.bytes() != table + stash {
-        fatalf!(t, "after the first eviction: {} bytes, want table {table} + stash {stash}", f.bytes());
+    if f.bytes() != table + bits() + stash {
+        fatalf!(t, "after the first eviction: {} bytes, want table {table} + line bits {} + stash {stash}", f.bytes(), bits());
     }
     let mut i = 1u64 << 41;
     while f.folded() == 0 {
@@ -466,7 +469,7 @@ fn TestMemoryOnFirstUse() {
         i += 1;
     }
     match f.gh.get() {
-        Some(g) if f.bytes() == table + stash + 8 * g.words.len() as i64 => {}
+        Some(g) if f.bytes() == table + bits() + stash + 8 * g.words.len() as i64 => {}
         _ => fatalf!(t, "after the first fold: {} bytes, want the overflow table's too", f.bytes()),
     }
 }

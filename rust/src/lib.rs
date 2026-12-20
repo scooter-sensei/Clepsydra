@@ -44,6 +44,7 @@ mod filter;
 mod ghost;
 mod hooks;
 mod hot;
+mod linebits;
 mod merge;
 mod onestep;
 mod overflow;

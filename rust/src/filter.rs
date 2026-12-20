@@ -300,12 +300,14 @@ pub struct Core {
     pub(crate) place_ns: AtomicI64, // ConstantTime: running mean of a placement step, ns
     pub(crate) promoted: AtomicU64,
     pub(crate) hot_refused: AtomicU64,
-    pub(crate) placing: AtomicBool,             // Background: the placer thread is running
-    pub(crate) bg_manual: bool,                 // tests: Background without the thread (the test places)
-    pub(crate) room: Pad<OnceLock<StashTable>>, // Background: keys waiting for a slot, unset until the first waits
-    pub(crate) room_n: u64,                     // sets of the wait room
-    pub(crate) own_clock: bool,                 // the built-in clock: ReadFrom re-anchors it (claims D27)
-    pub(crate) clock_add: AtomicU64,            // ticks the built-in clock is moved on by
+    pub(crate) placing: AtomicBool,                   // Background: the placer thread is running
+    pub(crate) bg_manual: bool,                       // tests: Background without the thread (the test places)
+    pub(crate) room: Pad<OnceLock<StashTable>>,       // Background: keys waiting for a slot, unset until the first waits
+    pub(crate) line_bits: OnceLock<Box<[AtomicU64]>>, // full-line bits (linebits.rs), made by the first eviction
+    pub(crate) line_live: AtomicBool,                 // the line bits are live (Go's pointer not nil); a restore clears it
+    pub(crate) room_n: u64,                           // sets of the wait room
+    pub(crate) own_clock: bool,                       // the built-in clock: ReadFrom re-anchors it (claims D27)
+    pub(crate) clock_add: AtomicU64,                  // ticks the built-in clock is moved on by
     pub(crate) room_mu: Arc<[PaddedMutex; STASH_STRIPES]>,
     pub(crate) buzz: OnceLock<BuzzTable>, // conditional touches' exact logs (buzz.rs), unset until the first uncertain refusal
 
@@ -451,6 +453,8 @@ impl Core {
             hot_refused: AtomicU64::new(0),
             placing: AtomicBool::new(false),
             bg_manual: false,
+            line_bits: OnceLock::new(),
+            line_live: AtomicBool::new(false),
             room: Pad(OnceLock::new()),
             room_n,
             own_clock,
@@ -629,6 +633,9 @@ impl Core {
         }
         if let Some(t) = self.buzz.get() {
             n += t.b.len() * size_of::<crate::buzz::BuzzBlock>() + 8 * t.used.len(); // the blocks and their bitmap
+        }
+        if self.line_live.load(SeqCst) {
+            n += 8 * self.line_bits.get().map_or(0, |b| b.len()); // the full-line bits, once made
         }
         n as i64
     }

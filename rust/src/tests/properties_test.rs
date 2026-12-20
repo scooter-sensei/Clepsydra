@@ -137,8 +137,16 @@ fn TestSnapshotRoundTrip() {
             Ok(m) if m == n && n == buf.len() as i64 => {}
             other => fatalf!(t, "variant {variant}: wrote {n} ({} bytes), read {other:?}", buf.len()),
         }
-        if (g.bytes(), g.evictions(), g.promoted(), g.folded()) != (f.bytes(), f.evictions(), f.promoted(), f.folded()) {
-            errorf!(t, "variant {variant}: the restored filter's Bytes, Evictions, Promoted or Folded differ");
+        // A restore drops the full-line bits (linebits.rs), as the reference's
+        // ReadFrom does: the restored filter holds the source's bytes less
+        // them, until its first eviction makes them again.
+        let line_bytes = |f: &crate::Filter| -> i64 {
+            if f.line_live.load(std::sync::atomic::Ordering::SeqCst) { 8 * f.line_bits.get().map_or(0, |b| b.len()) as i64 } else { 0 }
+        };
+        if line_bytes(&g) != 0
+            || (g.bytes(), g.evictions(), g.promoted(), g.folded()) != (f.bytes() - line_bytes(&f), f.evictions(), f.promoted(), f.folded())
+        {
+            errorf!(t, "variant {variant}: the restored filter's Bytes (less the source's line bits), Evictions, Promoted or Folded differ");
         }
         for i in 0..30_000 {
             if let Err(why) = wl.step(&[&f, &g]) {

@@ -209,7 +209,12 @@ impl Core {
         // back to cheap eviction instead of searching in vain.
         let p = self.pressure.load(SeqCst);
         let mut budget = 8 + (((RELOC_BUDGET - 8) * (u64::from(PRESSURE_ONE) - u64::from(p))) >> PRESSURE_SHIFT) as i64;
-        self.warm_alts(lines);
+        if hooks::NO_LINE_BITS.load(SeqCst) || self.ct || !self.line_live.load(SeqCst) {
+            // the full-line bits (linebits.rs): from the first eviction, never under ConstantTime
+            self.warm_alts(lines);
+        } else {
+            self.warm_alts_unless_full(lines, self.line_quarter(now));
+        }
         for depth in 0..=RELOC_DEPTH {
             for (li, &line) in lines.iter().enumerate() {
                 let base = (line * WORDS_PER_LINE) as isize;
@@ -301,6 +306,9 @@ impl Core {
             return -1;
         }
         inc(&self.evictions);
+        if !self.ct {
+            self.line_bits_for(); // the full-line bits come with the first eviction (linebits.rs)
+        }
         self.stash_put(self.slot_id(line, victim_w0, victim_w1), victim_w0, victim_w1, now);
         victim
     }
@@ -376,6 +384,7 @@ impl Core {
             st(self.w(i + 1), w1); // lost the slot; put word1 back
             return false;
         }
+        self.line_put(i, mine0 & TS_MASK, false);
         st(self.w(i + 1), mine1);
         true
     }
@@ -431,6 +440,16 @@ impl Core {
         }
         hooks::PICKED.run(i);
         let a = self.alt(line, w0 >> 48);
+        // the full-line bits (linebits.rs), off under ConstantTime: the budget is spent either way
+        let bits = depth == 0 && !hooks::NO_LINE_BITS.load(SeqCst) && !self.ct;
+        let mut q = 0;
+        if bits {
+            q = self.line_quarter(now);
+            if self.line_is_full(a, q) {
+                self.line_skipped(a, q);
+                return false;
+            }
+        }
         let base = (a * WORDS_PER_LINE) as isize;
         let moved = w0 ^ DISP_BIT; // displaced iff it wasn't
         let m = self.move_of(w1 >> TAG_SHIFT); // the entry's key's stripe
@@ -457,10 +476,12 @@ impl Core {
             self.abandon(d); // a touch reached the source first, or the key was evicted
             false
         };
+        let (mut live, mut min_last) = (0u64, u64::MAX);
         let mut s = 0;
         while s < WORDS_PER_LINE as isize {
             let d0 = ld(self.w(base + s));
             if d0 != 0 && age(now, d0 & TS_MASK) <= self.horizon {
+                (live, min_last) = (live + 1, min_last.min(d0 & TS_MASK));
                 s += 2;
                 continue;
             }
@@ -481,6 +502,9 @@ impl Core {
             inc(&m.done);
             s += 2;
         }
+        if bits && live == SLOTS_PER_LINE && min_last + self.horizon >= self.line_end(q) {
+            self.line_set_full(a, q);
+        }
         if depth > 0 {
             self.warm_line(a); // the next lines of a's entries together, not one miss at a time
             let mut s = 0;
@@ -500,5 +524,6 @@ impl Core {
     pub(crate) fn abandon(&self, d: isize) {
         st(self.w(d), 0);
         st(self.w(d + 1), 0);
+        self.line_put(d, 0, true);
     }
 }

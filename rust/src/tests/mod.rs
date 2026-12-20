@@ -38,6 +38,7 @@ mod ghost_scan_test;
 mod ghost_test;
 mod gorand_test;
 mod hot_test;
+mod linebits_test;
 mod merge_test;
 mod onestep_test;
 mod overflowread_test;

@@ -176,7 +176,7 @@ fn snap_rest_but(f: &Filter, count: bool) -> (u64, i64) {
     (h.borrow().sum64(), n.get())
 }
 
-fn crc32c_of(b: &[u8]) -> u32 {
+pub(crate) fn crc32c_of(b: &[u8]) -> u32 {
     crc32c::update(0, b)
 }
 
@@ -186,7 +186,7 @@ fn word(b: &[u8], i: usize) -> u64 {
 
 /// The sections' ends: each a word holding the section's number above the
 /// CRC32C of the bytes since the previous end.
-fn section_ends(snap: &[u8]) -> Vec<usize> {
+pub(crate) fn section_ends(snap: &[u8]) -> Vec<usize> {
     let mut ends: Vec<usize> = Vec::new();
     let mut i = 8;
     while i + 8 <= snap.len() {

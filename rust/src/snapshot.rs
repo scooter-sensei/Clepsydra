@@ -347,6 +347,7 @@ impl Core {
             return;
         }
         *wrote = true;
+        f.line_drop(); // the full-line bits describe the old table
         for w in f.words.iter() {
             st(w, s.u());
         }
@@ -547,6 +548,7 @@ impl Core {
     /// the stash and the hot entries, so a filter whose ReadFrom failed,
     /// unspecified, holds nothing that points past a table.
     pub(crate) fn snap_scrub(&self) {
+        self.line_drop();
         for w in self.words.iter() {
             st(w, 0);
         }

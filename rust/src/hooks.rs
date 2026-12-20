@@ -123,6 +123,13 @@ pub(crate) static NO_ONE_STEP: AtomicBool = AtomicBool::new(false);
 /// ONE_STEP runs after one_step's loads, before its swap (testHookOneStep).
 pub(crate) static ONE_STEP: Hook = Hook::new();
 
+/// testNoLineBits: searches neither read nor set the line bits (tests: the
+/// twin in TestLineBitsMatchSearch).
+pub(crate) static NO_LINE_BITS: AtomicBool = AtomicBool::new(false);
+
+/// LINE_SKIP runs when a search skips a line (testHookLineSkip).
+pub(crate) static LINE_SKIP: Hook = Hook::new();
+
 /// forceCT turns ConstantTime on in every filter (tests: `TF_CT=1`).
 pub(crate) static FORCE_CT: AtomicBool = AtomicBool::new(false);
 

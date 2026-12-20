@@ -90,6 +90,7 @@ impl Core {
             hooks::SWEEPING.run(());
             if cas(self.w(i), w0, 0) {
                 st(self.w(i + 1), 0);
+                self.line_put(i, 0, true); // whatever this caller's clock: the bit's quarter may be a lagging caller's
                 self.slot_drop(self.slot_id(line, w0, w1), w1);
             } else {
                 st(self.w(i + 1), w1); // touched since: put word1 back

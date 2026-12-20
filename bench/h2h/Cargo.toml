@@ -11,5 +11,12 @@ description = "Head-to-head runner for the industry arms of docs/artifact/head-t
 pingora-limits = "=0.9.0"
 dashmap = "=6.2.1"
 sha2 = "0.10"
+# The Rust port, from this checkout.
+clepsydra = { path = "../../rust" }
+
+[features]
+# The port's lab build (lab/tp): the drip log and its regrowth, the Go stack's
+# tags tfdrip and tfregrow.
+lab = ["clepsydra/tfdrip", "clepsydra/tfregrow"]
 
 # The default release profile: what a user of these crates builds.

@@ -4,7 +4,10 @@
 //! `DashMap`. It replays the traces `h2h gen` writes (go/cmd/h2h/trace.go)
 //! and prints one JSON line per pass, as go/cmd/h2h does for Clepsydra.
 //!
-//! h2h --arm pingora|dashmap --trace F --pass acc|t1|t12|lat1|lat12
+//! The arm `clepsydra` is the Rust port of Clepsydra, as go/cmd/h2h runs the
+//! reference (clep.go); its JSON label is `clepsydra-rs`.
+//!
+//! h2h --arm pingora|dashmap|clepsydra --trace F --pass acc|t1|t12|lat1|lat12
 //!     [--round R] [--threads T] [--answers A] [--slots S]
 
 use dashmap::DashMap;
@@ -70,6 +73,7 @@ struct Probe {
 }
 
 struct Trace {
+    capacity: u64,
     horizon_ms: u64,
     window_ms: u64,
     limit: u64,
@@ -118,6 +122,7 @@ fn read_trace(path: &str) -> Trace {
         off += 16;
     }
     Trace {
+        capacity: h[0], // the header's first word (go/cmd/h2h/trace.go)
         horizon_ms: h[2],
         window_ms: h[3],
         limit: h[4],
@@ -151,6 +156,41 @@ trait Arm: Sync {
     fn op(&self, key: u64, tick: u32);
     /// A read-only probe: (estimate, upper bound, strict decision).
     fn answer(&self, key: u64, tick: u32, limit: i64) -> (i32, i32, bool);
+    /// The memory the arm reports of itself, 0 for the heap count instead.
+    fn bytes(&self) -> i64 {
+        0
+    }
+}
+
+/// The Rust port of Clepsydra, as go/cmd/h2h's clep.go runs the reference:
+/// the trace's capacity and horizon at 1 ms ticks, a touch per request, the
+/// probes read by count_at with the fail-closed decision.
+struct Clep {
+    f: clepsydra::Filter,
+    win: u64,
+    limit: i64,
+}
+
+impl Arm for Clep {
+    fn op(&self, key: u64, tick: u32) {
+        let _ = self
+            .f
+            .touch_at(self.f.hash_uint64(key), self.win, u64::from(tick));
+    }
+    fn answer(&self, key: u64, tick: u32, _limit: i64) -> (i32, i32, bool) {
+        let r = self
+            .f
+            .count_at(self.f.hash_uint64(key), self.win, u64::from(tick));
+        (
+            r.count as i32,
+            r.upper as i32,
+            r.count >= self.limit || r.saturated || r.upper >= self.limit,
+        )
+    }
+    /// Bytes(), as clep.go reports it.
+    fn bytes(&self) -> i64 {
+        self.f.bytes()
+    }
 }
 
 /// Cloudflare's count-min estimator, used as Pingora's rate-limiter example
@@ -381,6 +421,9 @@ fn run<A: Arm, M: Fn() -> A>(
                 buf.extend_from_slice(&up.to_le_bytes());
                 buf.extend_from_slice(&[deny as u8, 0, 0, 0]);
             }
+            if a.bytes() != 0 {
+                o.bytes = a.bytes(); // after the probes, as clep.go reads it
+            }
             if let Some(path) = answers {
                 std::fs::write(path, &buf).expect("write answers");
             }
@@ -450,7 +493,13 @@ fn main() {
     let threads: usize = flag("--threads").map_or(12, |s| s.parse().unwrap());
     let answers = flag("--answers");
     // The name printed: the arm, or a label for a variant (the sizing runs).
-    let label = flag("--label").unwrap_or_else(|| arm.clone());
+    let label = flag("--label").unwrap_or_else(|| {
+        if arm == "clepsydra" {
+            "clepsydra-rs".into()
+        } else {
+            arm.clone()
+        }
+    });
     let t = read_trace(&trace);
     let started = Instant::now();
     let mut o = match arm.as_str() {
@@ -474,6 +523,26 @@ fn main() {
                     map: DashMap::new(),
                     horizon,
                     window,
+                },
+                &t,
+                &pass,
+                threads,
+                answers.as_deref(),
+            )
+        }
+        "clepsydra" => {
+            let cfg = clepsydra::Config {
+                capacity: t.capacity as i64,
+                horizon: Duration::from_millis(t.horizon_ms),
+                resolution: Duration::from_millis(1),
+                ..clepsydra::Config::default()
+            };
+            let (win, limit) = (t.window_ms, t.limit as i64);
+            run(
+                || Clep {
+                    f: clepsydra::Filter::new(cfg.clone()).expect("clepsydra"),
+                    win,
+                    limit,
                 },
                 &t,
                 &pass,

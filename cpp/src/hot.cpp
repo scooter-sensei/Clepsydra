@@ -260,7 +260,10 @@ std::pair<View, bool> Core::hotClose(u64 idx, u64 id) {
 }
 
 // promote moves the register of the key in slot i to a hot entry with this
-// touch counted, published under a hold (claims A29).
+// touch counted, published under a hold (claims A29), if the slot is still the
+// key's with the saturated bit and the unit that the entry was copied with: a
+// full register is the same old once the next unit has filled it again, and a
+// touch that could not count in old has set the bit instead.
 bool Core::promote(i64 i, u64 w0, u64 old, u64 tg, u64 last, u64 now, u64& w1) {
   u64 ver = 0;
   std::tie(w1, ver) = hotEntryFor(i, w0, old, tg, last, now);
@@ -274,7 +277,7 @@ bool Core::promote(i64 i, u64 w0, u64 old, u64 tg, u64 last, u64 now, u64& w1) {
     w1 = 0;
     return false;
   }
-  if ((w[0].load() >> 47) != (w0 >> 47)) {
+  if (u64 a = w[0].load(); a != w0 && ((a >> 46) != (w0 >> 46) || unitOf(a & tsMask) != unitOf(last))) {
     w[1].store(old);
     hotEnd(w1, ver, true);
     w1 = 0;

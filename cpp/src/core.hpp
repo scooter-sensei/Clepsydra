@@ -504,7 +504,8 @@ inline std::function<void()> testHookCopied, testHookVictim, testHookTaken, test
     testHookPlacing, testHookSweeping, testHookHotDropping, testHookGhostRead, testHookGhostReading,
     testHookGhostAdding, testHookGhostFloor;
 inline std::function<void(i64)> testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen,
-    testHookSweepSeen, testHookSweepRead, testHookHotAdding, testHookSlotRead, testHookHotTaken, testHookUnpointing;
+    testHookSweepSeen, testHookSweepRead, testHookHotAdding, testHookSlotRead, testHookHotTaken, testHookUnpointing,
+    testHookClearing;
 // forceCT turns ConstantTime on in every filter (tests: TF_CT=1).
 inline bool forceCT = false;
 // forceBG turns Background on in every filter (tests: TF_BG=1).
@@ -566,6 +567,7 @@ struct Core {
   // bump: ok is false if the slot was handed to another key meanwhile.
   bool bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool reset, u64& w1, u64& ref, bool& overflow);
   bool swapHeld(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg);
+  bool swap2(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg);
   bool unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64 id, bool reset, u64& w1, u64& ref);
   bool strayed(i64 i, u64 tg) const;
   u64 mass(u64 id, u64 w1, u64 last, u64 now) const;

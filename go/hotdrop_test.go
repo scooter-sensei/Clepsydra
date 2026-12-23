@@ -628,6 +628,130 @@ func TestStaleAddKeepsPromotedEntry(t *testing.T) {
 	})
 }
 
+// fullRig: K2 hot in the one entry, and K with a register that is full in
+// every bucket, nothing spilled yet, all at t0.
+func fullRig(t *testing.T, t0 uint64) (f *Filter, k, k2 uint64) {
+	t.Helper()
+	f, k2 = hotRig(t, 100, t0)
+	k = keyAt(f, 7, twoLineFPs(f, 7, 0x7500, 1)[0], 0x5a8)
+	f.TouchAt(k, 0, t0)
+	i, r := slotsOf(f, k)[0], register{31, 31, 63, 127, 255, 255, 511}
+	f.words[i+1] = f.words[i+1]&^regMask | r.pack()
+	return f, k, k2
+}
+
+const fullCount = 31 + 31 + 63 + 127 + 255 + 255 + 511
+
+// TestPromotionSeesSpill (claims A54): K's register is full, and two touches
+// overflow it, T1 with no entry free and T2 promoting K. T1 can't count its
+// event and sets the saturated bit instead; the entry must not go in without
+// it. First T1 stalls before it sets the bit, and T2's entry is in by then:
+// T1 must look again. Then T2 stalls between its entry and word1, and T1 sets
+// the bit: T2's entry, copied without it, must not go in. K read 1274 for
+// 1275 events, not Saturated.
+func TestPromotionSeesSpill(t *testing.T) {
+	for _, first := range []string{"promotion", "spill"} {
+		t.Run(first, func(t *testing.T) {
+			realignModes(t, func(t *testing.T) {
+				const t0 = 61_000
+				f, k, k2 := fullRig(t, t0)
+				free := func() { f.TouchAt(k2, 0, t0+7*f.unit) } // K2's entry handed back
+				other := false
+				if first == "promotion" {
+					testHookBumping = func(int) {
+						if !other {
+							other = true
+							free()
+							f.TouchAt(k, 0, t0) // T2
+						}
+					}
+				} else {
+					free()
+					testHookHotTaken = func(int) {
+						if !other {
+							other = true
+							f.TouchAt(k, 0, t0) // T1
+						}
+					}
+				}
+				defer func() { testHookBumping, testHookHotTaken = nil, nil }()
+				f.TouchAt(k, 0, t0)
+				if !other || f.Promoted() < 2 || f.HotRefused() == 0 {
+					t.Fatalf("other touch %v, promoted %d, refused %d", other, f.Promoted(), f.HotRefused())
+				}
+				wantCount(t, f, k, f.horizon, t0, fullCount+2)
+			})
+		})
+	}
+}
+
+// TestPromotionChecksUnit (claims A54): K is so fast that its register is full
+// within every unit, with no entry free. One comes free, and a touch T of K
+// takes it, copies the register, and stalls over the start of the next unit.
+// 1300 events there fill the register again: word1 is what T copied, bit for
+// bit, and stands for another unit. T's entry, dated to the old one, must not
+// go in: K read 32 for the new unit's 1300 events, not Saturated.
+func TestPromotionChecksUnit(t *testing.T) {
+	realignModes(t, func(t *testing.T) {
+		const t0 = 61_000
+		f, k, k2 := fullRig(t, t0)
+		i, w1 := slotsOf(f, k)[0], uint64(0)
+		f.TouchAt(k, 0, t0)           // spilled: Saturated
+		f.TouchAt(k2, 0, t0+7*f.unit) // its entry handed back
+		w1 = f.words[i+1]
+		stalled := false
+		testHookHotTaken = func(int) {
+			if !stalled {
+				stalled = true
+				for range 1300 {
+					f.TouchAt(k, 0, t0+f.unit)
+				}
+				if f.words[i+1] != w1 {
+					t.Errorf("setup: word1 %#x, want %#x again", f.words[i+1], w1)
+				}
+			}
+		}
+		defer func() { testHookHotTaken = nil }()
+		f.TouchAt(k, 0, t0) // T
+		if !stalled {
+			t.Fatal("T was not promoting K")
+		}
+		wantCount(t, f, k, 1, t0+f.unit, 1300)
+	})
+}
+
+// TestClearSatChecksRegister (claims A54): K's saturated bit is left over from
+// a bucket that has aged out. A touch C finds no bucket hot and stalls before
+// it clears the bit. Two touches fill the newest bucket and spill: the second
+// finds the bit set and leaves it so. C's clear must not take it: K read 31
+// for the unit's 32 events, not Saturated.
+func TestClearSatChecksRegister(t *testing.T) {
+	realignModes(t, func(t *testing.T) {
+		const t0 = 61_000
+		f := newMinuteFilter(t, 1000)
+		f.hotN = 0
+		k := keyAt(f, 7, twoLineFPs(f, 7, 0x7100, 1)[0], 0x5a5)
+		for range 29 {
+			f.TouchAt(k, 0, t0)
+		}
+		i, stalled := slotsOf(f, k)[0], false
+		f.words[i] |= satBit
+		testHookClearing = func(int) {
+			if !stalled {
+				stalled = true
+				f.TouchAt(k, 0, t0)
+				f.TouchAt(k, 0, t0)
+			}
+		}
+		defer func() { testHookClearing = nil }()
+		f.TouchAt(k, 0, t0) // C
+		if !stalled {
+			t.Fatal("C did not clear the bit")
+		}
+		wantCount(t, f, k, 1, t0, 32)
+	})
+}
+
 // TestSnapshotForgetsSharedWay (claims A53): a snapshot of a version that left
 // a way pointing to the entry K's slot uses, or to another key's, is read
 // without it. So is a way whose identity no line has, which no filter writes.

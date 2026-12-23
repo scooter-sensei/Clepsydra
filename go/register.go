@@ -232,8 +232,10 @@ func hot(w1 uint64) bool {
 //
 // A count that overflows while the slot has no saturated bit writes the bit
 // in its own step, from both words read: one 16-byte CAS, or a hold of word1
-// (swapHeld), or, when the register can't count it (full in this unit), a
-// CAS of word0 alone. A move or an eviction takes a slot only by CASes from
+// (swapHeld), also when the register can't count it (full in every bucket) and
+// word1 stays as it is: set by a CAS of word0 alone, the bit could go beside
+// the hot entry of a promotion that had copied the register without it, and
+// nothing told of the event. A move or an eviction takes a slot only by CASes from
 // the two words it copied, so no copy holds the spilled register without the
 // bit, and the step can't count in another key's register (no strayed).
 // Before, touch set the bit after the count, on whatever the slot held by
@@ -299,16 +301,7 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 		}
 		if over && w0&satBit == 0 {
 			n0 := w0 | satBit
-			var swapped bool
-			switch {
-			case nw == old: // nothing counts in word1: the bit alone
-				swapped = atomic.CompareAndSwapUint64(&f.words[i], w0, n0)
-			case cpu.HasCAS2:
-				swapped = cpu.CAS2(&f.words[i], w0, old, n0, nw)
-			default:
-				swapped = f.swapHeld(i, w0, old, n0, nw, tg)
-			}
-			if !swapped {
+			if !f.swap2(i, w0, old, n0, nw, tg) {
 				reset = false // a concurrent touch already reset it; merge
 				continue
 			}
@@ -331,6 +324,15 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 		}
 		reset = false // a concurrent touch already reset it; merge
 	}
+}
+
+// swap2 replaces slot i's words w0, old (word1's tag tg) by n0, nw if it still
+// holds them: by one 16-byte CAS, or else under a hold of word1.
+func (f *Filter) swap2(i int, w0, old, n0, nw, tg uint64) bool {
+	if cpu.HasCAS2 {
+		return cpu.CAS2(&f.words[i], w0, old, n0, nw)
+	}
+	return f.swapHeld(i, w0, old, n0, nw, tg)
 }
 
 // swapHeld replaces slot i's words w0, old (a register of tag tg) by n0, nw

@@ -441,6 +441,7 @@ struct Hooks {
     reset(testHookSlotRead);
     reset(testHookHotTaken);
     reset(testHookUnpointing);
+    reset(testHookClearing);
   }
 };
 

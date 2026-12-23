@@ -254,6 +254,7 @@ TEST(TestExpiredStashWayKeepsSharedEntry) {
 
 namespace {
 constexpr std::array<u64, nBuckets> fullCounts{31, 31, 63, 127, 255, 255, 511};  // a register full in every bucket
+constexpr i64 fullCount = 1273;                                                  // its events
 
 u64 fullReg() {
   Register r;
@@ -700,6 +701,113 @@ TEST(TestStaleAddKeepsPromotedEntry) {
     if (!stalled) FATALF("T did not find K's entry another key's");
     if (again != w1) ERRORF("setup: word1 %#x, want %#x again", again, w1);
     wantCount("stale add", f, k, 1, t0, 41);
+  });
+}
+
+// fullRig: K2 hot in the one entry, and K with a register that is full in
+// every bucket, nothing spilled yet, all at t0.
+static HotRig fullRig(u64 t0, u64& k2) {
+  HotRig r = hotRig(100, t0);
+  Core& c = r.c();
+  k2 = r.k;
+  r.k = keyAt(c, 7, twoLineFPs(c, 7, 0x7500, 1)[0], 0x5a8);
+  r.f().TouchAt(r.k, 0, t0);
+  AU64& a1 = c.words[static_cast<std::size_t>(slotsOf(c, r.k)[0]) + 1];
+  a1.store((a1.load() & ~regMask) | fullReg());
+  return r;
+}
+
+// TestPromotionSeesSpill (claims A54): K's register is full, and two touches
+// overflow it, T1 with no entry free and T2 promoting K. T1 can't count its
+// event and sets the saturated bit instead; the entry must not go in without
+// it. First T1 stalls before it sets the bit, and T2's entry is in by then: T1
+// must look again. Then T2 stalls between its entry and word1, and T1 sets the
+// bit: T2's entry, copied without it, must not go in. K read 1274 for 1275
+// events, not Saturated.
+TEST(TestPromotionSeesSpill) {
+  for (bool promotion : {true, false}) {
+    realignModes([promotion] {
+      Hooks hooks;
+      const char* first = promotion ? "promotion" : "spill";
+      const u64 t0 = 61'000;
+      u64 k2 = 0;
+      HotRig r = fullRig(t0, k2);
+      Filter& f = r.f();
+      auto freeEntry = [&] { f.TouchAt(k2, 0, t0 + 7 * r.c().unit); };  // K2's entry handed back
+      bool other = false;
+      if (!promotion) freeEntry();
+      (promotion ? testHookBumping : testHookHotTaken) = [&](i64) {
+        if (other) return;
+        other = true;
+        if (promotion) freeEntry();
+        f.TouchAt(r.k, 0, t0);  // T2, or T1
+      };
+      f.TouchAt(r.k, 0, t0);
+      if (!other || f.Promoted() < 2 || f.HotRefused() == 0)
+        FATALF("%s: other touch %v, promoted %d, refused %d", first, other, f.Promoted(), f.HotRefused());
+      wantCount(first, f, r.k, r.c().horizon, t0, fullCount + 2);
+    });
+  }
+}
+
+// TestPromotionChecksUnit (claims A54): K is so fast that its register is full
+// within every unit, with no entry free. One comes free, and a touch T of K
+// takes it, copies the register, and stalls over the start of the next unit.
+// 1300 events there fill the register again: word1 is what T copied, bit for
+// bit, and stands for another unit. T's entry, dated to the old one, must not
+// go in: K read 32 for the new unit's 1300 events, not Saturated.
+TEST(TestPromotionChecksUnit) {
+  realignModes([] {
+    Hooks hooks;
+    const u64 t0 = 61'000;
+    u64 k2 = 0;
+    HotRig r = fullRig(t0, k2);
+    Filter& f = r.f();
+    Core& c = r.c();
+    i64 i = slotsOf(c, r.k)[0];
+    f.TouchAt(r.k, 0, t0);              // spilled: Saturated
+    f.TouchAt(k2, 0, t0 + 7 * c.unit);  // its entry handed back
+    u64 w1 = word(c, i + 1), again = 0;
+    bool stalled = false;
+    testHookHotTaken = [&](i64) {
+      if (stalled) return;
+      stalled = true;
+      for (int j = 0; j < 1300; j++) f.TouchAt(r.k, 0, t0 + c.unit);
+      again = word(c, i + 1);
+    };
+    f.TouchAt(r.k, 0, t0);  // T
+    if (!stalled) FATALF("T was not promoting K");
+    if (again != w1) ERRORF("setup: word1 %#x, want %#x again", again, w1);
+    wantCount("unit", f, r.k, 1, t0 + c.unit, 1300);
+  });
+}
+
+// TestClearSatChecksRegister (claims A54): K's saturated bit is left over from
+// a bucket that has aged out. A touch C finds no bucket hot and stalls before
+// it clears the bit. Two touches fill the newest bucket and spill: the second
+// finds the bit set and leaves it so. C's clear must not take it: K read 31
+// for the unit's 32 events, not Saturated.
+TEST(TestClearSatChecksRegister) {
+  realignModes([] {
+    Hooks hooks;
+    const u64 t0 = 61'000;
+    auto fp = newMinuteFilter(1000);
+    Filter& f = *fp;
+    Core& c = core(f);
+    c.hotN = 0;
+    u64 k = keyAt(c, 7, twoLineFPs(c, 7, 0x7100, 1)[0], 0x5a5);
+    for (int j = 0; j < 29; j++) f.TouchAt(k, 0, t0);
+    c.words[static_cast<std::size_t>(slotsOf(c, k)[0])].fetch_or(satBit);
+    bool stalled = false;
+    testHookClearing = [&](i64) {
+      if (stalled) return;
+      stalled = true;
+      f.TouchAt(k, 0, t0);
+      f.TouchAt(k, 0, t0);
+    };
+    f.TouchAt(k, 0, t0);  // C
+    if (!stalled) FATALF("C did not clear the bit");
+    wantCount("clear", f, k, 1, t0, 32);
   });
 }
 

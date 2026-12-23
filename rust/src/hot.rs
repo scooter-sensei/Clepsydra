@@ -470,7 +470,7 @@ impl Core {
     /// promote moves the register of the key in slot i (word index; w0 and
     /// old: its words, last: its lastTouch before this touch) to a hot entry
     /// with this touch counted, instead of letting the touch spill. It
-    /// returns the slot's new word1, or ok false if no entry is free, word1
+    /// returns the slot's new word1, or ok false if no entry is free, a word
     /// changed meanwhile, or the slot is another key's (claims A29).
     pub(crate) fn promote(&self, i: isize, w0: u64, old: u64, tg: u64, last: u64, now: u64) -> (u64, bool) {
         let (w1, ver) = self.hot_entry_for(i, w0, old, tg, last, now);
@@ -480,7 +480,11 @@ impl Core {
         // Published under a hold, counted as a move, not by a CAS from old: a
         // slot handed to a key with old's tag can hold old bit for bit, and
         // would point to this key's entry. Under the hold, word0 says whose
-        // the slot is.
+        // the slot is. It must also have the saturated bit and the unit that
+        // the entry was copied with: a full register is the same old in the
+        // next unit, once that has filled it again, and the entry would date
+        // its counts a unit back; and a touch that could not count in old,
+        // with no entry free, has set the bit instead.
         let m = self.move_of(tg);
         inc(&m.begun);
         let _done = Defer(|| inc(&m.done));
@@ -488,7 +492,8 @@ impl Core {
             self.hot_end(w1, ver, true); // never published
             return (0, false);
         }
-        if (ld(self.w(i)) >> 47) != (w0 >> 47) {
+        let a = ld(self.w(i));
+        if a != w0 && ((a >> 46) != (w0 >> 46) || self.unit_of(a & TS_MASK) != self.unit_of(last)) {
             st(self.w(i + 1), old);
             self.hot_end(w1, ver, true);
             return (0, false);

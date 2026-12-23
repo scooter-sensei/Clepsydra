@@ -269,14 +269,16 @@ impl Core {
     ///
     /// A count that overflows while the slot has no saturated bit writes the
     /// bit in its own step, from both words read: one 16-byte CAS, or a hold
-    /// of word1 (swapHeld), or, when the register can't count it (full in
-    /// this unit), a CAS of word0 alone. A move or an eviction takes a slot
-    /// only by CASes from the two words it copied, so no copy holds the
-    /// spilled register without the bit, and the step can't count in another
-    /// key's register (no strayed). Before, touch set the bit after the
-    /// count, on whatever the slot held by then: a move or an eviction
-    /// between the two took the key's words without it, and a window that
-    /// missed the spill read Saturated false, Upper below the truth.
+    /// of word1 (swapHeld), also when the register can't count it (full in
+    /// every bucket) and word1 stays as it is: set by a CAS of word0 alone,
+    /// the bit could go beside the hot entry of a promotion that had copied
+    /// the register without it, and nothing told of the event. A move or an
+    /// eviction takes a slot only by CASes from the two words it copied, so no
+    /// copy holds the spilled register without the bit, and the step can't
+    /// count in another key's register (no strayed). Before, touch set the bit
+    /// after the count, on whatever the slot held by then: a move or an
+    /// eviction between the two took the key's words without it, and a window
+    /// that missed the spill read Saturated false, Upper below the truth.
     ///
     /// The register's epoch is read against word0's last touch as loaded
     /// here, after word1 (ref, returned), not the caller's: a realign since
@@ -335,14 +337,7 @@ impl Core {
             hooks::BUMPING.run(i);
             if over && w0 & SAT_BIT == 0 {
                 let n0 = w0 | SAT_BIT;
-                let swapped = if nw == old {
-                    cas(self.w(i), w0, n0) // nothing counts in word1: the bit alone
-                } else if cpu::has_cas2() {
-                    cpu::cas2(&self.words[i as usize..i as usize + 2], w0, old, n0, nw)
-                } else {
-                    self.swap_held(i, w0, old, n0, nw, tg)
-                };
-                if !swapped {
+                if !self.swap2(i, w0, old, n0, nw, tg) {
                     reset = false; // a concurrent touch already reset it; merge
                     continue;
                 }
@@ -363,6 +358,15 @@ impl Core {
             }
             reset = false; // a concurrent touch already reset it; merge
         }
+    }
+
+    /// swap2 replaces slot i's words w0, old (word1's tag tg) by n0, nw if it
+    /// still holds them: by one 16-byte CAS, or else under a hold of word1.
+    pub(crate) fn swap2(&self, i: isize, w0: u64, old: u64, n0: u64, nw: u64, tg: u64) -> bool {
+        if cpu::has_cas2() {
+            return cpu::cas2(&self.words[i as usize..i as usize + 2], w0, old, n0, nw);
+        }
+        self.swap_held(i, w0, old, n0, nw, tg)
     }
 
     /// swapHeld replaces slot i's words w0, old (a register of tag tg) by

@@ -95,10 +95,11 @@ std::pair<u64, bool> Core::nextRegU(u64 old, u64 tg, u64 last, u64 now, i64 last
 // which must still hold the caller's key (fpd, tg). It reports false if the
 // slot has been handed to another key since the caller found it (claims A29).
 // A count that overflows while the slot has no saturated bit writes the bit
-// in its own step, from both words read: one 16-byte CAS, or a hold of word1
-// (swapHeld), or, when the register can't count it, a CAS of word0 alone. A
-// move or an eviction takes a slot only by CASes from the two words it
-// copied, so no copy holds the spilled register without the bit (go/register.go).
+// in its own step, from both words read (swap2), also when the register can't
+// count it and word1 stays as it is: a promotion that copied the register
+// without the bit must not go in beside it. A move or an eviction takes a slot
+// only by CASes from the two words it copied, so no copy holds the spilled
+// register without the bit (go/register.go).
 bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool reset, u64& w1, u64& ref,
                 bool& overflow) {
   AU64& a0 = words[static_cast<std::size_t>(i)];
@@ -154,16 +155,7 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool 
     }
     if (testHookBumping) testHookBumping(i);
     if (over && (w0 & satBit) == 0) {
-      u64 n0 = w0 | satBit;
-      bool swapped = false;
-      if (nw == old) {  // nothing counts in word1: the bit alone
-        swapped = cas(a0, w0, n0);
-      } else if (cpu::HasCAS2) {
-        swapped = cpu::CAS2(&a0, w0, old, n0, nw);
-      } else {
-        swapped = swapHeld(i, w0, old, n0, nw, tg);
-      }
-      if (!swapped) {
+      if (!swap2(i, w0, old, w0 | satBit, nw, tg)) {
         reset = false;  // a concurrent touch already reset it; merge
         continue;
       }
@@ -190,6 +182,13 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool 
     }
     reset = false;  // a concurrent touch already reset it; merge
   }
+}
+
+// swap2 replaces slot i's words w0, old (word1's tag tg) by n0, nw if it still
+// holds them: by one 16-byte CAS, or else under a hold of word1.
+bool Core::swap2(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg) {
+  if (cpu::HasCAS2) return cpu::CAS2(&words[static_cast<std::size_t>(i)], w0, old, n0, nw);
+  return swapHeld(i, w0, old, n0, nw, tg);
 }
 
 // swapHeld replaces slot i's words w0, old (a register of tag tg) by n0, nw if

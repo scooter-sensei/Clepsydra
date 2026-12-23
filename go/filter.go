@@ -243,9 +243,10 @@ type Filter struct {
 // (hotDrop, unpoint, realign2); testHookHotTaken after a promotion of the
 // key in slot i takes an entry, before word1 points to it;
 // testHookUnpointing after bump finds slot i's hot entry not the key's,
-// before a register replaces the pointer.
+// before a register replaces the pointer; testHookClearing after clearSat
+// finds no hot bucket in slot i, before it clears the bit.
 var testHookCopied, testHookVictim, testHookTaken, testHookStamped, testHookStamping, testHookPlacing, testHookSweeping, testHookHotDropping func()
-var testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen, testHookSweepSeen, testHookSweepRead, testHookHotAdding, testHookSlotRead, testHookHotTaken, testHookUnpointing func(i int)
+var testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen, testHookSweepSeen, testHookSweepRead, testHookHotAdding, testHookSlotRead, testHookHotTaken, testHookUnpointing, testHookClearing func(i int)
 
 // forceCT turns ConstantTime on in every filter (tests: TF_CT=1).
 var forceCT bool

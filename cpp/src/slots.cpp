@@ -29,10 +29,10 @@ bool Core::slotWords(i64 i, u64 fpd, u64 tg, u64& w0, u64& w1) const {
 // holds fpd and no bucket is hot, and returns the bit as left, reading word1
 // after word0. The caller read the bit set: a slot handed to another key since
 // answers true, for the key's words went with the bit (a move or an eviction
-// copies both), and a later touch of the key clears it there. The count that
-// sets the bit writes it in the same step as its register (bump, realign), so
-// a clear that read the bit reads that register, a busy word1 or a later
-// register after it, each hot (go/slots.go).
+// copies both), and a later touch of the key clears it there. The clear is one
+// step with the word1 that says no bucket is hot (swap2): by a CAS of word0
+// alone it could come after a later spill, which found the bit still set and
+// left it (go/slots.go).
 bool Core::clearSat(i64 i, u64 fpd) {
   AU64& a0 = words[static_cast<std::size_t>(i)];
   AU64& a1 = words[static_cast<std::size_t>(i) + 1];
@@ -40,9 +40,10 @@ bool Core::clearSat(i64 i, u64 fpd) {
     u64 w0 = a0.load();
     if ((w0 >> 47) != fpd) return true;  // the key moved on with the bit
     if ((w0 & satBit) == 0) return false;
-    if (u64 w1 = a1.load(); (w1 >> tagShift) == tagBusy || detail::hot(w1))
-      return true;  // a busy word1 (realign) may come back with a hot bucket
-    if (a0.compare_exchange_strong(w0, w0 ^ satBit)) return false;
+    u64 w1 = a1.load();
+    if ((w1 >> tagShift) == tagBusy || detail::hot(w1)) return true;  // a busy word1 may come back with a hot bucket
+    if (testHookClearing) testHookClearing(i);
+    if (swap2(i, w0, w1, w0 ^ satBit, w1, w1 >> tagShift)) return false;
   }
 }
 

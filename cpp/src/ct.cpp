@@ -105,6 +105,7 @@ void Core::placeSet(StashTable* p, u64 i, u64 now) {
   for (u64 k = 0; k < stashWays; k++) {
     if (StashEntry* e = &set[k]; e->id != 0 && (e->w0 & deferMark) != 0) {
       if (age(now, e->w0 & tsMask) > horizon) {
+        hotDrop(e->id, e->w1);
         stashWrite(p, e, StashEntry{});  // expired while it waited
         continue;
       }

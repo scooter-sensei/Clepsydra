@@ -880,7 +880,7 @@ FuzzResult cfuzzCase(std::uint64_t seed) {
   }
   Filter& f = *fp;
   Core& c = core(f);
-  if (mode == 0) c.ct = true, res.ct = 1;
+  if (mode == 0) c.ct = true, c.bg = false, res.ct = 1;
   const int procs = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
   const int workers = 2 + static_cast<int>(rng.IntN(2 * procs - 1));
   const std::uint64_t ops = std::uint64_t{1} << (13 + rng.IntN(5));  // per thread: 8K .. 128K
@@ -917,6 +917,15 @@ FuzzResult cfuzzCase(std::uint64_t seed) {
   }
   for (auto& t : ts) t.join();
   res.evictions = f.Evictions(), res.folded = f.Folded(), res.promoted = f.Promoted(), res.waited = f.Waited();
+  for (auto t0 = std::chrono::steady_clock::now(); c.placing.load();) {  // Background: the placer is moving keys
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
+    if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(10)) {
+      if (res.fail.empty())
+        res.fail = "the placer still runs after 10 s, " + std::to_string(f.Waiting()) + " keys waiting; " + desc;
+      return res;
+    }
+  }
+  if (std::string bad = helpers::hotRefs(c); !bad.empty() && res.fail.empty()) res.fail = bad + "; " + desc;
   if (std::int64_t occ = f.Occupancy(newest.load()); occ > f.Slots() && res.fail.empty())
     res.fail = "occupancy " + std::to_string(occ) + " > slots; " + desc;
   return res;

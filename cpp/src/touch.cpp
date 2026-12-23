@@ -298,16 +298,19 @@ bool Core::realign(u64 h, i64 i, u64 w0, u64 old, u64 tg, u64 now, i64 nu, i64 l
   if (testHookStamped) testHookStamped();
   u64 last = w0 & tsMask;
   std::tie(w1, over) = nextRegU(old, tg, last, now, lu, nu, age(now, last) > horizon);
+  u64 ver = 0;  // the entry of a promotion, locked until word1 points to it
   if (over) {
-    u64 pw = 0;
-    if (promoteHeld(i, w0, old, tg, last, now, pw)) {
+    if (auto [pw, pv] = promoteHeld(i, w0, old, tg, last, now); pw != 0) {
       w1 = pw;
       over = false;
+      ver = pv;
     }
   }
   if (over) w[0].fetch_or(satBit);
+  if (isHot(old))  // a stale hot key's reset: closed under the hold
+    hotDrop(slotID(static_cast<u64>(i / wordsPerLine), w0, old), old);
   w[1].store(w1);
-  if (isHot(old)) slotDrop(slotID(static_cast<u64>(i / wordsPerLine), w0, old), old);  // a stale hot key's reset
+  hotEnd(w1, ver, false);
   return true;
 }
 
@@ -318,25 +321,29 @@ bool Core::realign2U(i64 i, u64 w0, u64 old, u64 tg, u64 now, i64 nu, i64 lu, u6
   u64 last = w0 & tsMask;
   u64 n0 = (w0 & ~tsMask) | now;
   std::tie(w1, over) = nextRegU(old, tg, last, now, lu, nu, age(now, last) > horizon);
-  u64 idx = 0, id = 0;
+  u64 pv = 0;  // the entry of a promotion, locked until word1 points to it
   if (over) {
-    u64 x = 0, y = 0;
-    if (u64 pw = hotEntryFor(i, w0, old, tg, last, now, x, y); pw != 0) {
+    if (auto [pw, x] = hotEntryFor(i, w0, old, tg, last, now); pw != 0) {
       w1 = pw;
       over = false;
-      idx = x;
-      id = y;
+      pv = x;
     }
   }
   if (over) n0 |= satBit;
-  if (!cpu::CAS2(&words[static_cast<std::size_t>(i)], w0, old, n0, w1)) {
-    if (idx != 0) hotClose(idx, id);  // never published
+  u64 ver = 0;
+  bool own = false;
+  if (isHot(old))  // a stale hot key's reset: its entry is closed with the swap
+    std::tie(ver, own) = hotHold(old, slotID(static_cast<u64>(i / wordsPerLine), w0, old));
+  bool ok = cpu::CAS2(&words[static_cast<std::size_t>(i)], w0, old, n0, w1);
+  if (ok && own && testHookHotDropping) testHookHotDropping();
+  hotEnd(old, ver, ok && own);
+  hotEnd(w1, pv, !ok);  // given back if never published
+  if (!ok) {
     w1 = 0;
     over = false;
     return false;
   }
-  if (idx != 0) promoted.fetch_add(1);
-  if (isHot(old)) slotDrop(slotID(static_cast<u64>(i / wordsPerLine), w0, old), old);  // a stale hot key's reset
+  if (pv != 0) promoted.fetch_add(1);
   if (testHookStamped) testHookStamped();
   return true;
 }

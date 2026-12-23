@@ -438,18 +438,20 @@ func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64)
 	}
 	last := w0 & tsMask
 	w1, over = f.nextRegU(old, tg, last, now, lu, nu, age(now, last) > f.horizon)
+	var ver uint64 // the entry of a promotion, locked until word1 points to it
 	if over {
-		if pw, ok := f.promoteHeld(i, w0, old, tg, last, now); ok {
-			w1, over = pw, false
+		if pw, pv := f.promoteHeld(i, w0, old, tg, last, now); pw != 0 {
+			w1, over, ver = pw, false, pv
 		}
 	}
 	if over {
 		atomic.OrUint64(&f.words[i], satBit)
 	}
-	atomic.StoreUint64(&f.words[i+1], w1)
-	if isHot(old) {
-		f.slotDrop(f.slotID(uint64(i/wordsPerLine), w0, old), old) // a stale hot key's reset
+	if isHot(old) { // a stale hot key's reset: closed under the hold
+		f.hotDrop(f.slotID(uint64(i/wordsPerLine), w0, old), old)
 	}
+	atomic.StoreUint64(&f.words[i+1], w1)
+	f.hotEnd(w1, ver, false)
 	return w1, over, true
 }
 
@@ -470,26 +472,31 @@ func (f *Filter) realign2U(i int, w0, old, tg, now uint64, nu, lu int64) (w1 uin
 	last := w0 & tsMask
 	n0 := w0&^tsMask | now
 	w1, over = f.nextRegU(old, tg, last, now, lu, nu, age(now, last) > f.horizon)
-	var idx, id uint64
+	var pv uint64 // the entry of a promotion, locked until word1 points to it
 	if over {
-		if pw, x, y := f.hotEntryFor(i, w0, old, tg, last, now); pw != 0 {
-			w1, over, idx, id = pw, false, x, y
+		if pw, x := f.hotEntryFor(i, w0, old, tg, last, now); pw != 0 {
+			w1, over, pv = pw, false, x
 		}
 	}
 	if over {
 		n0 |= satBit
 	}
-	if !cpu.CAS2(&f.words[i], w0, old, n0, w1) {
-		if idx != 0 {
-			f.hotClose(idx, id) // never published
-		}
+	var ver uint64
+	var own bool
+	if isHot(old) { // a stale hot key's reset: its entry is closed with the swap
+		ver, own = f.hotHold(old, f.slotID(uint64(i/wordsPerLine), w0, old))
+	}
+	ok = cpu.CAS2(&f.words[i], w0, old, n0, w1)
+	if ok && own && testHookHotDropping != nil {
+		testHookHotDropping()
+	}
+	f.hotEnd(old, ver, ok && own)
+	f.hotEnd(w1, pv, !ok) // given back if never published
+	if !ok {
 		return 0, false, false
 	}
-	if idx != 0 {
+	if pv != 0 {
 		f.promoted.Add(1)
-	}
-	if isHot(old) {
-		f.slotDrop(f.slotID(uint64(i/wordsPerLine), w0, old), old) // a stale hot key's reset
 	}
 	if testHookStamped != nil {
 		testHookStamped()

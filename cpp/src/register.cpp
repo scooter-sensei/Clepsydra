@@ -116,7 +116,7 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool 
       u64 id = slotID(static_cast<u64>(i / wordsPerLine), w0, old);
       if (!reset) {
         if (testHookHotAdding) testHookHotAdding(i);
-        if (hotAdd(old, id, now, &a1)) {
+        if (hotAdd(old, id, now, &a1, fpd)) {
           w1 = old;
           overflow = false;
           return true;
@@ -125,15 +125,15 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool 
       }
       // The entry aged out with the key's history (or the caller resets it):
       // start afresh, at the unit word0 has when the register replaces it.
+      if (testHookUnpointing) testHookUnpointing(i);
       u64 nw = 0, nref = 0;
-      if (unpoint(i, w0, old, fpd, tg, now, nu, nw, nref)) {
-        if (reset) slotDrop(id, old);
+      if (unpoint(i, w0, old, fpd, tg, now, nu, id, reset, nw, nref)) {
         w1 = nw;
         ref = nref;
         overflow = false;
         return true;
       }
-      reset = false;  // a word changed: a concurrent touch may have reset it; merge
+      reset = false;  // a word changed, or the entry is the key's again: look again, and merge
       continue;
     }
     i64 refU = lu;
@@ -219,13 +219,26 @@ bool Core::swapHeld(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg) {
 // unpoint replaces slot i's word1, old, a hot pointer whose entry is gone, by
 // a fresh register holding the event at now (unit nu), at the unit of the
 // last touch word0 has when it goes in: by one 16-byte CAS from w0 and old, or
-// else under a hold of word1, word0 read under it.
-bool Core::unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64& w1, u64& ref) {
+// else under a hold of word1, word0 read under it. Whose the entry is, is
+// asked under its lock, held across the swap: since the caller found it gone
+// it can be the key's again (identity id), and the slot's words what they
+// were. The key's entry is closed only when the caller resets it (reset), with
+// the swap.
+bool Core::unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64 id, bool reset, u64& w1, u64& ref) {
   AU64* p = &words[static_cast<std::size_t>(i)];
   if (cpu::HasCAS2) {
+    auto [ver, own] = hotHold(old, id);
+    if (own && !reset) {
+      hotEnd(old, ver, false);
+      w1 = ref = 0;
+      return false;
+    }
     ref = w0 & tsMask;
     w1 = nextRegU(old, tg, ref, now, unitOf(ref), nu, true).first;
-    return cpu::CAS2(p, w0, old, w0, w1);
+    bool ok = cpu::CAS2(p, w0, old, w0, w1);
+    if (ok && own && testHookHotDropping) testHookHotDropping();
+    hotEnd(old, ver, ok && own);
+    return ok;
   }
   MoveCount& m = moveOf(tg);
   m.begun.fetch_add(1);
@@ -234,13 +247,18 @@ bool Core::unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64
     w1 = ref = 0;
     return false;
   }
-  if (w0 = p[0].load(); (w0 >> 47) != fpd) {
+  u64 a = p[0].load();
+  auto [ver, own] = hotHold(old, id);
+  if ((a >> 47) != fpd || (own && (!reset || a != w0))) {  // a reset is decided on w0
+    hotEnd(old, ver, false);
     p[1].store(old);
     w1 = ref = 0;
     return false;
   }
-  ref = w0 & tsMask;
+  ref = a & tsMask;
   w1 = nextRegU(old, tg, ref, now, unitOf(ref), nu, true).first;
+  if (own && testHookHotDropping) testHookHotDropping();
+  hotEnd(old, ver, own);
   p[1].store(w1);
   return true;
 }

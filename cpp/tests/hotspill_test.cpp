@@ -212,14 +212,14 @@ TEST(TestSlotExitFreesHotEntry) {
   }
 }
 
-// TestExpiredStashWayKeepsSharedEntry (claims A40): an expired stash way of
-// K's that points to the hot entry K's live slot uses keeps the entry when
-// another key's history takes the way. Only a slot's own exits close its
-// entry.
+// TestExpiredStashWayKeepsSharedEntry (claims A40): K, hot, is evicted, and
+// comes back at a clock that has its stashed history expired: afresh, and
+// promoted to the same entry. Another key's history then takes the way that
+// the old one had. K's entry stays: the way must not still point to it.
 TEST(TestExpiredStashWayKeepsSharedEntry) {
   if (forceCT || forceBG) SKIP("ConstantTime and Background inserts don't install on the call path");
   Config cfg = cfgOf(1000, 1min, 1ms);
-  cfg.Hot = 4;
+  cfg.Hot = 1;
   cfg.Clock = [] { return u64{1}; };
   Filter f(cfg);
   Core& c = core(f);
@@ -230,20 +230,511 @@ TEST(TestExpiredStashWayKeepsSharedEntry) {
   i64 i = c.locate(k, fp, tg);
   u64 id = c.stashID(k, fp, tg);
   if (f.Promoted() != 1 || i < 0 || !isHot(word(c, i + 1))) FATALF("K not promoted");
-  // K's old history in the stash, long expired, pointing to K's entry.
-  c.stashPut(id, (fp << 48) | 1'000, word(c, i + 1), 1'000);
+  const u64 w0 = word(c, i), w1 = word(c, i + 1);
+  c.words[static_cast<std::size_t>(i)].store(0);
+  c.words[static_cast<std::size_t>(i) + 1].store(0);
+  c.stashPut(id, w0, w1, t0);
   StashEntry* set = c.stash.load()->set(id).first;
-  u64 tL = t0 + 10;
+  u64 tL = t0 + 28 * c.unit;  // past reclaim
+  for (int n = 0; n < 32; n++) f.TouchAt(k, 0, tL);
+  i = c.locate(k, fp, tg);
+  if (f.Promoted() != 2 || i < 0 || word(c, i + 1) != w1) FATALF("K not promoted to its old entry");
   for (u64 j = u64{1} << 40;; j++) {  // another key of the set takes the expired way
     u64 h = mix64(j);
     u64 oid = c.stashID(h, fingerprint(h), tag(h));
     if (c.stash.load()->set(oid).first != set || oid == id) continue;
-    u64 w1 = c.nextReg(0, tag(h), tL, tL, true).first;
-    c.stashPut(oid, (fingerprint(h) << 48) | tL, w1, tL);
+    c.stashPut(oid, (fingerprint(h) << 48) | tL, c.nextReg(0, tag(h), tL, tL, true).first, tL);
     break;
   }
   if (i64 n = f.HotInUse(); n != 1) FATALF("hot entries in use: %d, want 1 (K's live one)", n);
   f.TouchAt(k, 0, tL);
   if (Result r = f.CountAt(k, c.horizon, tL); r.Upper < 33)
     FATALF("K reads %+v after another key took its expired stash way, want Upper >= 33", r);
+}
+
+namespace {
+constexpr std::array<u64, nBuckets> fullCounts{31, 31, 63, 127, 255, 255, 511};  // a register full in every bucket
+
+u64 fullReg() {
+  Register r;
+  r.c = fullCounts;
+  return r.pack();
+}
+
+// HotRig is hotRig's filter, with one hot entry, and K hot in it from 40
+// events at t0, in the first slot of line.
+struct HotRig {
+  std::unique_ptr<Filter> fp;
+  u64 k = 0;
+  Filter& f() const { return *fp; }
+  Core& c() const { return core(*fp); }
+};
+
+// hotRig makes one. Inserts install on the call path (TF_CT, TF_BG).
+HotRig hotRig(u64 line, u64 t0) {
+  Config cfg = cfgOf(1000, 1min, 1ms);
+  cfg.Hot = 1;
+  cfg.Clock = [] { return u64{1}; };
+  HotRig r{plainFilter(cfg)};
+  r.k = keyAt(r.c(), line, twoLineFPs(r.c(), line, 0x7100, 1)[0], 0x5a5);
+  for (int n = 0; n < 40; n++) r.f().TouchAt(r.k, 0, t0);  // past the register's 31 events in a unit: promoted
+  if (auto ks = slotsOf(r.c(), r.k);
+      ks.size() != 1 || ks[0] != static_cast<i64>(line * wordsPerLine) || r.f().Promoted() != 1)
+    FATALF("setup: K in %v, promoted %d", ks, r.f().Promoted());
+  return r;
+}
+
+// wantCount: K's events, n of them in the window, are all in its answer.
+void wantCount(const char* what, Filter& f, u64 k, u64 window, u64 now, i64 n) {
+  if (Result r = f.CountAt(k, window, now); !r.Saturated && r.Upper < n)
+    ERRORF("%s: K reads %+v after %d events: Upper below the truth", what, r, n);
+  if (std::string bad = hotRefs(core(f)); !bad.empty()) ERRORF("%s: %s", what, bad);
+}
+
+// TakenOut is a slot's words, and its key's identity.
+struct TakenOut {
+  u64 id, w0, w1;
+};
+
+// takeOut empties K's slot.
+TakenOut takeOut(Core& c, u64 k) {
+  AU64* w = &c.words[static_cast<std::size_t>(slotsOf(c, k)[0])];
+  TakenOut o{c.stashID(k, fingerprint(k), tag(k)), w[0].load(), w[1].load()};
+  w[0].store(0);
+  w[1].store(0);
+  return o;
+}
+
+// fillStashSet puts four histories heavier than K's, live at now, in K's set.
+void fillStashSet(Core& c, u64 id, u64 now) {
+  c.allocStash();
+  StashEntry* set = c.stash.load()->set(id).first;
+  u64 put = 0;
+  for (u64 j = u64{1} << 40; put < stashWays; j++) {
+    u64 h = mix64(j);
+    u64 oid = c.stashID(h, fingerprint(h), tag(h));
+    if (c.stash.load()->set(oid).first != set || oid == id) continue;
+    c.stashPut(oid, (fingerprint(h) << 48) | satBit | now, (tag(h) << tagShift) | fullReg(), now);
+    put++;
+  }
+}
+
+// keepsWay: a way of id's set in p holds id.
+bool keepsWay(const StashTable* p, u64 id) {
+  if (!p) return false;
+  StashEntry* set = p->set(id).first;
+  for (u64 j = 0; j < stashWays; j++)
+    if (set[j].id == id) return true;
+  return false;
+}
+}  // namespace
+
+// TestSlotExitKeepsReturnedKeysEntry (claims A53): K's hot history is past the
+// horizon, and N's insert takes K's slot, or relocates M over it, or a touch
+// of K resets it, or the sweep clears it. As the slot's exit closes K's hot
+// entry, K comes back on another thread: 100 events, which promote it to the
+// same entry, reclaimed and given to K again. They must wait for the close.
+// Closed after that, the entry already held K's new history, and K's next
+// touch started afresh: K read 6 for its 106 events, with nothing in the
+// answer to say so (the picture of case 2043 of the concurrent fuzzer).
+static void slotExitKeepsReturnedKeysEntry(const std::string& by) {
+  Hooks hooks;
+  const char* what = by.c_str();
+  const u64 p = 7, t0 = 61'000;
+  u64 line = p;  // K's
+  auto g = newMinuteFilter(1000);
+  u64 m = keyAt(core(*g), p, twoLineFPs(core(*g), p, 0x7300, 1)[0], 0x5a7);
+  if (by == "relocate") line = core(*g).alt(p, fingerprint(m));  // M's other line
+  HotRig r = hotRig(line, t0);
+  Filter& f = r.f();
+  Core& c = r.c();
+  const u64 k = r.k;
+  const u64 t1 = t0 + c.horizon + 4 * c.unit;  // K's history past the horizon, and its entry past reclaim
+  i64 i = slotsOf(c, k)[0];
+  u64 fn = 0;  // N's other line isn't M's
+  for (u64 cand : twoLineFPs(c, p, 0x7200, 64)) {
+    if (c.alt(p, cand) != c.alt(p, fingerprint(m))) {
+      fn = cand;
+      break;
+    }
+  }
+  u64 n = keyAt(c, p, fn, 0x5a6);
+  if (by == "relocate") {  // N's lines full, M first in line p, its other line K's
+    f.TouchAt(m, 0, t1);
+    u64 b = c.alt(p, fn);
+    const u64 ls[7] = {p, p, p, b, b, b, b};
+    for (u64 j = 0; j < 7; j++) f.TouchAt(keyAt(c, ls[j], 0x7400 + j, 0x100 + j), 0, t1);
+  } else if (by == "reset") {
+    n = k;
+  }
+  DonePtr back;
+  std::atomic<bool> fired{false};
+  bool early = false;
+  testHookHotDropping = [&] {
+    if (fired.exchange(true)) return;
+    back = during([&] {
+      for (int j = 0; j < 100; j++) f.TouchAt(k, 0, t1);
+    });
+    early = back->closed();
+  };
+  if (by == "sweep")
+    c.sweepLine(line, t1);
+  else
+    f.TouchAt(n, 0, t1);
+  if (!back) FATALF("%s: K's old entry was not closed", what);
+  if (early) ERRORF("%s: K's 100 events did not wait for the close of its old entry", what);
+  WAIT_FOR(back, "K's return");
+  testHookHotDropping = nullptr;
+  if (auto sm = slotsOf(c, m); by == "relocate" && (sm.size() != 1 || sm[0] != i))
+    FATALF("%s: M in %v, not relocated over K", what, sm);
+  for (int j = 0; j < 6; j++) f.TouchAt(k, 0, t1);
+  wantCount(what, f, k, 1, t1, 106);
+}
+
+TEST(TestSlotExitKeepsReturnedKeysEntry) {
+  for (const char* by : {"insert", "relocate", "reset", "sweep"})
+    realignModes([by] { slotExitKeepsReturnedKeysEntry(by); });
+}
+
+// TestSlotExitAfterStalledTouches (claims A53): two touches of K, hot, each
+// move its slot's last touch on and stall before they add to its entry. The
+// slot then expires, 46 units after the entry's newest event, and N takes it.
+// K comes back by a caller 6 units behind the slot's last touch: the entry,
+// past reclaim by its clock too, is K's again, and its events are older than
+// that last touch. No comparison of times tells the two uses of the entry
+// apart; the order does: K's return waits for the close.
+TEST(TestSlotExitAfterStalledTouches) {
+  realignModes([] {
+    Hooks hooks;
+    const u64 p = 7, t0 = 61'000;
+    HotRig r = hotRig(p, t0);
+    Filter& f = r.f();
+    Core& c = r.c();
+    const u64 k = r.k;
+    auto at = [&](u64 units) { return t0 + units * c.unit; };
+    u64 n = keyAt(c, p, twoLineFPs(c, p, 0x7200, 1)[0], 0x5a6);
+    DonePtr back;
+    std::atomic<bool> fired{false};
+    testHookHotDropping = [&] {
+      if (fired.exchange(true)) return;
+      back = during([&] {
+        for (int j = 0; j < 100; j++) f.TouchAt(k, 0, at(40));
+      });
+    };
+    std::atomic<int> stalled{0};
+    bool returned = false;
+    testHookHotAdding = [&](i64) {
+      int s = stalled.load();
+      if (s > 1) return;
+      stalled.store(s + 1);
+      if (s == 0) {
+        f.TouchAt(k, 0, at(46));  // the second
+      } else {
+        f.TouchAt(n, 0, at(71));
+        returned = back && awaitDone(back);
+      }
+    };
+    f.TouchAt(k, 0, at(23));  // the first
+    if (stalled.load() != 2 || !returned) FATALF("%d touches stalled, K back %v", stalled.load(), returned);
+    for (int j = 0; j < 6; j++) f.TouchAt(k, 0, at(46));
+    wantCount("stalled", f, k, 10 * c.unit, at(46), 107);  // without the touch at 23
+  });
+}
+
+// TestStashDiscardFreesHotEntry (claims A53): K's hot history leaves its slot
+// for the stash, or waits for a slot, and is discarded there past the horizon:
+// another key's history takes its way, K comes back afresh or is stashed again,
+// or the placer finds it expired. Or it is never kept: a newer history of K is
+// there, or it has expired on the way to a full set. Its entry is given up at
+// once, as a slot's is. Before, it stayed held until a reclaim, and a touch
+// that had found K's slot added to it there, where nothing pointed.
+TEST(TestStashDiscardFreesHotEntry) {
+  const u64 t0 = 200'000;
+  for (const std::string by :
+       {"another key", "return", "stashed again", "wait", "wait return", "placer", "newer", "full"}) {
+    const char* what = by.c_str();
+    HotRig r = hotRig(7, t0);
+    Core& c = r.c();
+    const u64 tL = t0 + c.horizon + 1;
+    const u64 fp = fingerprint(r.k), tg = tag(r.k);
+    auto [id, w0, w1] = takeOut(c, r.k);
+    const u64 r1 = c.nextReg(0, tg, tL, tL, true).first;
+    if (by == "wait" || by == "wait return") {
+      c.bg = c.bgManual = true;
+      c.stashWait(id, w0, w1, t0);
+    } else if (by == "placer") {
+      c.stashPutAs(id, w0, w1, t0, true);
+    } else if (by == "newer") {
+      c.stashPut(id, (fp << 48) | tL, r1, tL);
+      c.stashPut(id, w0, w1, t0);
+    } else if (by == "full") {
+      fillStashSet(c, id, tL);
+      c.stashPut(id, w0, w1, tL);
+    } else {
+      c.stashPut(id, w0, w1, t0);
+    }
+    if (std::string bad = hotRefs(c); !bad.empty()) FATALF("%s: %s", what, bad);
+    if (by == "another key") {
+      fillStashSet(c, id, tL);
+    } else if (by == "return" || by == "wait return") {
+      c.raiseStashUntil(tL);  // another key's stashed history is live: the stash is read
+      r.f().TouchAt(r.k, 0, tL);
+    } else if (by == "stashed again") {
+      c.stashPut(id, (fp << 48) | tL, r1, tL);
+    } else if (by == "wait") {
+      c.stashWait(id, (fp << 48) | tL, r1, tL);
+    } else if (by == "placer") {
+      StashTable* p = c.stash.load();
+      for (u64 s = 0; s < p->e.size() / stashWays; s++) c.placeSet(p, s, tL);
+    }
+    if (i64 n = r.f().HotInUse(); n != 0) ERRORF("%s: hot entries in use: %d, want 0", what, n);
+    if (std::string bad = hotRefs(c); !bad.empty()) ERRORF("%s: %s", what, bad);
+  }
+}
+
+// TestReclaimForgetsStashWay (claims A53): K, hot, is evicted, and comes back
+// by a caller whose clock has its stashed history expired: afresh, and
+// promoted to the same entry, reclaimed. The way was left in the stash,
+// pointing to the entry, and to a caller 27 units behind it was still live:
+// one that needed the way spilled it and closed K's new entry. K read 6 for
+// 46 events. The reclaim now clears the way.
+TEST(TestReclaimForgetsStashWay) {
+  const u64 t0 = 200'000;
+  HotRig r = hotRig(7, t0);
+  Core& c = r.c();
+  auto [id, w0, w1] = takeOut(c, r.k);
+  c.stashPut(id, w0, w1, t0);
+  const u64 t1 = t0 + 28 * c.unit;
+  for (int j = 0; j < 40; j++) r.f().TouchAt(r.k, 0, t1);
+  if (r.f().Promoted() != 2 || r.f().HotInUse() != 1)
+    FATALF("K back, promoted %d, in use %d", r.f().Promoted(), r.f().HotInUse());
+  fillStashSet(c, id, t0 + c.unit);
+  for (int j = 0; j < 6; j++) r.f().TouchAt(r.k, 0, t1);
+  wantCount("K back", r.f(), r.k, 1, t1, 46);
+}
+
+// TestReclaimedEntryIsNotStashed (claims A53): N evicts K, hot. After N takes
+// K's words and before it stashes them, a promotion of K2 by a faster caller
+// reclaims K's entry: no way points to it yet, so the reclaim has none to
+// clear. The stash must not keep K's pointer: once the entry was K's again,
+// the way would share it.
+TEST(TestReclaimedEntryIsNotStashed) {
+  Hooks hooks;
+  const u64 p = 7, t0 = 200'000;
+  HotRig r = hotRig(p, t0);
+  Filter& f = r.f();
+  Core& c = r.c();
+  i64 i = slotsOf(c, r.k)[0];
+  u64 id = c.stashID(r.k, fingerprint(r.k), tag(r.k));
+  u64 n = keyAt(c, p, twoLineFPs(c, p, 0x7200, 1)[0], 0x5a6);
+  u64 k2 = keyAt(c, 100, twoLineFPs(c, 100, 0x7500, 1)[0], 0x5a8);
+  bool fired = false;
+  testHookInstalling = [&](i64 j) {
+    if (fired || j != i) return;
+    fired = true;
+    for (int x = 0; x < 40; x++) f.TouchAt(k2, 0, t0 + 28 * c.unit);
+  };
+  u64 vw0 = word(c, i), vw1 = word(c, i + 1);
+  i64 got = c.evict(p, (fingerprint(n) << 48) | t0, (tag(n) << tagShift) | 1, t0, n >> (64 - claimStripeBits), nullptr,
+                    i, vw0, vw1);
+  testHookInstalling = nullptr;
+  if (got != i || !fired) FATALF("N did not evict K");
+  if (f.Promoted() != 2 || c.hotGone(c.stashID(k2, fingerprint(k2), tag(k2)), word(c, slotsOf(c, k2)[0] + 1)))
+    FATALF("K2 does not have K's entry");
+  if (keepsWay(c.stash.load(), id)) ERRORF("the stash keeps K's pointer to an entry that is K2's");
+  if (std::string bad = hotRefs(c); !bad.empty()) ERRORF("%s", bad);
+}
+
+// TestReclaimedEntryStopsWaiting (claims A53): K, hot, waits for a slot, and a
+// promotion of K2 by a faster caller reclaims its entry: while a touch that
+// took K out of the wait room holds its words, to put them back, or while the
+// placer does, K's way marked busy, and another key takes the slot it found.
+// The reclaim can't clear the way, so K's pointer must not go back to it.
+TEST(TestReclaimedEntryStopsWaiting) {
+  const u64 p = 7, t0 = 200'000;
+  for (const std::string by : {"touch", "placer"}) {
+    Hooks hooks;
+    const char* what = by.c_str();
+    HotRig r = hotRig(p, t0);
+    Filter& f = r.f();
+    Core& c = r.c();
+    i64 i = slotsOf(c, r.k)[0];
+    auto [id, w0, w1] = takeOut(c, r.k);
+    u64 k2 = keyAt(c, 100, twoLineFPs(c, 100, 0x7500, 1)[0], 0x5a8);
+    auto reclaim = [&] {
+      for (int x = 0; x < 40; x++) f.TouchAt(k2, 0, t0 + 28 * c.unit);
+    };
+    if (by == "touch") {
+      reclaim();
+      c.stashWait(id, w0, w1, t0);
+    } else {
+      c.stashWait(id, w0, w1, t0);
+      u64 n = keyAt(c, p, twoLineFPs(c, p, 0x7200, 1)[0], 0x5a6);
+      bool fired = false;
+      testHookPlacing = [&] {
+        if (fired) return;
+        fired = true;
+        reclaim();
+        f.TouchAt(n, 0, t0);
+      };
+      c.placeNext(c.room.load(), t0);
+      if (auto s = slotsOf(c, n); s.size() != 1 || s[0] != i) FATALF("%s: N in %v, want slot %d", what, s, i);
+    }
+    if (auto s = slotsOf(c, r.k); f.Promoted() != 2 || !s.empty())
+      FATALF("%s: promoted %d, K in %v", what, f.Promoted(), s);
+    if (keepsWay(c.room.load(), id)) ERRORF("%s: the wait room keeps K's pointer to an entry that is K2's", what);
+    if (std::string bad = hotRefs(c); !bad.empty()) ERRORF("%s: %s", what, bad);
+    if (i64 n = c.deferred.load(); n != 0) ERRORF("%s: %d keys wait, want 0", what, n);
+  }
+}
+
+// TestStaleAddWaitsForPromotion (claims A53): a touch T of K, hot, moves its
+// slot's last touch and stalls before it adds to K's entry, which K2 then
+// reclaims and gives back by a demotion. K, its register full again, takes the
+// same entry for a promotion, and before word1 points to it T resumes and N
+// moves K to its other line: the promotion fails and gives the entry back.
+// T's add must not be in it. It found the entry K's and added, and its event
+// went with the entry: K read 32 for 33 events.
+TEST(TestStaleAddWaitsForPromotion) {
+  realignModes([] {
+    Hooks hooks;
+    const u64 p = 7, t0 = 61'000;
+    HotRig r = hotRig(p, t0);
+    Filter& f = r.f();
+    Core& c = r.c();
+    const u64 k = r.k;
+    auto at = [&](u64 units) { return t0 + units * c.unit; };
+    std::atomic<bool> release{false}, stalled{false};
+    testHookHotAdding = [&](i64) {
+      if (stalled.exchange(true)) return;
+      while (!release.load()) std::this_thread::yield();
+    };
+    Defer freeT{[&] { release.store(true); }};                 // T, if a check below fails
+    DonePtr stale = during([&] { f.TouchAt(k, 0, at(23)); });  // T
+    if (!stalled.load()) FATALF("T did not reach K's entry");
+    u64 k2 = keyAt(c, 100, twoLineFPs(c, 100, 0x7500, 1)[0], 0x5a8);
+    for (int j = 0; j < 40; j++) f.TouchAt(k2, 0, at(27));
+    f.TouchAt(k2, 0, at(34));
+    if (f.Promoted() != 2 || f.HotInUse() != 0)
+      FATALF("K2 promoted %d, in use %d: not reclaimed and demoted", f.Promoted(), f.HotInUse());
+    u64 a = c.alt(p, fingerprint(k)), fn = 0;
+    for (u64 cand : twoLineFPs(c, p, 0x7200, 64)) {
+      if (c.alt(p, cand) != a) {
+        fn = cand;
+        break;
+      }
+    }
+    u64 b = c.alt(p, fn), n = keyAt(c, p, fn, 0x5a6);
+    const u64 ls[7] = {p, p, p, b, b, b, b};  // N's lines full, K's other line empty
+    for (u64 j = 0; j < 7; j++) f.TouchAt(keyAt(c, ls[j], 0x7300 + j, 0x100 + j), 0, at(34));
+    for (int j = 0; j < 31; j++) f.TouchAt(k, 0, at(34));
+    bool taken = false;
+    testHookHotTaken = [&](i64) {
+      if (taken) return;
+      taken = true;
+      release.store(true);
+      stale->wait(20ms);
+      f.TouchAt(n, 0, at(34));
+    };
+    f.TouchAt(k, 0, at(34));
+    if (auto ks = slotsOf(c, k); !taken || ks.size() != 1 || static_cast<u64>(ks[0] / wordsPerLine) != a)
+      FATALF("K in %v, taken %v: N did not move it during its promotion", ks, taken);
+    WAIT_FOR(stale, "T");
+    wantCount("stale add", f, k, 20 * c.unit, at(34), 33);
+  });
+}
+
+// TestDemotionChecksSlot (claims A53): a touch of K adds to K's entry with the
+// slot it found K in, where a key of K's tag now has a pointer to the same
+// entry, left from before the entry was K's. The add starts a unit with counts
+// that fit a register, and hands them back to the slot: only if it is K's. It
+// compared word1 alone, and K's history went to the other key.
+TEST(TestDemotionChecksSlot) {
+  realignModes([] {
+    const u64 t0 = 61'000;
+    HotRig r = hotRig(7, t0);
+    Core& c = r.c();
+    i64 i = slotsOf(c, r.k)[0];
+    const u64 now = t0 + 7 * c.unit;
+    u64 o = keyAt(c, 100, twoLineFPs(c, 100, 0x7500, 1)[0], tag(r.k));
+    r.f().TouchAt(o, 0, now);
+    AU64* wi = &c.words[static_cast<std::size_t>(i)];
+    AU64* wj = &c.words[static_cast<std::size_t>(slotsOf(c, o)[0])];
+    u64 w1 = wi[1].load();
+    wj[1].store(w1);
+    // a touch of K (in slot i) at now that found it in slot j before
+    wi[0].store((wi[0].load() & ~tsMask) | now);
+    if (!c.hotAdd(w1, c.stashID(r.k, fingerprint(r.k), tag(r.k)), now, &wj[1], wi[0].load() >> 47))
+      FATALF("the add found the entry not K's");
+    if (u64 w = wj[1].load(); !isHot(w)) ERRORF("K's counts were handed to the other key's slot: %#x", w);
+    wantCount("demotion", r.f(), r.k, c.horizon, now, 41);
+  });
+}
+
+// TestStaleAddKeepsPromotedEntry (claims A53): a touch T of K finds K's entry
+// another key's (K2 reclaimed it) and stalls before a register replaces the
+// pointer. K2 gives the entry back, and touches of K in the same tick replace
+// the pointer, count, and promote K to the same entry: both words of the slot
+// are again what T read, but the entry is K's. T took it for the dead one and
+// closed it: K read 1 for 41 events.
+TEST(TestStaleAddKeepsPromotedEntry) {
+  realignModes([] {
+    Hooks hooks;
+    const u64 t0 = 61'000;
+    HotRig r = hotRig(7, t0);
+    Filter& f = r.f();
+    Core& c = r.c();
+    const u64 k = r.k;
+    u64 w1 = word(c, slotsOf(c, k)[0] + 1), again = 0;
+    u64 k2 = keyAt(c, 100, twoLineFPs(c, 100, 0x7500, 1)[0], 0x5a8);
+    for (int j = 0; j < 40; j++) f.TouchAt(k2, 0, t0 + 27 * c.unit);
+    bool stalled = false;
+    testHookUnpointing = [&](i64) {
+      if (stalled) return;
+      stalled = true;
+      f.TouchAt(k2, 0, t0 + 34 * c.unit);  // its entry handed back
+      for (int j = 0; j < 40; j++) f.TouchAt(k, 0, t0);
+      again = word(c, slotsOf(c, k)[0] + 1);
+    };
+    f.TouchAt(k, 0, t0);  // T
+    if (!stalled) FATALF("T did not find K's entry another key's");
+    if (again != w1) ERRORF("setup: word1 %#x, want %#x again", again, w1);
+    wantCount("stale add", f, k, 1, t0, 41);
+  });
+}
+
+// TestSnapshotForgetsSharedWay (claims A53): a snapshot of a version that left
+// a way pointing to the entry K's slot uses, or to another key's, is read
+// without it. So is a way whose identity no line has, which no filter writes.
+TEST(TestSnapshotForgetsSharedWay) {
+  const u64 t0 = 200'000;
+  HotRig r = hotRig(7, t0);
+  Core& c = r.c();
+  i64 i = slotsOf(c, r.k)[0];
+  u64 w0 = (word(c, i) & ~dispBit) - 10, w1 = word(c, i + 1);
+  u64 id = c.stashID(r.k, fingerprint(r.k), tag(r.k));
+  c.allocStash();
+  StashTable* p = c.stash.load();
+  p->set(id).first[1] = StashEntry{id, w0, w1};  // K's own, shared
+  p->e[0] = StashEntry{id ^ 1, w0, w1 ^ (u64{1} << tagShift)};
+  if (hotRefs(c).empty()) FATALF("setup: the state is sound");
+  std::stringstream buf;
+  r.f().WriteTo(buf);
+  Config cfg = cfgOf(1000, 1min, 1ms);
+  cfg.Hot = 1;
+  cfg.Clock = [] { return u64{1}; };
+  auto g = plainFilter(cfg);
+  g->ReadFrom(buf);
+  if (std::string bad = hotRefs(core(*g)); !bad.empty()) ERRORF("after the load: %s", bad);
+  Result a = g->CountAt(r.k, c.horizon, t0), b = r.f().CountAt(r.k, c.horizon, t0);
+  if (a.Count != b.Count || a.Upper != b.Upper || a.Saturated != b.Saturated)
+    ERRORF("K reads %+v after the load, %+v before", a, b);
+  u64 wild = (c.lines << 28) | (id & ((u64{1} << 28) - 1));
+  c.hot.load()->e[static_cast<std::size_t>(hotIdx(w1))].id.store(wild);
+  p->e[0] = StashEntry{wild, w0, w1};
+  std::stringstream buf2;
+  r.f().WriteTo(buf2);
+  g->ReadFrom(buf2);
+  if (std::string bad = hotRefs(core(*g)); !bad.empty() || g->HotInUse() != 0)
+    ERRORF("after the load of a way of no line's: %s, in use %d", bad, g->HotInUse());
 }

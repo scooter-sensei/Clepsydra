@@ -459,19 +459,22 @@ impl Core {
         hooks::STAMPED.run(());
         let last = w0 & TS_MASK;
         let (mut w1, mut over) = self.next_reg_u(old, tg, last, now, lu, nu, age(now, last) > self.horizon);
+        let mut ver = 0; // the entry of a promotion, locked until word1 points to it
         if over {
-            let (pw, ok) = self.promote_held(i, w0, old, tg, last, now);
-            if ok {
-                (w1, over) = (pw, false);
+            let (pw, pv) = self.promote_held(i, w0, old, tg, last, now);
+            if pw != 0 {
+                (w1, over, ver) = (pw, false, pv);
             }
         }
         if over {
             self.w(i).fetch_or(SAT_BIT, SeqCst);
         }
-        st(self.w(i + 1), w1);
         if is_hot(old) {
-            self.slot_drop(self.slot_id((i as u64) / WORDS_PER_LINE, w0, old), old); // a stale hot key's reset
+            // a stale hot key's reset: closed under the hold
+            self.hot_drop(self.slot_id((i as u64) / WORDS_PER_LINE, w0, old), old);
         }
+        st(self.w(i + 1), w1);
+        self.hot_end(w1, ver, false);
         (w1, over, true)
     }
 
@@ -495,27 +498,32 @@ impl Core {
         let last = w0 & TS_MASK;
         let mut n0 = (w0 & !TS_MASK) | now;
         let (mut w1, mut over) = self.next_reg_u(old, tg, last, now, lu, nu, age(now, last) > self.horizon);
-        let (mut idx, mut id) = (0u64, 0u64);
+        let mut pv = 0; // the entry of a promotion, locked until word1 points to it
         if over {
-            let (pw, x, y) = self.hot_entry_for(i, w0, old, tg, last, now);
+            let (pw, x) = self.hot_entry_for(i, w0, old, tg, last, now);
             if pw != 0 {
-                (w1, over, idx, id) = (pw, false, x, y);
+                (w1, over, pv) = (pw, false, x);
             }
         }
         if over {
             n0 |= SAT_BIT;
         }
-        if !cpu::cas2(&self.words[i as usize..i as usize + 2], w0, old, n0, w1) {
-            if idx != 0 {
-                self.hot_close(idx, id); // never published
-            }
+        let (mut ver, mut own) = (0, false);
+        if is_hot(old) {
+            // a stale hot key's reset: its entry is closed with the swap
+            (ver, own) = self.hot_hold(old, self.slot_id((i as u64) / WORDS_PER_LINE, w0, old));
+        }
+        let ok = cpu::cas2(&self.words[i as usize..i as usize + 2], w0, old, n0, w1);
+        if ok && own {
+            hooks::HOT_DROPPING.run(());
+        }
+        self.hot_end(old, ver, ok && own);
+        self.hot_end(w1, pv, !ok); // given back if never published
+        if !ok {
             return (0, false, false);
         }
-        if idx != 0 {
+        if pv != 0 {
             inc(&self.promoted);
-        }
-        if is_hot(old) {
-            self.slot_drop(self.slot_id((i as u64) / WORDS_PER_LINE, w0, old), old); // a stale hot key's reset
         }
         hooks::STAMPED.run(());
         (w1, over, true)

@@ -356,9 +356,9 @@ struct HotTable {
   // can't throw between beginning and ending its move.
   explicit HotTable(std::size_t n) : e(n) { free.reserve(n); }
   std::pair<View, bool> read(u64 idx, u64 id) const;
-  bool add(Core& f, u64 idx, u64 id, u64 n, i64 u, u64 now, AU64* slot, u64 old);
+  bool add(Core& f, u64 idx, u64 id, u64 n, i64 u, u64 now, AU64* slot, u64 old, u64 fpd);
   void putFree(u64 idx);
-  u64 reclaim(i64 u);
+  std::pair<u64, u64> reclaim(i64 u);
 
   AlignedBuf<HotEntry> e;  // index 0 unused
   std::mutex mu;
@@ -501,9 +501,10 @@ struct alignas(64) QuantilePad {
 // Each hook, if set, runs at the point the Go reference's hook of the same
 // name runs (go/filter.go lists them).
 inline std::function<void()> testHookCopied, testHookVictim, testHookTaken, testHookStamped, testHookStamping,
-    testHookPlacing, testHookSweeping, testHookGhostRead, testHookGhostReading, testHookGhostAdding, testHookGhostFloor;
+    testHookPlacing, testHookSweeping, testHookHotDropping, testHookGhostRead, testHookGhostReading,
+    testHookGhostAdding, testHookGhostFloor;
 inline std::function<void(i64)> testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen,
-    testHookSweepSeen, testHookSweepRead, testHookHotAdding, testHookSlotRead;
+    testHookSweepSeen, testHookSweepRead, testHookHotAdding, testHookSlotRead, testHookHotTaken, testHookUnpointing;
 // forceCT turns ConstantTime on in every filter (tests: TF_CT=1).
 inline bool forceCT = false;
 // forceBG turns Background on in every filter (tests: TF_BG=1).
@@ -565,7 +566,7 @@ struct Core {
   // bump: ok is false if the slot was handed to another key meanwhile.
   bool bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool reset, u64& w1, u64& ref, bool& overflow);
   bool swapHeld(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg);
-  bool unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64& w1, u64& ref);
+  bool unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64 id, bool reset, u64& w1, u64& ref);
   bool strayed(i64 i, u64 tg) const;
   u64 mass(u64 id, u64 w1, u64 last, u64 now) const;
   u64 viewMass(const View& v, u64 now) const;
@@ -646,16 +647,20 @@ struct Core {
 
   // ---- hot.go ----
   HotTable* hotTable();
-  bool demoteSlot(AU64* slot, u64 p, u64 nw, i64 u);
-  u64 hotAlloc(u64 id, View& v, u64 now);
+  bool demoteSlot(AU64* slot, u64 p, u64 nw, i64 u, u64 fpd);
+  std::pair<u64, u64> hotAlloc(u64 id, View& v, u64 now);
   std::pair<View, bool> hotClose(u64 idx, u64 id);
   bool promote(i64 i, u64 w0, u64 old, u64 tg, u64 last, u64 now, u64& w1);
-  bool promoteHeld(i64 i, u64 w0, u64 old, u64 tg, u64 last, u64 now, u64& w1);
-  u64 hotEntryFor(i64 i, u64 w0, u64 old, u64 tg, u64 last, u64 now, u64& idx, u64& id);
+  std::pair<u64, u64> promoteHeld(i64 i, u64 w0, u64 old, u64 tg, u64 last, u64 now);
+  std::pair<u64, u64> hotEntryFor(i64 i, u64 w0, u64 old, u64 tg, u64 last, u64 now);
   std::pair<View, bool> viewOf(u64 id, u64 w1, u64 last) const;
   bool hotGone(u64 id, u64 w1) const;
-  void slotDrop(u64 id, u64 w1);
-  bool hotAdd(u64 w1, u64 id, u64 now, AU64* slot);
+  void hotDrop(u64 id, u64 w1);
+  std::pair<u64, bool> hotHold(u64 w1, u64 id);
+  void hotEnd(u64 w1, u64 ver, bool gone);
+  void hotForget(u64 id, u64 idx);
+  void hotSettle();
+  bool hotAdd(u64 w1, u64 id, u64 now, AU64* slot, u64 fpd);
 
   // ---- overflow.go ----
   void spill(u64 id, u64 w0, u64 w1, u64 now);

@@ -255,6 +255,7 @@ func (s *sketch) estimate(id, window, now uint64, full bool) (r Result, ok bool)
 func (f *Filter) spill(id, w0, w1, now uint64) {
 	last := w0 & tsMask
 	if age(now, last) > f.horizon {
+		f.hotDrop(id, w1)
 		return
 	}
 	var v view

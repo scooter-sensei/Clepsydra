@@ -90,7 +90,7 @@ impl Core {
             hooks::SWEEPING.run(());
             if cas(self.w(i), w0, 0) {
                 st(self.w(i + 1), 0);
-                self.slot_drop(self.slot_id(line, w0, w1), w1);
+                self.hot_drop(self.slot_id(line, w0, w1), w1);
             } else {
                 st(self.w(i + 1), w1); // touched since: put word1 back
             }

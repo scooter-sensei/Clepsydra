@@ -42,7 +42,7 @@ void Core::sweepLine(u64 line, u64 now) {
     if (testHookSweeping) testHookSweeping();
     if (cas(w[0], w0, u64{0})) {
       w[1].store(0);
-      slotDrop(slotID(line, w0, w1), w1);
+      hotDrop(slotID(line, w0, w1), w1);
     } else {
       w[1].store(w1);  // touched since: put word1 back
     }

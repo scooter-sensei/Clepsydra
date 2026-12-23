@@ -322,7 +322,10 @@ i64 Core::readFrom(std::istream& r) {
   if (v >= 3) s.end();
   if (s.err.empty() && r.peek() != std::char_traits<char>::eof()) s.fail("trailing bytes");
   if (s.err.empty()) {
-    if (std::string why = snapSane(); !why.empty()) s.fail(why);
+    if (std::string why = snapSane(); !why.empty())
+      s.fail(why);
+    else
+      hotSettle();
   }
   if (s.err.empty() && ownClock) {
     u64 target = continued(oldNow, wall);

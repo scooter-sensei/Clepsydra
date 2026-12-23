@@ -391,6 +391,80 @@ func overflowThenEvictionKeepsSaturated(t *testing.T) {
 	}
 }
 
+// TestMoveBeforeClearAnswersSaturated: K's 32 events in one unit spill and
+// set the saturated bit, and a touch a unit later realigns K's register (the
+// spill to bucket 2). A second touch in that unit doesn't overflow but reads
+// the bit, so it asks clearSat whether the bit still holds; right after its
+// count an insert of N moves K to its other line (as
+// TestOverflowThenMoveKeepsSaturated). The bit went with K's words, so the
+// touch must answer Saturated. clearSat, finding N in the slot, answered
+// false, and the touch read Saturated false over a window that misses the
+// spill, Upper below the truth (the concurrent fuzzer's lows on Touch).
+func TestMoveBeforeClearAnswersSaturated(t *testing.T) {
+	realignModes(t, moveBeforeClearAnswersSaturated)
+}
+
+func moveBeforeClearAnswersSaturated(t *testing.T) {
+	f := newSpillFilter(t, 1000)
+	const p, t0 = 7, 61_000 // mid-unit 24 (units of 2,500 ticks)
+	const t1 = 64_000       // unit 25: K's unit-24 bucket moves whole to bucket 1, the spill to bucket 2
+	fk := twoLineFPs(f, p, 0x7100, 1)[0]
+	a := f.alt(p, fk)
+	var fn uint64
+	for _, c := range twoLineFPs(f, p, 0x7200, 64) {
+		if b := f.alt(p, c); b != a {
+			fn = c
+			break
+		}
+	}
+	b := f.alt(p, fn)
+	k := keyAt(f, p, fk, 0x5a5)
+	for range 32 {
+		f.TouchAt(k, 0, t0) // the 32nd spills: the bit
+	}
+	for j, l := range []uint64{p, p, p, b, b, b, b} { // N's lines full, K's other line empty
+		h := keyAt(f, l, 0x7300+uint64(j), 0x100+uint64(j))
+		f.TouchAt(h, 0, t0)
+		f.TouchAt(h, 0, t0)
+	}
+	n := keyAt(f, p, fn, 0x5a6)
+	ks := slotsOf(f, k)
+	if len(ks) != 1 || ks[0] != int(p*wordsPerLine) || f.Occupancy(t0) != 8 {
+		t.Fatalf("setup: K in %v, occupancy %d", ks, f.Occupancy(t0))
+	}
+	i := ks[0]
+	f.TouchAt(k, 0, t1) // realigns K's register: bucket 0 holds this touch
+	if atomic.LoadUint64(&f.words[i])&satBit == 0 {
+		t.Fatalf("setup: K (slot %d) has no saturated bit after its spill and realign", i)
+	}
+	fired, moved := false, false
+	testHookBumped = func(j int) {
+		if fired || j != i {
+			return
+		}
+		fired = true
+		f.TouchAt(n, 0, t1)
+		sn, sk := slotsOf(f, n), slotsOf(f, k)
+		moved = len(sn) == 1 && sn[0] == i && len(sk) == 1 && uint64(sk[0]/wordsPerLine) == a
+	}
+	defer func() { testHookBumped = nil }()
+	rt := f.TouchAt(k, t1-60_500, t1) // [60500, 64000]: K's units 24 and 25, not 23; no overflow
+	testHookBumped = nil
+	if !fired || !moved {
+		t.Fatal("N did not move K out of its slot after K's count")
+	}
+	if !rt.Saturated && rt.Upper < 34 {
+		t.Errorf("the touch answered %+v after 34 events in its window: Saturated false, Upper below the truth", rt)
+	}
+	sk := slotsOf(f, k)
+	if atomic.LoadUint64(&f.words[sk[0]])&satBit == 0 {
+		t.Errorf("K's copy (slot %d) has no saturated bit", sk[0])
+	}
+	if r := f.CountAt(k, t1-60_500, t1); !r.Saturated && r.Upper < 34 {
+		t.Errorf("K reads %+v after 34 events in the window", r)
+	}
+}
+
 // TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count lands in
 // K2's register, as in TestCountAcrossSameTagHandOver; then, before K's
 // touch reads word0 again, a touch of K2 10 units on holds the slot

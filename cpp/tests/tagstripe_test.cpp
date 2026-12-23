@@ -427,6 +427,68 @@ static void overflowThenEvictionKeepsSaturated() {
 
 TEST(TestOverflowThenEvictionKeepsSaturated) { realignModes(overflowThenEvictionKeepsSaturated); }
 
+// TestMoveBeforeClearAnswersSaturated: K's 32 events in one unit spill and set
+// the saturated bit, and a touch a unit later realigns K's register (the spill
+// to bucket 2). A second touch in that unit doesn't overflow but reads the bit,
+// so it asks clearSat whether the bit still holds; right after its count an
+// insert of N moves K to its other line (as TestOverflowThenMoveKeepsSaturated).
+// The bit went with K's words, so the touch must answer Saturated. clearSat,
+// finding N in the slot, answered false, and the touch read Saturated false
+// over a window that misses the spill, Upper below the truth (the concurrent
+// fuzzer's lows on Touch).
+static void moveBeforeClearAnswersSaturated() {
+  Hooks hooks;
+  auto fp = newSpillFilter(1000);
+  Filter& f = *fp;
+  Core& c = core(f);
+  const u64 p = 7, t0 = 61'000;  // mid-unit 24 (units of 2,500 ticks)
+  const u64 t1 = 64'000;         // unit 25: K's unit-24 bucket moves whole to bucket 1, the spill to bucket 2
+  u64 fk = twoLineFPs(c, p, 0x7100, 1)[0];
+  u64 a = c.alt(p, fk);
+  u64 fn = 0;
+  for (u64 cand : twoLineFPs(c, p, 0x7200, 64)) {
+    if (c.alt(p, cand) != a) {
+      fn = cand;
+      break;
+    }
+  }
+  u64 b = c.alt(p, fn);
+  u64 k = keyAt(c, p, fk, 0x5a5);
+  for (int n = 0; n < 32; n++) f.TouchAt(k, 0, t0);  // the 32nd spills: the bit
+  const u64 ls[7] = {p, p, p, b, b, b, b};           // N's lines full, K's other line empty
+  for (int j = 0; j < 7; j++) {
+    u64 h = keyAt(c, ls[j], 0x7300 + static_cast<u64>(j), 0x100 + static_cast<u64>(j));
+    f.TouchAt(h, 0, t0);
+    f.TouchAt(h, 0, t0);
+  }
+  u64 n = keyAt(c, p, fn, 0x5a6);
+  auto ks = slotsOf(c, k);
+  if (ks.size() != 1 || ks[0] != static_cast<i64>(p * wordsPerLine) || f.Occupancy(t0) != 8)
+    FATALF("setup: K in %v, occupancy %d", ks, f.Occupancy(t0));
+  i64 i = ks[0];
+  f.TouchAt(k, 0, t1);  // realigns K's register: bucket 0 holds this touch
+  if ((word(c, i) & satBit) == 0) FATALF("setup: K (slot %d) has no saturated bit after its spill and realign", i);
+  bool fired = false, moved = false;
+  testHookBumped = [&](i64 j) {
+    if (fired || j != i) return;
+    fired = true;
+    f.TouchAt(n, 0, t1);
+    auto sn = slotsOf(c, n), sk = slotsOf(c, k);
+    moved = sn.size() == 1 && sn[0] == i && sk.size() == 1 && static_cast<u64>(sk[0] / wordsPerLine) == a;
+  };
+  Result rt = f.TouchAt(k, t1 - 60'500, t1);  // [60500, 64000]: K's units 24 and 25, not 23; no overflow
+  testHookBumped = nullptr;
+  if (!fired || !moved) FATALF("N did not move K out of its slot after K's count");
+  if (!rt.Saturated && rt.Upper < 34)
+    ERRORF("the touch answered %+v after 34 events in its window: Saturated false, Upper below the truth", rt);
+  auto sk = slotsOf(c, k);
+  if ((word(c, sk[0]) & satBit) == 0) ERRORF("K's copy (slot %d) has no saturated bit", sk[0]);
+  if (Result r = f.CountAt(k, t1 - 60'500, t1); !r.Saturated && r.Upper < 34)
+    ERRORF("K reads %+v after 34 events in the window", r);
+}
+
+TEST(TestMoveBeforeClearAnswersSaturated) { realignModes(moveBeforeClearAnswersSaturated); }
+
 // TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count lands in
 // K2's register; then, before K's touch reads word0 again, a touch of K2 10
 // units on holds the slot (realign) for 20 ms. The touch must wait out the

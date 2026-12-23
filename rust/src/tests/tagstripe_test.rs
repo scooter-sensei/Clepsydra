@@ -346,6 +346,87 @@ fn overflow_then_eviction_keeps_saturated(t: &T, mode: &str) {
     }
 }
 
+/// TestMoveBeforeClearAnswersSaturated: K's 32 events in one unit spill and
+/// set the saturated bit, and a touch a unit later realigns K's register (the
+/// spill to bucket 2). A second touch in that unit doesn't overflow but reads
+/// the bit, so it asks clearSat whether the bit still holds; right after its
+/// count an insert of N moves K to its other line (as
+/// TestOverflowThenMoveKeepsSaturated). The bit went with K's words, so the
+/// touch must answer Saturated. clearSat, finding N in the slot, answered
+/// false, and the touch read Saturated false over a window that misses the
+/// spill, Upper below the truth (the concurrent fuzzer's lows on Touch).
+#[test]
+fn TestMoveBeforeClearAnswersSaturated() {
+    let t = T::new("TestMoveBeforeClearAnswersSaturated");
+    realign_modes(|mode| move_before_clear_answers_saturated(&t, mode));
+}
+
+fn move_before_clear_answers_saturated(t: &T, mode: &str) {
+    let f = Arc::new(new_spill_filter(1000));
+    const P: u64 = 7;
+    const T0: u64 = 61_000; // mid-unit 24 (units of 2,500 ticks)
+    const T1: u64 = 64_000; // unit 25: K's unit-24 bucket moves whole to bucket 1, the spill to bucket 2
+    let fk = two_line_fps(&f, P, 0x7100, 1)[0];
+    let a = f.alt(P, fk);
+    let mut fn_ = 0u64;
+    for c in two_line_fps(&f, P, 0x7200, 64) {
+        if f.alt(P, c) != a {
+            fn_ = c;
+            break;
+        }
+    }
+    let b = f.alt(P, fn_);
+    let k = key_at(&f, P, fk, 0x5a5);
+    for _ in 0..32 {
+        f.touch_at(k, 0, T0); // the 32nd spills: the bit
+    }
+    for (j, l) in [P, P, P, b, b, b, b].into_iter().enumerate() {
+        // N's lines full, K's other line empty
+        let h = key_at(&f, l, 0x7300 + j as u64, 0x100 + j as u64);
+        f.touch_at(h, 0, T0);
+        f.touch_at(h, 0, T0);
+    }
+    let n = key_at(&f, P, fn_, 0x5a6);
+    let ks = slots_of(&f, k);
+    if ks.len() != 1 || ks[0] != (P * WORDS_PER_LINE) as isize || f.occupancy(T0) != 8 {
+        fatalf!(t, "{mode}: setup: K in {}, occupancy {}", gov(&ks), f.occupancy(T0));
+    }
+    let i = ks[0];
+    f.touch_at(k, 0, T1); // realigns K's register: bucket 0 holds this touch
+    if ld(f.w(i)) & SAT_BIT == 0 {
+        fatalf!(t, "{mode}: setup: K (slot {i}) has no saturated bit after its spill and realign");
+    }
+    let (fired, moved) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let hook = set_hook(&hooks::BUMPED, {
+        let (f, fired, moved) = (f.clone(), fired.clone(), moved.clone());
+        move |j| {
+            if fired.load(SeqCst) || j != i {
+                return;
+            }
+            fired.store(true, SeqCst);
+            f.touch_at(n, 0, T1);
+            let (sn, sk) = (slots_of(&f, n), slots_of(&f, k));
+            moved.store(sn.len() == 1 && sn[0] == i && sk.len() == 1 && sk[0] as u64 / WORDS_PER_LINE == a, SeqCst);
+        }
+    });
+    let rt = f.touch_at(k, T1 - 60_500, T1); // [60500, 64000]: K's units 24 and 25, not 23; no overflow
+    drop(hook);
+    if !fired.load(SeqCst) || !moved.load(SeqCst) {
+        fatalf!(t, "{mode}: N did not move K out of its slot after K's count");
+    }
+    if !rt.saturated && rt.upper < 34 {
+        errorf!(t, "{mode}: the touch answered {} after 34 events in its window: Saturated false, Upper below the truth", show(&rt));
+    }
+    let sk = slots_of(&f, k);
+    if ld(f.w(sk[0])) & SAT_BIT == 0 {
+        errorf!(t, "{mode}: K's copy (slot {}) has no saturated bit", sk[0]);
+    }
+    let r = f.count_at(k, T1 - 60_500, T1);
+    if !r.saturated && r.upper < 34 {
+        errorf!(t, "{mode}: K reads {} after 34 events in the window", show(&r));
+    }
+}
+
 /// TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count lands in
 /// K2's register, as in TestCountAcrossSameTagHandOver; then, before K's
 /// touch reads word0 again, a touch of K2 10 units on holds the slot

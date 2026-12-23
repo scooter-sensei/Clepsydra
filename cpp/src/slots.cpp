@@ -23,15 +23,19 @@ bool Core::slotWords(i64 i, u64 fpd, u64 tg, u64& w0, u64& w1) const {
 
 // clearSat clears the saturated bit of the slot at word index i if it still
 // holds fpd and no bucket is hot, and returns the bit as left, reading word1
-// after word0. The count that sets the bit writes it in the same step as its
-// register (bump, realign), so a clear that read the bit reads that register,
-// a busy word1 or a later register after it, each hot (go/slots.go).
+// after word0. The caller read the bit set: a slot handed to another key since
+// answers true, for the key's words went with the bit (a move or an eviction
+// copies both), and a later touch of the key clears it there. The count that
+// sets the bit writes it in the same step as its register (bump, realign), so
+// a clear that read the bit reads that register, a busy word1 or a later
+// register after it, each hot (go/slots.go).
 bool Core::clearSat(i64 i, u64 fpd) {
   AU64& a0 = words[static_cast<std::size_t>(i)];
   AU64& a1 = words[static_cast<std::size_t>(i) + 1];
   for (;;) {
     u64 w0 = a0.load();
-    if ((w0 >> 47) != fpd || (w0 & satBit) == 0) return false;
+    if ((w0 >> 47) != fpd) return true;  // the key moved on with the bit
+    if ((w0 & satBit) == 0) return false;
     if (u64 w1 = a1.load(); (w1 >> tagShift) == tagBusy || detail::hot(w1))
       return true;  // a busy word1 (realign) may come back with a hot bucket
     if (a0.compare_exchange_strong(w0, w0 ^ satBit)) return false;

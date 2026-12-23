@@ -17,7 +17,7 @@ The same with CMake's presets (`CMakePresets.json`; `sanitize` and `tsan` beside
 
 Layout and lint (LLVM 18, as zig's Clang and Ubuntu 24.04 ship): `.clang-format` is Google's style at 120 columns, checked with `clang-format --dry-run --Werror` (`.clang-format-ignore` names the generated `tests/goexp.inc`); `.clang-tidy` holds the checks that find defects in the library, kept at zero findings, and says why each check left out flags the port's Go shape; run it on the `dev` preset's compile database: `clang-tidy -p build/dev src/*.cpp`.
 
-`test.sh` takes `CXX`, `CMAKE`, `GENERATOR`, `BUILD` (build root, default `./build`) and `OUT` (reports, default `./verify-report/<tier>`) from the environment. The suite reads the same switches as the Go suite: `TF_CT=1` (every filter ConstantTime), `TF_BG=1` (every filter Background), `TF_NOCAS2=1` (realign, stamp, unpoint and demotion hold word1 instead of using CMPXCHG16B).
+`test.sh` takes `CXX`, `CMAKE`, `GENERATOR`, `BUILD` (build root, default `./build`) and `OUT` (reports, default `./verify-report/<tier>`) from the environment. The suite reads the same switches as the Go suite: `TF_CT=1` (every filter ConstantTime), `TF_BG=1` (every filter Background), `TF_NOCAS2=1` (realign, stamp, unpoint, demotion, a count that sets the saturated bit and the bit's clear hold word1 instead of using CMPXCHG16B).
 
 On a Linux host without a system C++ compiler, zig's bundled Clang works: a wrapper `zcxx` running `zig c++ -target x86_64-linux-gnu "$@"`, then `CXX=zcxx ./test.sh sanity`. ThreadSanitizer needs ASLR off on kernels with high mmap entropy ("unexpected memory mapping"); the stress tier runs its binaries under `setarch -R`.
 

@@ -77,6 +77,7 @@ Sketch shapes and policies tried (data in [paper §6.5](../paper/06-security.md#
 ## Hot entries and scaling
 
 - **Hot-key contention** (a check, not a change; `contention-bench.patch`): 4 goroutines on 1 key run at 10 ns/op aggregate, 16 keys at 16 ns, 16K keys at 22 ns. Same-tick touches skip the word0 CAS and full registers skip the word1 CAS, so a bot storm doesn't ping-pong the line. Touch elision isn't needed (E16, S23).
+- **Telling a hot entry's two uses by the same key apart by time** (not adopted; A53). A slot's exit closed its entry only if the entry was no newer than the slot's last touch. The tests written for it passed, and the concurrent fuzzer with a 300 µs delay before the close read none of its lows, but it holds only while callers' clocks agree to about 2 units and no touch stalls for long. Two touches stalled between moving the slot's last touch and counting, with a returning caller behind that last touch, or a stash way spilled by a caller far behind, still closed the key's live entry: 9 of the 34 interleaving scenarios of A53's check failed, against 17 without it. The order of the steps needs no clock ([paper §5.4](../paper/05-concurrency.md#one-reference-per-entry)).
 
 ### Scaling
 

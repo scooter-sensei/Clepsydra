@@ -427,6 +427,65 @@ fn move_before_clear_answers_saturated(t: &T, mode: &str) {
     }
 }
 
+/// TestReadAcrossSameTagHandOverLooksAgain: K's count loads K's word0, and
+/// before it loads word1 an insert of K2, of K's tag, evicts K (the lightest
+/// of the 8 slots) to the stash and takes its slot in the same unit (as
+/// TestOverflowThenEvictionKeepsSaturated). word1 is then K2's register, of
+/// K's tag, and word0 read again is K2's, in the same unit: slotWords must
+/// see another key there and look again, so that K is counted from the
+/// stash. It compared only the unit, and K read K2's register: Upper 1 for
+/// K's 10 events (the concurrent fuzzer's lows on Count under few tags).
+#[test]
+fn TestReadAcrossSameTagHandOverLooksAgain() {
+    let t = T::new("TestReadAcrossSameTagHandOverLooksAgain");
+    realign_modes(|mode| read_across_same_tag_hand_over(&t, mode));
+}
+
+fn read_across_same_tag_hand_over(t: &T, mode: &str) {
+    let f = Arc::new(new_spill_filter(4));
+    if f.lines != 2 {
+        fatalf!(t, "{mode}: lines {}, want 2", f.lines);
+    }
+    const T0: u64 = 61_000;
+    let fps = two_line_fps(&f, 0, 0x1100, 9);
+    for j in 0..7u64 {
+        let h = key_at(&f, j % 2, fps[j as usize], 0x100 + j);
+        for _ in 0..40 {
+            f.touch_at(h, 0, T0); // heavier than K
+        }
+    }
+    let (k, k2) = (key_at(&f, 1, fps[7], 0x5a5), key_at(&f, 0, fps[8], 0x5a5)); // one tag
+    for _ in 0..10 {
+        f.touch_at(k, 0, T0);
+    }
+    let ks = slots_of(&f, k);
+    if ks.len() != 1 || f.occupancy(T0) != 8 {
+        fatalf!(t, "{mode}: setup: K in {}, occupancy {}", gov(&ks), f.occupancy(T0));
+    }
+    let i = ks[0];
+    let (fired, taken) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let hook = set_hook(&hooks::SLOT_READ, {
+        let (f, fired, taken) = (f.clone(), fired.clone(), taken.clone());
+        move |j| {
+            if fired.load(SeqCst) || j != i {
+                return;
+            }
+            fired.store(true, SeqCst);
+            f.touch_at(k2, 0, T0);
+            let sl = slots_of(&f, k2);
+            taken.store(sl.len() == 1 && sl[0] == i && slots_of(&f, k).is_empty(), SeqCst);
+        }
+    });
+    let r = f.count_at(k, 1, T0);
+    drop(hook);
+    if !fired.load(SeqCst) || !taken.load(SeqCst) {
+        fatalf!(t, "{mode}: K2 did not evict K and take its slot during K's read");
+    }
+    if !r.saturated && r.upper < 10 {
+        errorf!(t, "{mode}: K reads {} after 10 events: Upper below the truth", show(&r));
+    }
+}
+
 /// TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count lands in
 /// K2's register, as in TestCountAcrossSameTagHandOver; then, before K's
 /// touch reads word0 again, a touch of K2 10 units on holds the slot

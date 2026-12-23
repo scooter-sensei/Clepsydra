@@ -503,7 +503,7 @@ struct alignas(64) QuantilePad {
 inline std::function<void()> testHookCopied, testHookVictim, testHookTaken, testHookStamped, testHookStamping,
     testHookPlacing, testHookSweeping, testHookGhostRead, testHookGhostReading, testHookGhostAdding, testHookGhostFloor;
 inline std::function<void(i64)> testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen,
-    testHookSweepSeen, testHookSweepRead, testHookHotAdding;
+    testHookSweepSeen, testHookSweepRead, testHookHotAdding, testHookSlotRead;
 // forceCT turns ConstantTime on in every filter (tests: TF_CT=1).
 inline bool forceCT = false;
 // forceBG turns Background on in every filter (tests: TF_BG=1).

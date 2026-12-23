@@ -489,6 +489,47 @@ static void moveBeforeClearAnswersSaturated() {
 
 TEST(TestMoveBeforeClearAnswersSaturated) { realignModes(moveBeforeClearAnswersSaturated); }
 
+// TestReadAcrossSameTagHandOverLooksAgain: K's count loads K's word0, and
+// before it loads word1 an insert of K2, of K's tag, evicts K (the lightest of
+// the 8 slots) to the stash and takes its slot in the same unit (as
+// TestOverflowThenEvictionKeepsSaturated). word1 is then K2's register, of K's
+// tag, and word0 read again is K2's, in the same unit: slotWords must see
+// another key there and look again, so that K is counted from the stash. It
+// compared only the unit, and K read K2's register: Upper 1 for K's 10 events
+// (the concurrent fuzzer's lows on Count under few tags).
+static void readAcrossSameTagHandOver() {
+  Hooks hooks;
+  auto fp = newSpillFilter(4);
+  Filter& f = *fp;
+  Core& c = core(f);
+  if (c.lines != 2) FATALF("lines %d, want 2", c.lines);
+  const u64 t0 = 61'000;
+  auto fps = twoLineFPs(c, 0, 0x1100, 9);
+  for (u64 j = 0; j < 7; j++) {
+    u64 h = keyAt(c, j % 2, fps[j], 0x100 + j);
+    for (int n = 0; n < 40; n++) f.TouchAt(h, 0, t0);  // heavier than K
+  }
+  u64 k = keyAt(c, 1, fps[7], 0x5a5), k2 = keyAt(c, 0, fps[8], 0x5a5);  // one tag
+  for (int n = 0; n < 10; n++) f.TouchAt(k, 0, t0);
+  auto ks = slotsOf(c, k);
+  if (ks.size() != 1 || f.Occupancy(t0) != 8) FATALF("setup: K in %v, occupancy %d", ks, f.Occupancy(t0));
+  i64 i = ks[0];
+  bool fired = false, taken = false;
+  testHookSlotRead = [&](i64 j) {
+    if (fired || j != i) return;
+    fired = true;
+    f.TouchAt(k2, 0, t0);
+    auto sl = slotsOf(c, k2);
+    taken = sl.size() == 1 && sl[0] == i && slotsOf(c, k).empty();
+  };
+  Result r = f.CountAt(k, 1, t0);
+  testHookSlotRead = nullptr;
+  if (!fired || !taken) FATALF("K2 did not evict K and take its slot during K's read");
+  if (!r.Saturated && r.Upper < 10) ERRORF("K reads %+v after 10 events: Upper below the truth", r);
+}
+
+TEST(TestReadAcrossSameTagHandOverLooksAgain) { realignModes(readAcrossSameTagHandOver); }
+
 // TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count lands in
 // K2's register; then, before K's touch reads word0 again, a touch of K2 10
 // units on holds the slot (realign) for 20 ms. The touch must wait out the

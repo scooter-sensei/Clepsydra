@@ -237,9 +237,10 @@ type Filter struct {
 // word1, before its hold; testHookHotAdding after bump checks slot i's
 // words and finds a hot pointer, before it adds to the entry;
 // testHookStamping after a hot key's touch into a later unit reads word0
-// and the pointer, before its stamp.
+// and the pointer, before its stamp; testHookSlotRead after slotWords loads
+// slot i's word0, before its word1.
 var testHookCopied, testHookVictim, testHookTaken, testHookStamped, testHookStamping, testHookPlacing, testHookSweeping func()
-var testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen, testHookSweepSeen, testHookSweepRead, testHookHotAdding func(i int)
+var testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen, testHookSweepSeen, testHookSweepRead, testHookHotAdding, testHookSlotRead func(i int)
 
 // forceCT turns ConstantTime on in every filter (tests: TF_CT=1).
 var forceCT bool

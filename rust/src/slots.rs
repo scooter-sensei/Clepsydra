@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use crate::cpu::mul_hi;
 use crate::filter::Core;
+use crate::hooks;
 use crate::register::hot;
 
 pub(crate) const SLOTS_PER_LINE: u64 = 4;
@@ -229,7 +230,13 @@ impl Core {
     /// relocation can move it into the slot this key was found in between the
     /// lookup and the load. word0 is read again after word1: a realign
     /// between the two loads would pair the old last touch with the new
-    /// register, whose epoch is read against it.
+    /// register, whose epoch is read against it. And it must still be the
+    /// key's: a hand-over between the two loads to a key of the same tag (an
+    /// install puts word1 busy, word0, then word1) leaves word1 the
+    /// newcomer's register, of the key's tag, and word0 the newcomer's, often
+    /// in the same unit. Before, the second load compared only the unit, and
+    /// the key read the newcomer's register (a count under few tags read far
+    /// below the truth).
     #[inline]
     pub(crate) fn slot_words(&self, i: isize, fpd: u64, tg: u64) -> (u64, u64, bool) {
         if i < 0 {
@@ -237,12 +244,13 @@ impl Core {
         }
         let w = &self.words[i as usize..i as usize + 2]; // one bounds check for the three loads
         let w0 = ld(&w[0]);
+        hooks::SLOT_READ.run(i);
         let w1 = ld(&w[1]);
         if (w0 >> 47) != fpd || (w1 >> TAG_SHIFT) != tg {
             return (w0, w1, false);
         }
         let a = ld(&w[0]);
-        if a != w0 && self.unit_of(a & TS_MASK) != self.unit_of(w0 & TS_MASK) {
+        if a != w0 && ((a >> 47) != fpd || self.unit_of(a & TS_MASK) != self.unit_of(w0 & TS_MASK)) {
             return (w0, w1, false);
         }
         (w0, w1, true)

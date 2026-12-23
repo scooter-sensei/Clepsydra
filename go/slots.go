@@ -72,18 +72,26 @@ func (f *Filter) moveOf(tg uint64) *moveCount { return &f.moves[tg&(1<<claimStri
 // into the slot this key was found in between the lookup and the load.
 // word0 is read again after word1: a realign between the two loads would
 // pair the old last touch with the new register, whose epoch is read
-// against it.
+// against it. And it must still be the key's: a hand-over between the two
+// loads to a key of the same tag (an install puts word1 busy, word0, then
+// word1) leaves word1 the newcomer's register, of the key's tag, and word0
+// the newcomer's, often in the same unit. Before, the second load compared
+// only the unit, and the key read the newcomer's register (a count under
+// few tags read far below the truth).
 func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 	if i < 0 {
 		return 0, 0, false
 	}
 	w := f.words[i : i+2 : i+2] // one bounds check for the three loads
 	w0 = atomic.LoadUint64(&w[0])
+	if testHookSlotRead != nil {
+		testHookSlotRead(i)
+	}
 	w1 = atomic.LoadUint64(&w[1])
 	if w0>>47 != fpd || w1>>tagShift != tg {
 		return w0, w1, false
 	}
-	if a := atomic.LoadUint64(&w[0]); a != w0 && f.unitOf(a&tsMask) != f.unitOf(w0&tsMask) {
+	if a := atomic.LoadUint64(&w[0]); a != w0 && (a>>47 != fpd || f.unitOf(a&tsMask) != f.unitOf(w0&tsMask)) {
 		return w0, w1, false
 	}
 	return w0, w1, true

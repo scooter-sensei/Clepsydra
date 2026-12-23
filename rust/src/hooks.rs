@@ -72,7 +72,8 @@ impl<A: 'static> Hook<A> {
 // SWEEP_READ after it reads word1, before its hold; HOT_ADDING after bump
 // checks slot i's words and finds a hot pointer, before it adds to the entry;
 // STAMPING after a hot key's touch into a later unit reads word0 and the
-// pointer, before its stamp.
+// pointer, before its stamp; SLOT_READ after slotWords loads slot i's word0,
+// before its word1.
 pub(crate) static COPIED: Hook = Hook::new();
 pub(crate) static VICTIM: Hook = Hook::new();
 pub(crate) static TAKEN: Hook = Hook::new();
@@ -88,6 +89,7 @@ pub(crate) static OPEN_SEEN: Hook<isize> = Hook::new();
 pub(crate) static SWEEP_SEEN: Hook<isize> = Hook::new();
 pub(crate) static SWEEP_READ: Hook<isize> = Hook::new();
 pub(crate) static HOT_ADDING: Hook<isize> = Hook::new();
+pub(crate) static SLOT_READ: Hook<isize> = Hook::new();
 
 // GHOST_READ runs after the overflow table's estimate loads its buckets,
 // before it checks the epoch again; GHOST_READING after it loads a bucket's

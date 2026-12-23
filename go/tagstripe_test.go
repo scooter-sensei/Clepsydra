@@ -465,6 +465,61 @@ func moveBeforeClearAnswersSaturated(t *testing.T) {
 	}
 }
 
+// TestReadAcrossSameTagHandOverLooksAgain: K's count loads K's word0, and
+// before it loads word1 an insert of K2, of K's tag, evicts K (the lightest
+// of the 8 slots) to the stash and takes its slot in the same unit (as
+// TestOverflowThenEvictionKeepsSaturated). word1 is then K2's register, of
+// K's tag, and word0 read again is K2's, in the same unit: slotWords must
+// see another key there and look again, so that K is counted from the
+// stash. It compared only the unit, and K read K2's register: Upper 1 for
+// K's 10 events (the concurrent fuzzer's lows on Count under few tags).
+func TestReadAcrossSameTagHandOverLooksAgain(t *testing.T) {
+	realignModes(t, readAcrossSameTagHandOver)
+}
+
+func readAcrossSameTagHandOver(t *testing.T) {
+	f := newSpillFilter(t, 4)
+	if f.lines != 2 {
+		t.Fatalf("lines %d, want 2", f.lines)
+	}
+	const t0 = 61_000
+	fps := twoLineFPs(f, 0, 0x1100, 9)
+	for j := range 7 {
+		h := keyAt(f, uint64(j%2), fps[j], 0x100+uint64(j))
+		for range 40 {
+			f.TouchAt(h, 0, t0) // heavier than K
+		}
+	}
+	k, k2 := keyAt(f, 1, fps[7], 0x5a5), keyAt(f, 0, fps[8], 0x5a5) // one tag
+	for range 10 {
+		f.TouchAt(k, 0, t0)
+	}
+	ks := slotsOf(f, k)
+	if len(ks) != 1 || f.Occupancy(t0) != 8 {
+		t.Fatalf("setup: K in %v, occupancy %d", ks, f.Occupancy(t0))
+	}
+	i := ks[0]
+	fired, taken := false, false
+	testHookSlotRead = func(j int) {
+		if fired || j != i {
+			return
+		}
+		fired = true
+		f.TouchAt(k2, 0, t0)
+		sl := slotsOf(f, k2)
+		taken = len(sl) == 1 && sl[0] == i && len(slotsOf(f, k)) == 0
+	}
+	defer func() { testHookSlotRead = nil }()
+	r := f.CountAt(k, 1, t0)
+	testHookSlotRead = nil
+	if !fired || !taken {
+		t.Fatal("K2 did not evict K and take its slot during K's read")
+	}
+	if !r.Saturated && r.Upper < 10 {
+		t.Errorf("K reads %+v after 10 events: Upper below the truth", r)
+	}
+}
+
 // TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count lands in
 // K2's register, as in TestCountAcrossSameTagHandOver; then, before K's
 // touch reads word0 again, a touch of K2 10 units on holds the slot

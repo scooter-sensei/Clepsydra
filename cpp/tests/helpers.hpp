@@ -404,6 +404,7 @@ struct Hooks {
     reset(testHookSweepSeen);
     reset(testHookSweepRead);
     reset(testHookHotAdding);
+    reset(testHookSlotRead);
   }
 };
 

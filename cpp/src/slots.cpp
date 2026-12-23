@@ -7,7 +7,10 @@ namespace clepsydra::detail {
 // slotWords loads slot i's words if it still holds fpd/tg: the fingerprint
 // and displaced bit (word0>>47) and the tag the lookup matched there. word0 is
 // read again after word1: a realign between the two loads would pair the old
-// last touch with the new register.
+// last touch with the new register. And it must still be the key's: a
+// hand-over between the two loads to a key of the same tag leaves word1 the
+// newcomer's register and word0 the newcomer's, often in the same unit, which
+// the second load once let through (go/slots.go).
 bool Core::slotWords(i64 i, u64 fpd, u64 tg, u64& w0, u64& w1) const {
   if (i < 0) {
     w0 = w1 = 0;
@@ -15,9 +18,10 @@ bool Core::slotWords(i64 i, u64 fpd, u64 tg, u64& w0, u64& w1) const {
   }
   AU64* w = &words[static_cast<std::size_t>(i)];
   w0 = w[0].load();
+  if (testHookSlotRead) testHookSlotRead(i);
   w1 = w[1].load();
   if ((w0 >> 47) != fpd || (w1 >> tagShift) != tg) return false;
-  if (u64 a = w[0].load(); a != w0 && unitOf(a & tsMask) != unitOf(w0 & tsMask)) return false;
+  if (u64 a = w[0].load(); a != w0 && ((a >> 47) != fpd || unitOf(a & tsMask) != unitOf(w0 & tsMask))) return false;
   return true;
 }
 

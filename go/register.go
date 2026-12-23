@@ -230,6 +230,17 @@ func hot(w1 uint64) bool {
 // promoted to a hot entry instead (hot.go); a promoted key's events go to
 // its entry and word1 stays as it is.
 //
+// A count that overflows while the slot has no saturated bit writes the bit
+// in its own step, from both words read: one 16-byte CAS, or a hold of word1
+// (swapHeld), or, when the register can't count it (full in this unit), a
+// CAS of word0 alone. A move or an eviction takes a slot only by CASes from
+// the two words it copied, so no copy holds the spilled register without the
+// bit, and the step can't count in another key's register (no strayed).
+// Before, touch set the bit after the count, on whatever the slot held by
+// then: a move or an eviction between the two took the key's words without
+// it, and a window that missed the spill read Saturated false, Upper below
+// the truth.
+//
 // The register's epoch is read against word0's last touch as loaded here,
 // after word1 (ref, returned), not the caller's: a realign since the
 // caller's read moved both, and a pair loaded across one fails the CAS.
@@ -286,6 +297,26 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 		if testHookBumping != nil {
 			testHookBumping(i)
 		}
+		if over && w0&satBit == 0 {
+			n0 := w0 | satBit
+			var swapped bool
+			switch {
+			case nw == old: // nothing counts in word1: the bit alone
+				swapped = atomic.CompareAndSwapUint64(&f.words[i], w0, n0)
+			case cpu.HasCAS2:
+				swapped = cpu.CAS2(&f.words[i], w0, old, n0, nw)
+			default:
+				swapped = f.swapHeld(i, w0, old, n0, nw, tg)
+			}
+			if !swapped {
+				reset = false // a concurrent touch already reset it; merge
+				continue
+			}
+			if nw != old && testHookBumped != nil {
+				testHookBumped(i)
+			}
+			return nw, ref, true, true
+		}
 		if nw == old {
 			return nw, ref, over, true
 		}
@@ -300,6 +331,32 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 		}
 		reset = false // a concurrent touch already reset it; merge
 	}
+}
+
+// swapHeld replaces slot i's words w0, old (a register of tag tg) by n0, nw
+// if it still holds them, without a 16-byte CAS: word1 goes busy by a CAS
+// from old, counted as a move of tg's stripe (a lookup that misses the key
+// meanwhile looks again), then word0 is compared and replaced, then nw is
+// published. A CAS from old can take a slot handed to another key of tag tg
+// whose register is old bit for bit: word0 then differs, and old goes back
+// as it was. Under the hold word0 can still change (a touch's CAS of the
+// last touch, clearSat): a swap that fails on it is looked at again by the
+// caller.
+func (f *Filter) swapHeld(i int, w0, old, n0, nw, tg uint64) bool {
+	m := f.moveOf(tg)
+	m.begun.Add(1)
+	if !atomic.CompareAndSwapUint64(&f.words[i+1], old, busy) {
+		m.done.Add(1)
+		return false
+	}
+	if !atomic.CompareAndSwapUint64(&f.words[i], w0, n0) {
+		atomic.StoreUint64(&f.words[i+1], old)
+		m.done.Add(1)
+		return false
+	}
+	atomic.StoreUint64(&f.words[i+1], nw)
+	m.done.Add(1)
+	return true
 }
 
 // unpoint replaces slot i's word1, old, a hot pointer whose entry is gone,

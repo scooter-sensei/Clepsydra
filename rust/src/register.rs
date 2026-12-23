@@ -267,6 +267,17 @@ impl Core {
     /// (hot.rs); a promoted key's events go to its entry and word1 stays as
     /// it is.
     ///
+    /// A count that overflows while the slot has no saturated bit writes the
+    /// bit in its own step, from both words read: one 16-byte CAS, or a hold
+    /// of word1 (swapHeld), or, when the register can't count it (full in
+    /// this unit), a CAS of word0 alone. A move or an eviction takes a slot
+    /// only by CASes from the two words it copied, so no copy holds the
+    /// spilled register without the bit, and the step can't count in another
+    /// key's register (no strayed). Before, touch set the bit after the
+    /// count, on whatever the slot held by then: a move or an eviction
+    /// between the two took the key's words without it, and a window that
+    /// missed the spill read Saturated false, Upper below the truth.
+    ///
     /// The register's epoch is read against word0's last touch as loaded
     /// here, after word1 (ref, returned), not the caller's: a realign since
     /// the caller's read moved both, and a pair loaded across one fails the
@@ -324,6 +335,24 @@ impl Core {
                 }
             }
             hooks::BUMPING.run(i);
+            if over && w0 & SAT_BIT == 0 {
+                let n0 = w0 | SAT_BIT;
+                let swapped = if nw == old {
+                    cas(self.w(i), w0, n0) // nothing counts in word1: the bit alone
+                } else if cpu::has_cas2() {
+                    cpu::cas2(&self.words[i as usize..i as usize + 2], w0, old, n0, nw)
+                } else {
+                    self.swap_held(i, w0, old, n0, nw, tg)
+                };
+                if !swapped {
+                    reset = false; // a concurrent touch already reset it; merge
+                    continue;
+                }
+                if nw != old {
+                    hooks::BUMPED.run(i);
+                }
+                return (nw, rf, true, true);
+            }
             if nw == old {
                 return (nw, rf, over, true);
             }
@@ -336,6 +365,32 @@ impl Core {
             }
             reset = false; // a concurrent touch already reset it; merge
         }
+    }
+
+    /// swapHeld replaces slot i's words w0, old (a register of tag tg) by
+    /// n0, nw if it still holds them, without a 16-byte CAS: word1 goes busy
+    /// by a CAS from old, counted as a move of tg's stripe (a lookup that
+    /// misses the key meanwhile looks again), then word0 is compared and
+    /// replaced, then nw is published. A CAS from old can take a slot handed
+    /// to another key of tag tg whose register is old bit for bit: word0 then
+    /// differs, and old goes back as it was. Under the hold word0 can still
+    /// change (a touch's CAS of the last touch, clearSat): a swap that fails
+    /// on it is looked at again by the caller.
+    pub(crate) fn swap_held(&self, i: isize, w0: u64, old: u64, n0: u64, nw: u64, tg: u64) -> bool {
+        let m = self.move_of(tg);
+        inc(&m.begun);
+        if !cas(self.w(i + 1), old, BUSY) {
+            inc(&m.done);
+            return false;
+        }
+        if !cas(self.w(i), w0, n0) {
+            st(self.w(i + 1), old);
+            inc(&m.done);
+            return false;
+        }
+        st(self.w(i + 1), nw);
+        inc(&m.done);
+        true
     }
 
     /// unpoint replaces slot i's word1, old, a hot pointer whose entry is

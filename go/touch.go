@@ -337,9 +337,9 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 		if !ok {
 			continue // the slot was handed to another key, or moved on, meanwhile; look again
 		}
-		sat := w0&satBit != 0
-		if over != sat {
-			sat = f.markSat(i, fpd, over)
+		sat := over || w0&satBit != 0 // an overflowing count wrote the bit with its register
+		if !over && sat {
+			sat = f.clearSat(i, fpd)
 		}
 		var r Result
 		if wantCount {
@@ -411,8 +411,10 @@ func (f *Filter) stamp(i int, w0, p, tg, now uint64) bool {
 // now's unit with the touch counted. With CMPXCHG16B (amd64) both move by
 // one CAS (realign2). Elsewhere word1 goes busy, word0 moves, then word1 is
 // published; while word1 is busy, a lookup that misses the slot looks
-// again: the hold counts as a move of the key's stripe. ok is false if the
-// slot changed meanwhile.
+// again: the hold counts as a move of the key's stripe. A count that
+// overflows sets the saturated bit before word1 is published, while no
+// hand-off can take the slot (by an OR: a touch's CAS of the last touch may
+// move word0 meanwhile). ok is false if the slot changed meanwhile.
 func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64) (w1 uint64, over, ok bool) {
 	checkTick(now)
 	if old>>tagShift != tg || isHot(old) && age(now, w0&tsMask) <= f.horizon {
@@ -441,6 +443,9 @@ func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64)
 			w1, over = pw, false
 		}
 	}
+	if over {
+		atomic.OrUint64(&f.words[i], satBit)
+	}
 	atomic.StoreUint64(&f.words[i+1], w1)
 	if isHot(old) {
 		f.slotDrop(f.slotID(uint64(i/wordsPerLine), w0, old), old) // a stale hot key's reset
@@ -454,7 +459,8 @@ func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64)
 // from what it read. The CAS compares word0 too: a slot handed meanwhile to
 // a key of old's tag can hold old bit for bit (promote). A promotion takes
 // its entry first and publishes it by the same CAS, and closes it again if
-// the CAS fails.
+// the CAS fails. A count that overflows writes the saturated bit in the same
+// CAS.
 func (f *Filter) realign2(i int, w0, old, tg, now uint64) (w1 uint64, over, ok bool) {
 	return f.realign2U(i, w0, old, tg, now, f.unitOf(now), f.unitOf(w0&tsMask))
 }
@@ -469,6 +475,9 @@ func (f *Filter) realign2U(i int, w0, old, tg, now uint64, nu, lu int64) (w1 uin
 		if pw, x, y := f.hotEntryFor(i, w0, old, tg, last, now); pw != 0 {
 			w1, over, idx, id = pw, false, x, y
 		}
+	}
+	if over {
+		n0 |= satBit
 	}
 	if !cpu.CAS2(&f.words[i], w0, old, n0, w1) {
 		if idx != 0 {

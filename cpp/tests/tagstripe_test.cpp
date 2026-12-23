@@ -303,6 +303,130 @@ TEST(TestCountThenMoveCountsOnce) {
   if (Result r = f.CountAt(k, c.horizon, t0); r.Count != 2 || r.Upper != 2) FATALF("K reads %+v after 2 touches", r);
 }
 
+// newSpillFilter is newMinuteFilter without hot entries: a count that
+// overflows its register spills (an older bucket takes the event) and sets
+// the saturated bit, rather than promoting the key.
+static std::unique_ptr<Filter> newSpillFilter(std::int64_t capacity) {
+  Config cfg;
+  cfg.Capacity = capacity;
+  cfg.Horizon = std::chrono::minutes(1);
+  cfg.Resolution = std::chrono::milliseconds(1);
+  cfg.Clock = [] { return u64{1}; };
+  cfg.Hot = -1;
+  auto f = std::make_unique<Filter>(cfg);
+  core(*f).ct = false;
+  core(*f).bg = false;
+  return f;
+}
+
+// TestOverflowThenMoveKeepsSaturated: K's 32nd event in one unit spills, and
+// right after the count an insert of N moves K to its other line and takes
+// its slot (as TestCountThenMoveCountsOnce). The saturated bit must go with
+// K's copy, so the count writes it in the same step as the register. Set
+// after the count, on the slot K was found in, it found N there and stored
+// nothing: K's copy had the spilled register without the bit, and a window
+// that misses the spill's bucket read Saturated false, Upper below the truth.
+static void overflowThenMoveKeepsSaturated() {
+  Hooks hooks;
+  auto fp = newSpillFilter(1000);
+  Filter& f = *fp;
+  Core& c = core(f);
+  const u64 p = 7, t0 = 61'000;  // mid-unit (units of 2,500 ticks): a 1-tick window reaches bucket 0 alone
+  u64 fk = twoLineFPs(c, p, 0x7100, 1)[0];
+  u64 a = c.alt(p, fk);
+  u64 fn = 0;
+  for (u64 cand : twoLineFPs(c, p, 0x7200, 64)) {
+    if (c.alt(p, cand) != a) {
+      fn = cand;
+      break;
+    }
+  }
+  u64 b = c.alt(p, fn);
+  u64 k = keyAt(c, p, fk, 0x5a5);
+  for (int n = 0; n < 31; n++) f.TouchAt(k, 0, t0);  // bucket 0 full, no overflow yet
+  const u64 ls[7] = {p, p, p, b, b, b, b};           // N's lines full, K's other line empty
+  for (int j = 0; j < 7; j++) {
+    u64 h = keyAt(c, ls[j], 0x7300 + static_cast<u64>(j), 0x100 + static_cast<u64>(j));
+    f.TouchAt(h, 0, t0);
+    f.TouchAt(h, 0, t0);
+  }
+  u64 n = keyAt(c, p, fn, 0x5a6);
+  auto ks = slotsOf(c, k);
+  if (ks.size() != 1 || ks[0] != static_cast<i64>(p * wordsPerLine) || f.Occupancy(t0) != 8)
+    FATALF("setup: K in %v, occupancy %d", ks, f.Occupancy(t0));
+  if (Result r = f.CountAt(k, 1, t0); r.Saturated || r.Upper < 31) FATALF("setup: K reads %+v after 31 touches", r);
+  i64 i = ks[0];
+  bool fired = false, moved = false;
+  testHookBumped = [&](i64 j) {
+    if (fired || j != i) return;
+    fired = true;
+    f.TouchAt(n, 0, t0);
+    auto sn = slotsOf(c, n), sk = slotsOf(c, k);
+    moved = sn.size() == 1 && sn[0] == i && sk.size() == 1 && static_cast<u64>(sk[0] / wordsPerLine) == a;
+  };
+  Result rt = f.TouchAt(k, 1, t0);  // the 32nd event: spills
+  testHookBumped = nullptr;
+  if (!fired || !moved) FATALF("N did not move K out of its slot after K's count");
+  if (!rt.Saturated) ERRORF("the overflowing touch answered %+v: not Saturated", rt);
+  auto sk = slotsOf(c, k);
+  if ((word(c, sk[0]) & satBit) == 0) ERRORF("K's copy (slot %d) has no saturated bit", sk[0]);
+  if ((word(c, i) & satBit) != 0) ERRORF("N's slot %d has the saturated bit", i);
+  if (Result r = f.CountAt(k, 1, t0); !r.Saturated && r.Upper < 32)
+    ERRORF("K reads %+v over 1 tick after 32 events in it: Saturated false, Upper below the truth", r);
+}
+
+TEST(TestOverflowThenMoveKeepsSaturated) { realignModes(overflowThenMoveKeepsSaturated); }
+
+// TestOverflowThenEvictionKeepsSaturated: as
+// TestOverflowThenMoveKeepsSaturated, but right after K's overflowing count
+// an insert of K2, of another tag, evicts K (the lightest of the 8 slots) to
+// the stash and takes its slot (as TestCountThenEvictionCountsOnce). The
+// stash's copy must have the bit: K's count from the stash, and, after K's
+// touch a unit later restores it (an unspilled count, which keeps a bit only
+// from the copy), a count over a window that reaches K's two units but not
+// the unit the spill went to.
+static void overflowThenEvictionKeepsSaturated() {
+  Hooks hooks;
+  auto fp = newSpillFilter(4);
+  Filter& f = *fp;
+  Core& c = core(f);
+  if (c.lines != 2) FATALF("lines %d, want 2", c.lines);
+  const u64 t0 = 61'000;  // mid-unit 24 (units of 2,500 ticks)
+  const u64 t1 = 64'000;  // unit 25: K's unit-24 bucket moves whole to bucket 1, the spill to bucket 2
+  auto fps = twoLineFPs(c, 0, 0x1100, 9);
+  for (int j = 0; j < 7; j++) {
+    u64 h = keyAt(c, static_cast<u64>(j % 2), fps[static_cast<std::size_t>(j)], 0x100 + static_cast<u64>(j));
+    for (int n = 0; n < 40; n++) f.TouchAt(h, 0, t0);  // heavier than K
+  }
+  u64 k = keyAt(c, 1, fps[7], 0x5a5), k2 = keyAt(c, 0, fps[8], 0x5a6);
+  for (int n = 0; n < 31; n++) f.TouchAt(k, 0, t0);  // bucket 0 full, no overflow yet
+  auto ks = slotsOf(c, k);
+  if (ks.size() != 1 || f.Occupancy(t0) != 8) FATALF("setup: K in %v, occupancy %d", ks, f.Occupancy(t0));
+  i64 i = ks[0];
+  bool fired = false, taken = false;
+  testHookBumped = [&](i64 j) {
+    if (fired || j != i) return;
+    fired = true;
+    f.TouchAt(k2, 0, t0);
+    auto sl = slotsOf(c, k2);
+    taken = sl.size() == 1 && sl[0] == i && slotsOf(c, k).empty();
+  };
+  f.TouchAt(k, 1, t0);  // the 32nd event: spills
+  testHookBumped = nullptr;
+  if (!fired || !taken) FATALF("K2 did not evict K and take its slot after K's count");
+  if (Result r = f.CountAt(k, 1, t0); !r.Saturated && r.Upper < 32)
+    ERRORF("from the stash, K reads %+v over 1 tick after 32 events in it", r);
+  f.TouchAt(k, 0, t1);  // restores K
+  auto sk = slotsOf(c, k);
+  if (sk.size() != 1) FATALF("K in %v after its restoring touch", sk);
+  if ((word(c, sk[0]) & satBit) == 0) ERRORF("K, restored to slot %d, has no saturated bit", sk[0]);
+  if (Result r = f.CountAt(k, t1 - 60'500, t1);
+      !r.Saturated && r.Upper < 33)  // [60500, 64000]: K's units 24 and 25, not 23
+    ERRORF("restored, K reads %+v after 33 events in the window", r);
+}
+
+TEST(TestOverflowThenEvictionKeepsSaturated) { realignModes(overflowThenEvictionKeepsSaturated); }
+
 // TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count lands in
 // K2's register; then, before K's touch reads word0 again, a touch of K2 10
 // units on holds the slot (realign) for 20 ms. The touch must wait out the

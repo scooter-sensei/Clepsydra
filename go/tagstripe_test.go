@@ -237,6 +237,160 @@ func TestCountThenMoveCountsOnce(t *testing.T) {
 	}
 }
 
+// newSpillFilter is newMinuteFilter without hot entries: a count that
+// overflows its register spills (an older bucket takes the event) and sets
+// the saturated bit, rather than promoting the key.
+func newSpillFilter(t *testing.T, capacity int) *Filter {
+	t.Helper()
+	f, err := New(Config{Capacity: capacity, Horizon: time.Minute, Resolution: time.Millisecond,
+		Clock: func() uint64 { return 1 }, Hot: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ct, f.bg = false, false
+	return f
+}
+
+// TestOverflowThenMoveKeepsSaturated: K's 32nd event in one unit spills, and
+// right after the count an insert of N moves K to its other line and takes
+// its slot (as TestCountThenMoveCountsOnce). The saturated bit must go with
+// K's copy, so the count writes it in the same step as the register. Set
+// after the count, on the slot K was found in, it found N there and stored
+// nothing: K's copy had the spilled register without the bit, and a window
+// that misses the spill's bucket read Saturated false, Upper below the truth.
+func TestOverflowThenMoveKeepsSaturated(t *testing.T) {
+	realignModes(t, overflowThenMoveKeepsSaturated)
+}
+
+func overflowThenMoveKeepsSaturated(t *testing.T) {
+	f := newSpillFilter(t, 1000)
+	const p, t0 = 7, 61_000 // mid-unit (units of 2,500 ticks): a 1-tick window reaches bucket 0 alone
+	fk := twoLineFPs(f, p, 0x7100, 1)[0]
+	a := f.alt(p, fk)
+	var fn uint64
+	for _, c := range twoLineFPs(f, p, 0x7200, 64) {
+		if b := f.alt(p, c); b != a {
+			fn = c
+			break
+		}
+	}
+	b := f.alt(p, fn)
+	k := keyAt(f, p, fk, 0x5a5)
+	for range 31 {
+		f.TouchAt(k, 0, t0) // bucket 0 full, no overflow yet
+	}
+	for j, l := range []uint64{p, p, p, b, b, b, b} { // N's lines full, K's other line empty
+		h := keyAt(f, l, 0x7300+uint64(j), 0x100+uint64(j))
+		f.TouchAt(h, 0, t0)
+		f.TouchAt(h, 0, t0)
+	}
+	n := keyAt(f, p, fn, 0x5a6)
+	ks := slotsOf(f, k)
+	if len(ks) != 1 || ks[0] != int(p*wordsPerLine) || f.Occupancy(t0) != 8 {
+		t.Fatalf("setup: K in %v, occupancy %d", ks, f.Occupancy(t0))
+	}
+	if r := f.CountAt(k, 1, t0); r.Saturated || r.Upper < 31 {
+		t.Fatalf("setup: K reads %+v after 31 touches", r)
+	}
+	i := ks[0]
+	fired, moved := false, false
+	testHookBumped = func(j int) {
+		if fired || j != i {
+			return
+		}
+		fired = true
+		f.TouchAt(n, 0, t0)
+		sn, sk := slotsOf(f, n), slotsOf(f, k)
+		moved = len(sn) == 1 && sn[0] == i && len(sk) == 1 && uint64(sk[0]/wordsPerLine) == a
+	}
+	defer func() { testHookBumped = nil }()
+	rt := f.TouchAt(k, 1, t0) // the 32nd event: spills
+	testHookBumped = nil
+	if !fired || !moved {
+		t.Fatal("N did not move K out of its slot after K's count")
+	}
+	if !rt.Saturated {
+		t.Errorf("the overflowing touch answered %+v: not Saturated", rt)
+	}
+	sk := slotsOf(f, k)
+	if atomic.LoadUint64(&f.words[sk[0]])&satBit == 0 {
+		t.Errorf("K's copy (slot %d) has no saturated bit", sk[0])
+	}
+	if atomic.LoadUint64(&f.words[i])&satBit != 0 {
+		t.Errorf("N's slot %d has the saturated bit", i)
+	}
+	if r := f.CountAt(k, 1, t0); !r.Saturated && r.Upper < 32 {
+		t.Errorf("K reads %+v over 1 tick after 32 events in it: Saturated false, Upper below the truth", r)
+	}
+}
+
+// TestOverflowThenEvictionKeepsSaturated: as
+// TestOverflowThenMoveKeepsSaturated, but right after K's overflowing count
+// an insert of K2, of another tag, evicts K (the lightest of the 8 slots) to
+// the stash and takes its slot (as TestCountThenEvictionCountsOnce). The
+// stash's copy must have the bit: K's count from the stash, and, after K's
+// touch a unit later restores it (an unspilled count, which keeps a bit only
+// from the copy), a count over a window that reaches K's two units but not
+// the unit the spill went to.
+func TestOverflowThenEvictionKeepsSaturated(t *testing.T) {
+	realignModes(t, overflowThenEvictionKeepsSaturated)
+}
+
+func overflowThenEvictionKeepsSaturated(t *testing.T) {
+	f := newSpillFilter(t, 4)
+	if f.lines != 2 {
+		t.Fatalf("lines %d, want 2", f.lines)
+	}
+	const t0 = 61_000 // mid-unit 24 (units of 2,500 ticks)
+	const t1 = 64_000 // unit 25: K's unit-24 bucket moves whole to bucket 1, the spill to bucket 2
+	fps := twoLineFPs(f, 0, 0x1100, 9)
+	for j := range 7 {
+		h := keyAt(f, uint64(j%2), fps[j], 0x100+uint64(j))
+		for range 40 {
+			f.TouchAt(h, 0, t0) // heavier than K
+		}
+	}
+	k, k2 := keyAt(f, 1, fps[7], 0x5a5), keyAt(f, 0, fps[8], 0x5a6)
+	for range 31 {
+		f.TouchAt(k, 0, t0) // bucket 0 full, no overflow yet
+	}
+	ks := slotsOf(f, k)
+	if len(ks) != 1 || f.Occupancy(t0) != 8 {
+		t.Fatalf("setup: K in %v, occupancy %d", ks, f.Occupancy(t0))
+	}
+	i := ks[0]
+	fired, taken := false, false
+	testHookBumped = func(j int) {
+		if fired || j != i {
+			return
+		}
+		fired = true
+		f.TouchAt(k2, 0, t0)
+		sl := slotsOf(f, k2)
+		taken = len(sl) == 1 && sl[0] == i && len(slotsOf(f, k)) == 0
+	}
+	defer func() { testHookBumped = nil }()
+	f.TouchAt(k, 1, t0) // the 32nd event: spills
+	testHookBumped = nil
+	if !fired || !taken {
+		t.Fatal("K2 did not evict K and take its slot after K's count")
+	}
+	if r := f.CountAt(k, 1, t0); !r.Saturated && r.Upper < 32 {
+		t.Errorf("from the stash, K reads %+v over 1 tick after 32 events in it", r)
+	}
+	f.TouchAt(k, 0, t1) // restores K
+	sk := slotsOf(f, k)
+	if len(sk) != 1 {
+		t.Fatalf("K in %v after its restoring touch", sk)
+	}
+	if atomic.LoadUint64(&f.words[sk[0]])&satBit == 0 {
+		t.Errorf("K, restored to slot %d, has no saturated bit", sk[0])
+	}
+	if r := f.CountAt(k, t1-60_500, t1); !r.Saturated && r.Upper < 33 { // [60500, 64000]: K's units 24 and 25, not 23
+		t.Errorf("restored, K reads %+v after 33 events in the window", r)
+	}
+}
+
 // TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count lands in
 // K2's register, as in TestCountAcrossSameTagHandOver; then, before K's
 // touch reads word0 again, a touch of K2 10 units on holds the slot

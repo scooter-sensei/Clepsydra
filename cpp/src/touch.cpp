@@ -226,9 +226,9 @@ Result Core::touch(u64 h, u64 window, u64 now, bool wantCount, i64 i0) {
       if (nu > lu && testHookStamped) testHookStamped();
       ok = bump(i, fpd, tg, now, nu, last, lu, stale, w1, ref, over);
     }
-    if (!ok) continue;  // handed to another key, or moved on, meanwhile; look again
-    bool sat = (w0 & satBit) != 0;
-    if (over != sat) sat = markSat(i, fpd, over);
+    if (!ok) continue;                      // handed to another key, or moved on, meanwhile; look again
+    bool sat = over || (w0 & satBit) != 0;  // an overflowing count wrote the bit with its register
+    if (!over && sat) sat = clearSat(i, fpd);
     Result r;
     if (wantCount) r = estimateAt(h, w1, std::max(now, ref), now, window, sat);
     r.Seen = !stale && age(now, last) <= window;
@@ -276,7 +276,9 @@ bool Core::stamp(i64 i, u64 w0, u64 p, u64 tg, u64 now) {
 
 // realign is touch's count of a touch at now in a later unit than slot i's
 // last touch and register, or past the horizon of a hot key's slot. With
-// CMPXCHG16B both words move by one CAS (realign2U); elsewhere under a hold.
+// CMPXCHG16B both words move by one CAS (realign2U); elsewhere under a hold,
+// where a count that overflows sets the saturated bit (by an OR) before word1
+// is published.
 bool Core::realign(u64 h, i64 i, u64 w0, u64 old, u64 tg, u64 now, i64 nu, i64 lu, u64& w1, bool& over) {
   (void)h;
   checkTick(now);
@@ -303,13 +305,15 @@ bool Core::realign(u64 h, i64 i, u64 w0, u64 old, u64 tg, u64 now, i64 nu, i64 l
       over = false;
     }
   }
+  if (over) w[0].fetch_or(satBit);
   w[1].store(w1);
   if (isHot(old)) slotDrop(slotID(static_cast<u64>(i / wordsPerLine), w0, old), old);  // a stale hot key's reset
   return true;
 }
 
 // realign2U is realign by one 16-byte CAS of both words from w0, old (claims
-// A33), with now's unit nu and the last touch's, lu.
+// A33), with now's unit nu and the last touch's, lu. A count that overflows
+// writes the saturated bit in the same CAS.
 bool Core::realign2U(i64 i, u64 w0, u64 old, u64 tg, u64 now, i64 nu, i64 lu, u64& w1, bool& over) {
   u64 last = w0 & tsMask;
   u64 n0 = (w0 & ~tsMask) | now;
@@ -324,6 +328,7 @@ bool Core::realign2U(i64 i, u64 w0, u64 old, u64 tg, u64 now, i64 nu, i64 lu, u6
       id = y;
     }
   }
+  if (over) n0 |= satBit;
   if (!cpu::CAS2(&words[static_cast<std::size_t>(i)], w0, old, n0, w1)) {
     if (idx != 0) hotClose(idx, id);  // never published
     w1 = 0;

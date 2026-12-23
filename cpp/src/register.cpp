@@ -94,6 +94,11 @@ std::pair<u64, bool> Core::nextRegU(u64 old, u64 tg, u64 last, u64 now, i64 last
 // bump counts one event at now in the register of the slot at word index i,
 // which must still hold the caller's key (fpd, tg). It reports false if the
 // slot has been handed to another key since the caller found it (claims A29).
+// A count that overflows while the slot has no saturated bit writes the bit
+// in its own step, from both words read: one 16-byte CAS, or a hold of word1
+// (swapHeld), or, when the register can't count it, a CAS of word0 alone. A
+// move or an eviction takes a slot only by CASes from the two words it
+// copied, so no copy holds the spilled register without the bit (go/register.go).
 bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool reset, u64& w1, u64& ref,
                 bool& overflow) {
   AU64& a0 = words[static_cast<std::size_t>(i)];
@@ -148,6 +153,25 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool 
       }
     }
     if (testHookBumping) testHookBumping(i);
+    if (over && (w0 & satBit) == 0) {
+      u64 n0 = w0 | satBit;
+      bool swapped = false;
+      if (nw == old) {  // nothing counts in word1: the bit alone
+        swapped = cas(a0, w0, n0);
+      } else if (cpu::HasCAS2) {
+        swapped = cpu::CAS2(&a0, w0, old, n0, nw);
+      } else {
+        swapped = swapHeld(i, w0, old, n0, nw, tg);
+      }
+      if (!swapped) {
+        reset = false;  // a concurrent touch already reset it; merge
+        continue;
+      }
+      if (nw != old && testHookBumped) testHookBumped(i);
+      w1 = nw;
+      overflow = true;
+      return true;
+    }
     if (nw == old) {
       w1 = nw;
       overflow = over;
@@ -166,6 +190,30 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool 
     }
     reset = false;  // a concurrent touch already reset it; merge
   }
+}
+
+// swapHeld replaces slot i's words w0, old (a register of tag tg) by n0, nw if
+// it still holds them, without a 16-byte CAS: word1 goes busy by a CAS from
+// old, counted as a move of tg's stripe, then word0 is compared and replaced,
+// then nw is published. A swap that fails on word0 (another key of tag tg
+// with old bit for bit, a touch's CAS of the last touch, clearSat) puts old
+// back and is looked at again by the caller.
+bool Core::swapHeld(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg) {
+  AU64* p = &words[static_cast<std::size_t>(i)];
+  MoveCount& m = moveOf(tg);
+  m.begun.fetch_add(1);
+  if (!cas(p[1], old, busy)) {
+    m.done.fetch_add(1);
+    return false;
+  }
+  if (!cas(p[0], w0, n0)) {
+    p[1].store(old);
+    m.done.fetch_add(1);
+    return false;
+  }
+  p[1].store(nw);
+  m.done.fetch_add(1);
+  return true;
 }
 
 // unpoint replaces slot i's word1, old, a hot pointer whose entry is gone, by

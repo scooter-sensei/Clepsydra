@@ -548,7 +548,7 @@ struct Core {
   // ---- slots.go ----
   MoveCount& moveOf(u64 tg) { return moves[tg & ((u64{1} << claimStripeBits) - 1)]; }
   bool slotWords(i64 i, u64 fpd, u64 tg, u64& w0, u64& w1) const;
-  bool markSat(i64 i, u64 fpd, bool on);
+  bool clearSat(i64 i, u64 fpd);
   i64 locate(u64 h, u64 fp, u64 tg) const;
   std::pair<i64, u64> locateAt(u64 h, u64 fp, u64 tg) const;
   std::pair<i64, u64> locateBoth(u64 h, u64 fp, u64 tg) const;
@@ -564,6 +564,7 @@ struct Core {
   std::pair<u64, bool> nextRegU(u64 old, u64 tg, u64 last, u64 now, i64 lastU, i64 nowU, bool reset) const;
   // bump: ok is false if the slot was handed to another key meanwhile.
   bool bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool reset, u64& w1, u64& ref, bool& overflow);
+  bool swapHeld(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg);
   bool unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64& w1, u64& ref);
   bool strayed(i64 i, u64 tg) const;
   u64 mass(u64 id, u64 w1, u64 last, u64 now) const;

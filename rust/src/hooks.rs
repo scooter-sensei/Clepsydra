@@ -115,6 +115,9 @@ pub(crate) static GHOST_READ: Hook = Hook::new();
 pub(crate) static GHOST_READING: Hook = Hook::new();
 pub(crate) static GHOST_ADDING: Hook = Hook::new();
 pub(crate) static GHOST_FLOOR: Hook = Hook::new();
+/// GHOST_SCANNING runs after scan_estimate loads the epoch, before the scan
+/// (TestGhostScanAcrossEpoch).
+pub(crate) static GHOST_SCANNING: Hook = Hook::new();
 
 /// testNoOneStep turns the one-step repeat off (tests: the twin in
 /// TestOneStepMatchesTouch).

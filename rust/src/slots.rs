@@ -257,7 +257,8 @@ impl Core {
             return (w0, w1, false);
         }
         let a = ld(&w[0]);
-        if a != w0 && self.unit_of(a & TS_MASK) != self.unit_of(w0 & TS_MASK) {
+        // another key of the same tag, or a realign, between the loads
+        if a != w0 && ((a >> 47) != fpd || self.unit_of(a & TS_MASK) != self.unit_of(w0 & TS_MASK)) {
             return (w0, w1, false);
         }
         (w0, w1, true)
@@ -302,8 +303,8 @@ impl Core {
             if a == w0 {
                 return (w0, w1, true);
             }
-            if self.unit_of(a & TS_MASK) != self.unit_of(w0 & TS_MASK) {
-                return (w0, w1, false); // a realign between the loads, as in slot_words_plain
+            if (a >> 47) != fpd || self.unit_of(a & TS_MASK) != self.unit_of(w0 & TS_MASK) {
+                return (w0, w1, false); // another key, or a realign, between the loads, as in slot_words_plain
             }
             if tr == 3 {
                 return (w0, w1, true); // the attempts are spent: slot_words_plain's pair, the first word0 with its word1

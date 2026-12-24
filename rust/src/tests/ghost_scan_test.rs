@@ -1,6 +1,9 @@
 //! ghost_scan_test.go and ghscan_test.go (lab/tp-2026-12, S3): the overflow
 //! table's vector match (cpu::gh_scan) and the read built on it.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
 
 use super::check::*;
@@ -10,6 +13,7 @@ use crate::Filter;
 use crate::cpu;
 use crate::filter::Config;
 use crate::ghost::*;
+use crate::hooks;
 use crate::slots::{AlignedWords, ld, st};
 
 /// scanWant: whether any entry of the bucket w (8 words) holds fingerprint
@@ -248,4 +252,46 @@ fn TestGhostTableScan() {
 fn gov_hex(v: &[u64]) -> String {
     let s: Vec<String> = v.iter().map(|x| format!("{x:#x}")).collect();
     format!("[{}]", s.join(" "))
+}
+
+/// The epoch moves two slices on, and a live floor is raised to the new
+/// slice, between the scan's loads of the epoch and of the words. Decoded
+/// against the first epoch the new floor reads four slices old, dead; the
+/// read must look again, since the floor counts 5 throughout.
+#[test]
+fn TestGhostScanAcrossEpoch() {
+    let t = T::new("TestGhostScanAcrossEpoch");
+    if !cpu::HAS_GH_SCAN {
+        skip!(t, "no vector scan on this architecture");
+    }
+    const HORIZON: u64 = 10_000; // slices of 5,000 ticks
+    const NOW: u64 = 20_100; // slice 4
+    for choices in [1i64, 2] {
+        let mut g = Ghost::new(4 * 64, HORIZON, choices, 3);
+        g.scan = true;
+        let g = Arc::new(g);
+        let (bases, _, fp) = g.slot(1);
+        g.add(2, 1, 10_500, false, 10_500); // slice 2
+        g.raise_floor(bases[0], fp, 5, 2, 10_500);
+        let (r, ok) = g.estimate(1, HORIZON, NOW);
+        if !ok || r.upper != 5 {
+            fatalf!(t, "choices {choices}: the floor reads {} before the epoch moves, want Upper 5", show(&r));
+        }
+        let ran = Arc::new(AtomicBool::new(false));
+        let h = set_hook(&hooks::GHOST_SCANNING, {
+            let (g, ran) = (g.clone(), ran.clone());
+            move |()| {
+                hooks::GHOST_SCANNING.clear();
+                ran.store(true, SeqCst);
+                g.add(3, 1, NOW - 50, false, NOW - 50);
+                g.raise_floor(bases[0], fp, 5, 4, NOW - 50);
+            }
+        });
+        let (r, ok) = g.estimate(1, HORIZON, NOW);
+        drop(h);
+        let ran = ran.load(SeqCst);
+        if !ran || !ok || r.upper != 5 {
+            errorf!(t, "choices {choices}: the floor reads {} across the epoch's move (hook ran: {ran}), want Upper 5", show(&r));
+        }
+    }
 }

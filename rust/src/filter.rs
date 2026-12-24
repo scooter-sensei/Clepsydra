@@ -58,7 +58,12 @@ pub const MAX_TICK: u64 = TS_MASK;
 /// there.
 pub(crate) const RACE_BUILD: bool = cfg!(clepsydra_tsan);
 
-pub(crate) const ERR_TICK: &str = "temporalfilter: tick past MaxTick (2^46-1): see Config.Resolution";
+pub(crate) const ERR_TICK: &str = if crate::drip::TS_BITS == 46 {
+    "temporalfilter: tick past MaxTick (2^46-1): see Config.Resolution"
+} else {
+    "temporalfilter: tick past MaxTick (2^34-1): see Config.Resolution"
+};
+const _: () = assert!(crate::drip::TS_BITS == 46 || crate::drip::TS_BITS == 34);
 
 /// The most lines a table can have: its bytes (64 a line) fit an allocation.
 const MAX_LINES: u64 = isize::MAX as u64 / (WORDS_PER_LINE * 8);

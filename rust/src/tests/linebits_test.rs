@@ -417,3 +417,25 @@ fn TestLineBitsRefusedRestore() {
     src.close();
     f.close();
 }
+
+/// Of the quarters with a 32-bit stamp, the one nearest to a tick's, on both
+/// sides of each multiple of 2^32.
+#[test]
+fn TestQuarterNear() {
+    let t = T::new("TestQuarterNear");
+    let f = new_minute(&t, 1000, Duration::ZERO);
+    let per = f.line_end(0); // ticks in a quarter
+    for qt in [0u64, 1, (1 << 31) - 1, 1 << 31, (1 << 32) - 1, 1 << 32, (1 << 32) + 1, (3 << 32) - 1, 3 << 32, (3 << 32) + 5] {
+        for d in [0i64, 1, 2, 1000, (1 << 31) - 1] {
+            for q in [qt as i64 + d, qt as i64 - d] {
+                if q < 0 {
+                    continue;
+                }
+                let got = f.quarter_near(q as u64 & ((1 << 32) - 1), qt * per);
+                if got != q as u64 {
+                    errorf!(t, "at quarter {qt}, stamp of quarter {q} read as {got}");
+                }
+            }
+        }
+    }
+}

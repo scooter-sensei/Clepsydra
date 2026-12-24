@@ -155,6 +155,7 @@ impl Ghost {
             if ep == 0 || now > self.until.load(SeqCst) {
                 return (Result::default(), false);
             }
+            hooks::GHOST_SCANNING.run(());
             let (hit, wa, wb) = crate::cpu::gh_scan(self.bucket(bases[0]), self.bucket(bases[1]), fp * GH_LANES);
             if hit {
                 return self.loop_estimate(bases, nb, fp, window, now);

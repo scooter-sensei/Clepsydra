@@ -627,3 +627,36 @@ fn gov_hex(v: &[u64]) -> String {
     let s: Vec<String> = v.iter().map(|x| format!("{x:#x}")).collect();
     format!("[{}]", s.join(" "))
 }
+
+/// word0 changes within its unit on the first three attempts, and on the last
+/// another key of the same tag takes the slot, in the same unit, between the
+/// loads of word0 and word1. The attempts are spent, but the pair (the old
+/// key's word0, the new key's register) must be refused.
+#[test]
+fn TestSlotWordsSnapHandOver() {
+    let t = T::new("TestSlotWordsSnapHandOver");
+    let f = Arc::new(new_test(1000, MINUTE));
+    const FPD: u64 = 0x1234 << 1;
+    const TG: u64 = 0x5a5;
+    let last = 100 * f.unit + 1;
+    st(f.w(0), (FPD << 47) | last);
+    st(f.w(1), (TG << TAG_SHIFT) | 1);
+    let n = Arc::new(AtomicI32::new(0));
+    let h = set_hook(&hooks::SLOT_WORDS, {
+        let (f, n) = (f.clone(), n.clone());
+        move |_| {
+            if n.fetch_add(1, SeqCst) < 3 {
+                f.w(0).fetch_add(1, SeqCst);
+                return;
+            }
+            st(f.w(0), (0x4321 << 48) | last);
+            st(f.w(1), (TG << TAG_SHIFT) | 9);
+        }
+    });
+    let (w0, w1, ok) = f.slot_words(0, FPD, TG);
+    drop(h);
+    let n = n.load(SeqCst);
+    if ok || n != 4 {
+        errorf!(t, "after {n} attempts slot_words returns {w0:x}, {w1:x} as the key's");
+    }
+}

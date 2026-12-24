@@ -386,10 +386,9 @@ func (f *Filter) Now() uint64 { return f.clock() }
 // MaxTick is the latest tick a filter can record: a slot keeps its last
 // touch in 46 bits, and a later tick would run into the slot's flag and
 // fingerprint bits (its key would read unseen from then on). New rejects a
-// Clock already past it, and a first touch (an insert), a touch that
-// realigns its register (8 or more units after the last) and
-// ContinuousDecay panic past it. A hit or a count doesn't check, to keep
-// those paths as they are: a clock that passes MaxTick after its keys were
+// Clock already past it, and a first touch (an insert), a touch that starts
+// a unit and ContinuousDecay panic past it. Another hit or a count doesn't
+// check, to keep those paths as they are: a clock that passes MaxTick after its keys were
 // inserted gets wrong answers for them until the next insert panics.
 const MaxTick = tsMask
 

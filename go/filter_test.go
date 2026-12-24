@@ -488,6 +488,13 @@ func TestTickRange(t *testing.T) {
 	if r := f.CountAt(h, f.horizon, MaxTick); !r.Seen || r.Count != 2 {
 		t.Errorf("touches at MaxTick-10 units and MaxTick (after a recovered panic) read %+v", r)
 	}
+	f = newTest(t, 1000, time.Minute)
+	for range 60 { // hot: its later units move word0 alone
+		f.TouchAt(h, w, MaxTick-10*f.unit)
+	}
+	if !panics(func() { f.TouchAt(h, w, MaxTick+1) }) {
+		t.Error("a hot key's touch past MaxTick in a later unit did not panic")
+	}
 	for _, now := range []uint64{MaxTick, MaxTick + 1} {
 		f := newTest(t, 1000, time.Minute)
 		f.clock = func() uint64 { return now }

@@ -339,6 +339,13 @@ func fuzzCase(seed uint64) (res fuzzResult) {
 		}
 		return true
 	}
+	seen := func(op string, h, window, now uint64, got bool) bool { // before the touch goes into tr
+		if bad := tr.missed(f, op, h, window, now, got); bad != "" {
+			res.fail = fmt.Sprintf("op %d %s; %s", res.ops, bad, desc())
+			return false
+		}
+		return true
+	}
 	// TF_FUZZ_TRACE=<key in hex> prints every operation on that key with
 	// where its history is afterwards (for replaying a failing case).
 	traceKey, _ := strconv.ParseUint(os.Getenv("TF_FUZZ_TRACE"), 16, 64)
@@ -392,10 +399,16 @@ func fuzzCase(seed uint64) (res fuzzResult) {
 			res.ops += uint64(n - 1)
 		case op < 50:
 			s := f.CheckAndTouchAt(h, window, now)
+			if !seen("CheckAndTouch", h, window, now, s) {
+				return res
+			}
 			tr.add(h, now)
 			trace("CheckAndTouch", h, now, s)
 		case op < 55:
 			s, c := f.TouchAndCountAt(h, window, now)
+			if !seen("TouchAndCount", h, window, now, s) {
+				return res
+			}
 			tr.add(h, now)
 			trace("TouchAndCount", h, now, [2]any{s, c})
 		case op < 85:
@@ -406,6 +419,9 @@ func fuzzCase(seed uint64) (res fuzzResult) {
 			}
 		case op < 90:
 			c, v := f.ContainsAt(h, window, now), f.VelocityCountAt(h, window, now)
+			if !seen("Contains", h, window, now, c) || !seen("VelocityCount", h, window, now, v > 0) {
+				return res
+			}
 			trace("Contains+VelocityCount", h, now, [2]any{c, v})
 			res.ops++
 		case op < 97:
@@ -421,7 +437,10 @@ func fuzzCase(seed uint64) (res fuzzResult) {
 			} else {
 				f.TouchAndCountBatch(hs, window, now, out, cnt)
 			}
-			for _, x := range hs {
+			for i, x := range hs { // in order: a repeat has the batch's earlier touch
+				if !seen("batch", x, window, now, out[i]) {
+					return res
+				}
 				tr.add(x, now)
 				trace("batch", x, now, "")
 			}
@@ -452,6 +471,21 @@ func fuzzCase(seed uint64) (res fuzzResult) {
 		res.fail = fmt.Sprintf("occupancy %d > %d slots; %s", occ, f.Slots(), desc())
 	}
 	return res
+}
+
+// missed says what is wrong with an answer got to "has h an event in the
+// window?" ("" if nothing): false, with an event in tr that no call at the
+// newest clock could have expired. Upper's two excuses hold here too.
+func (tr *fuzzTruth) missed(f *Filter, op string, h, window, now uint64, got bool) string {
+	n := 0
+	if !got {
+		n = tr.count(h, window, now)
+	}
+	if n == 0 || f.floorLive(h, window, now) || f.skW == 0 && f.lostRecently(now) {
+		return ""
+	}
+	return fmt.Sprintf("%s: not Seen with %d events; key %x window %d now %d newest %d; events %v; %s",
+		op, n, h, window, now, tr.newest, tail(tr.ev[h], 12), f.whereIs(h, now))
 }
 
 func tail(l []uint64, n int) []uint64 { return l[max(0, len(l)-n):] }

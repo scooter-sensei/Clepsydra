@@ -548,6 +548,14 @@ FuzzResult fuzzCase(std::uint64_t seed) {
     }
     return true;
   };
+  auto seen = [&](const char* op, u64 h, u64 window, u64 now, bool got) {  // before the touch goes into tr
+    std::int64_t n = got ? 0 : tr.count(h, window, now);
+    if (n == 0 || helpers::floorLive(c, h, window, now) || (c.skW == 0 && c.lostRecently(now))) return true;
+    res.fail = std::string("op ") + std::to_string(res.ops) + " " + op + ": not Seen with " + std::to_string(n) +
+               " events; key " + helpers::hex(h) + " window " + std::to_string(window) + " now " + std::to_string(now) +
+               " newest " + std::to_string(tr.newest) + "; " + helpers::whereIs(c, h, now);
+    return false;
+  };
   for (; res.ops < ops; res.ops++) {
     if (phaseLeft == 0) {  // the pool of live keys cycles across the table's capacity
       double pf = pools[rng.IntN(6)];
@@ -583,16 +591,16 @@ FuzzResult fuzzCase(std::uint64_t seed) {
       }
       res.ops += static_cast<std::uint64_t>(n - 1);
     } else if (op < 50) {
-      f.CheckAndTouchAt(h, window, now);
+      if (!seen("CheckAndTouch", h, window, now, f.CheckAndTouchAt(h, window, now))) return res;
       tr.add(h, now);
     } else if (op < 55) {
-      f.TouchAndCountAt(h, window, now);
+      if (!seen("TouchAndCount", h, window, now, f.TouchAndCountAt(h, window, now).first)) return res;
       tr.add(h, now);
     } else if (op < 85) {
       if (!checkR("Count", h, window, now, f.CountAt(h, window, now))) return res;
     } else if (op < 90) {
-      std::ignore = f.ContainsAt(h, window, now);
-      std::ignore = f.VelocityCountAt(h, window, now);
+      if (!seen("Contains", h, window, now, f.ContainsAt(h, window, now))) return res;
+      if (!seen("VelocityCount", h, window, now, f.VelocityCountAt(h, window, now) > 0)) return res;
       res.ops++;
     } else if (op < 97) {
       for (auto& x : hs) {
@@ -607,7 +615,10 @@ FuzzResult fuzzCase(std::uint64_t seed) {
       } else {
         f.TouchAndCountBatch(hs, window, now, out, cnt);
       }
-      for (u64 x : hs) tr.add(x, now);
+      for (std::size_t k = 0; k < std::size(hs); k++) {  // in order: a repeat has the batch's earlier touch
+        if (!seen("batch", hs[k], window, now, out[k])) return res;
+        tr.add(hs[k], now);
+      }
       f.VelocityCountBatch(hs, window, now, cnt);
       res.ops++;  // two calls (of 16 keys each)
     } else {
@@ -744,6 +755,15 @@ FuzzResult cfuzzWorker(Filter& f, u64 g, u64 seed, std::uint64_t ops, std::int64
     }
     return true;
   };
+  auto seen = [&](const char* op, u64 h, u64 window, u64 now, bool got) {  // before the touch goes into tr
+    tr.newest = std::max(tr.newest, newest.load());
+    std::int64_t n = got ? 0 : tr.count(h, window, now);
+    if (n == 0 || helpers::floorLive(c, h, window, now) || (c.skW == 0 && c.lostRecently(now))) return true;
+    res.fail = "thread " + std::to_string(g) + " op " + std::to_string(res.ops) + " " + op + ": not Seen with " +
+               std::to_string(n) + " events; key " + helpers::hex(h) + " window " + std::to_string(window) + " now " +
+               std::to_string(now) + " newest " + std::to_string(tr.newest) + "; " + helpers::whereIs(c, h, now);
+    return false;
+  };
   for (; res.ops < ops; res.ops++) {
     if (phaseLeft == 0) {
       double pf = pools[rng.IntN(6)];
@@ -814,16 +834,16 @@ FuzzResult cfuzzWorker(Filter& f, u64 g, u64 seed, std::uint64_t ops, std::int64
       }
       res.ops += static_cast<std::uint64_t>(n - 1);
     } else if (op < 50) {
-      f.CheckAndTouchAt(h, window, now);
+      if (!seen("CheckAndTouch", h, window, now, f.CheckAndTouchAt(h, window, now))) return res;
       tr.add(h, now);
     } else if (op < 55) {
-      f.TouchAndCountAt(h, window, now);
+      if (!seen("TouchAndCount", h, window, now, f.TouchAndCountAt(h, window, now).first)) return res;
       tr.add(h, now);
     } else if (op < 85) {
       if (!checkR("Count", h, window, now, f.CountAt(h, window, now))) return res;
     } else if (op < 90) {
-      std::ignore = f.ContainsAt(h, window, now);
-      std::ignore = f.VelocityCountAt(h, window, now);
+      if (!seen("Contains", h, window, now, f.ContainsAt(h, window, now))) return res;
+      if (!seen("VelocityCount", h, window, now, f.VelocityCountAt(h, window, now) > 0)) return res;
       res.ops++;
     } else if (op < 97) {  // a batch of 16, drawn from 4 to 16 keys
       std::vector<u64> ks(static_cast<std::size_t>(4 + rng.IntN(13)));
@@ -840,7 +860,10 @@ FuzzResult cfuzzWorker(Filter& f, u64 g, u64 seed, std::uint64_t ops, std::int64
       } else {
         f.TouchAndCountBatch(hs, window, now, out, cnt);
       }
-      for (u64 x : hs) tr.add(x, now);
+      for (std::size_t k = 0; k < std::size(hs); k++) {  // in order: a repeat has the batch's earlier touch
+        if (!seen("batch", hs[k], window, now, out[k])) return res;
+        tr.add(hs[k], now);
+      }
       f.VelocityCountBatch(hs, window, now, cnt);
       res.ops++;
     } else {

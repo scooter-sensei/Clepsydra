@@ -62,7 +62,7 @@ const (
 	ghFPMask    = 1<<ghFPBits - 1
 	ghCntMax    = 1<<ghCntBits - 1 // 31 (exact entry count ceiling)
 	ghEntryMask = 1<<ghEntryBits - 1
-	ghDispShift = ghFPBits + ghCntBits + ghSlBits // 23
+	ghDispShift = ghFPBits + ghCntBits + ghSlBits // 23 (25 for 256 B)
 
 	// Bloom header layout in low 12 bits of word 0 (bits 0..11).
 	ghHdrMode      uint64 = 1 << 0
@@ -82,6 +82,11 @@ const (
 	ghShards = 64
 	// Kept for legacy callers that pass sub = ghSubMax.
 	ghSubMax = 3
+
+	certUnknown = 0 // fall back to ghost.estimate
+	certClean   = 1 // no own entry and no live floor/Bloom hit at install
+	certPal0    = 2 // no own entry; non-saturated summary sum in floorPal[0]
+	certPal1    = 3 // no own entry; non-saturated summary sum in floorPal[1]
 )
 
 type paddedVersion struct {
@@ -109,7 +114,9 @@ type ghost struct {
 	sub      int    // retained for Config/snapshot shape compatibility
 	sliceLen uint64
 	horizon  uint64
-	ct       bool // ConstantTime: always read both candidate buckets, no early exits
+	cert     []atomic.Uint64  // 2 bits per main-table slot, 32 slots per word
+	floorPal [2]atomic.Uint64 // write-once immutable non-zero summary sums (1..126)
+	ct       bool             // ConstantTime: always read both candidate buckets, no early exits
 	_        [63]byte
 
 	// Low-frequency metadata, isolated on its own cache line(s).
@@ -132,10 +139,19 @@ type ghost struct {
 }
 
 // newGhost sizes the table to bytes (rounded down to whole buckets).
-func newGhost(bytes, horizon uint64, choices, sub int) *ghost {
+// slots is the main table's slot count for the lazy 2-bit-per-slot cert side
+// table (0 leaves cert nil, always certUnknown).
+func newGhost(bytes, horizon uint64, choices, sub int, slots uint64) *ghost {
 	nb := max(1, bytes/(ghWords*8))
 	w := alignedWords(int(nb * ghWords))
 	prefault(w)
+	var cert []atomic.Uint64
+	if slots > 0 {
+		cert = make([]atomic.Uint64, (slots+31)/32)
+		for i := 0; i < len(cert); i += 4096 / 8 {
+			cert[i].Store(0)
+		}
+	}
 	g := &ghost{
 		words:    w,
 		nb:       nb,
@@ -143,9 +159,53 @@ func newGhost(bytes, horizon uint64, choices, sub int) *ghost {
 		sub:      max(1, min(sub, ghSubMax)),
 		sliceLen: (horizon + 1) / 2,
 		horizon:  horizon,
+		cert:     cert,
 	}
 	g.exactBuckets.Store(int64(nb))
 	return g
+}
+
+func (g *ghost) certAt(slot uint64) uint64 {
+	if g.cert == nil {
+		return certUnknown
+	}
+	return (g.cert[slot>>5].Load() >> ((slot & 31) << 1)) & 3
+}
+
+func (g *ghost) setCert(slot, val uint64) {
+	if g.cert == nil {
+		return
+	}
+	w := &g.cert[slot>>5]
+	sh := (slot & 31) << 1
+	mask := uint64(3) << sh
+	bits := (val & 3) << sh
+	for {
+		old := w.Load()
+		if old&mask == bits || w.CompareAndSwap(old, old&^mask|bits) {
+			return
+		}
+	}
+}
+
+// palCert returns certPal0 or certPal1 for a non-zero non-saturated summary
+// sum in [1..126], claiming a free immutable palette slot if needed, or
+// certUnknown if both slots already hold other sums.
+func (g *ghost) palCert(sum uint64) uint64 {
+	if sum == 0 || sum >= ghBloomCntMax {
+		return certUnknown
+	}
+	for i := range g.floorPal {
+		p := &g.floorPal[i]
+		v := p.Load()
+		if v == sum {
+			return certPal0 + uint64(i)
+		}
+		if v == 0 && (p.CompareAndSwap(0, sum) || p.Load() == sum) {
+			return certPal0 + uint64(i)
+		}
+	}
+	return certUnknown
 }
 
 func ghEntry(fp, cnt, sl, disp uint64) uint64 {
@@ -385,20 +445,56 @@ func (g *ghost) unlockPair(s0, s1 uint64, two bool) {
 	g.bMu[s0].Unlock()
 }
 
+// minLiveSlice is the oldest slice whose events can fall within window of now.
+func (g *ghost) minLiveSlice(window, now uint64) uint64 {
+	w := min(window, g.horizon)
+	if now <= w {
+		return 0
+	}
+	return (now - w) / g.sliceLen
+}
+
 // scanExact finds a live matching (disp, fp) entry, the first free/dead slot,
-// and the count of live entries in an exact bucket.
+// and the count of live entries in an exact bucket using a direct bit-stream
+// scan (no division or modulo per entry).
 func (g *ghost) scanExact(line *[ghWords]uint64, fp, disp, ep, now uint64) (matchIdx, freeIdx, liveCnt int) {
+	const matchMask = uint64(1)<<ghDispShift | uint64(ghFPMask)<<(ghCntBits+ghSlBits)
+	want := disp<<ghDispShift | fp<<(ghCntBits+ghSlBits)
+	cur := ep - 1
+	minSl := g.minLiveSlice(g.horizon, now)
 	matchIdx, freeIdx = -1, -1
+	wi := 0
+	sh := uint(ghHdrBits)
+	w := line[0]
 	for k := range ghMaxEntries {
-		e := ghLoadEntry(line, k)
-		if e == 0 || !g.live(g.real(e, ep), g.horizon, now) {
+		e := w >> sh
+		sh += ghEntryBits
+		if sh >= 64 {
+			sh -= 64
+			wi++
+			if wi < ghWords {
+				w = line[wi]
+				if sh > 0 {
+					e |= w << (ghEntryBits - sh)
+				}
+			}
+		}
+		e &= ghEntryMask
+		if e == 0 {
+			if freeIdx < 0 {
+				freeIdx = k
+			}
+			continue
+		}
+		sl := cur - (cur-e)&3
+		if sl < minSl || sl > cur {
 			if freeIdx < 0 {
 				freeIdx = k
 			}
 			continue
 		}
 		liveCnt++
-		if ghDisp(e) == disp && ghFP(e) == fp {
+		if e&matchMask == want {
 			matchIdx = k
 		}
 	}
@@ -914,14 +1010,35 @@ func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 			}
 			continue
 		}
-		wantDisp := uint64(bi)
-		for k := range ghMaxEntries {
-			e := ghLoadEntry(&line[bi], k)
-			if e != 0 && ghDisp(e) == wantDisp && ghFP(e) == fp && g.live(g.real(e, ep), window, now) {
-				c := int(ghCnt(e))
-				r.Upper += c
-				r.Count += c
-				r.Saturated = r.Saturated || c == ghCntMax
+		const matchMask = uint64(1)<<ghDispShift | uint64(ghFPMask)<<(ghCntBits+ghSlBits)
+		want := uint64(bi)<<ghDispShift | fp<<(ghCntBits+ghSlBits)
+		cur := ep - 1
+		minSl := g.minLiveSlice(window, now)
+		wi := 0
+		sh := uint(ghHdrBits)
+		w := line[bi][0]
+		for range ghMaxEntries {
+			e := w >> sh
+			sh += ghEntryBits
+			if sh >= 64 {
+				sh -= 64
+				wi++
+				if wi < ghWords {
+					w = line[bi][wi]
+					if sh > 0 {
+						e |= w << (ghEntryBits - sh)
+					}
+				}
+			}
+			e &= ghEntryMask
+			if e&matchMask == want {
+				sl := cur - (cur-e)&3
+				if sl >= minSl && sl <= cur {
+					c := int(ghCnt(e))
+					r.Upper += c
+					r.Count += c
+					r.Saturated = r.Saturated || c == ghCntMax
+				}
 			}
 		}
 	}

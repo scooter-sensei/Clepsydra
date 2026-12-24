@@ -64,13 +64,16 @@ func (f *Filter) Merge(g *Filter) error {
 			}
 			atomic.StoreUint64(&f.words[j+1], nw1)
 			atomic.StoreUint64(&f.words[j], fw0&^(tsMask|satBit)|sat|max(last, fw0&tsMask))
+			if gh := f.gh.Load(); gh != nil {
+				gh.setCert(uint64(j/2), certUnknown)
+			}
 		} else {
 			// f may hold the key's evicted history in its stash: take it and
 			// sum it in. Background is refused, so recall finds nothing or
 			// the stash (srcStash), and with hot entries refused its word1
 			// is a register.
 			nw1, sat, stamp := w1, w0&satBit, last
-			s0, s1, src := f.recall(h, fp, tg, now, true)
+			s0, s1, src, _ := f.recall(h, fp, tg, now, true)
 			if src == srcStash {
 				vf, _ := f.viewOf(id, s1, s0&tsMask)
 				var over bool

@@ -207,6 +207,12 @@ func (f *Filter) WriteTo(w io.Writer) (int64, error) {
 		s.u(sat)
 		s.u(g.floored.Load())
 		s.u(uint64(g.exactBuckets.Load()))
+		for i := range g.floorPal {
+			s.u(g.floorPal[i].Load())
+		}
+		for i := range g.cert {
+			s.u(g.cert[i].Load())
+		}
 	} else {
 		s.u(0)
 	}
@@ -355,6 +361,12 @@ func (f *Filter) ReadFrom(r io.Reader) (int64, error) {
 		g.sat.Store(s.u() == 1)
 		g.floored.Store(s.u())
 		g.exactBuckets.Store(int64(s.u()))
+		for i := range g.floorPal {
+			g.floorPal[i].Store(s.u())
+		}
+		for i := range g.cert {
+			g.cert[i].Store(s.u())
+		}
 	}
 	s.end()
 	if v >= 3 && s.u() == 1 {

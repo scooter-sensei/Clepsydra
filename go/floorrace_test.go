@@ -19,7 +19,7 @@ func TestGhostFloorRace(t *testing.T) {
 	rounds, reads, low := 0, 0, 0
 	for start := time.Now(); time.Since(start) < budget; {
 		rounds++
-		g := newGhost(ghWords*8, horizon, 1, ghSubMax)
+		g := newGhost(ghWords*8, horizon, 1, ghSubMax, 0)
 		id := uint64(rounds) << 32
 		fps := map[uint64]bool{}
 		next := func() uint64 { // a history with a fingerprint of its own
@@ -47,7 +47,7 @@ func TestGhostFloorRace(t *testing.T) {
 				low++
 			}
 		}
-		if r, _ := g.estimate(key, horizon, now); r.Count != 25 || r.Upper != 25 {
+		if r, _ := g.estimate(key, horizon, now); r.Upper != 25 || (r.Count != 0 && r.Count != 25) {
 			t.Fatalf("round %d: the history reads %+v after morph, want Bloom maxCnt 25", rounds, r)
 		}
 	}

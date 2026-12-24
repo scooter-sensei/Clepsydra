@@ -13,7 +13,7 @@ import (
 func TestMorphInvolution(t *testing.T) {
 	rng := rand.New(rand.NewPCG(42, 7))
 	for _, nb := range []uint64{1, 2, 7, 64, 1000, 21417, 21418} {
-		g := newGhost(nb*ghWords*8, 60_000, 2, ghSubMax)
+		g := newGhost(nb*ghWords*8, 60_000, 2, ghSubMax, 0)
 		if g.nb != nb {
 			t.Fatalf("nb=%d: got g.nb=%d", nb, g.nb)
 		}
@@ -66,7 +66,7 @@ func TestMorphByteCountDefault256K(t *testing.T) {
 
 func TestMorphCascadingPreservesAllEntries(t *testing.T) {
 	const horizon, now, nb = 60_000, 1_000, 4
-	g := newGhost(nb*ghWords*8, horizon, 2, ghSubMax)
+	g := newGhost(nb*ghWords*8, horizon, 2, ghSubMax, 0)
 	type rec struct{ id, n uint64 }
 	var inserted []rec
 	fps := map[uint64]bool{}
@@ -111,7 +111,7 @@ func TestMorphCascadingPreservesAllEntries(t *testing.T) {
 
 	// Verify exact-mode disp isolation: two keys sharing (b0/b1, fp) with
 	// opposite disp do not merge or alias each other.
-	g2 := newGhost(2*ghWords*8, horizon, 2, ghSubMax)
+	g2 := newGhost(2*ghWords*8, horizon, 2, ghSubMax, 0)
 	var k0, k1 uint64
 	var targetFP uint64
 	byHome := map[uint64]uint64{}
@@ -146,7 +146,7 @@ func TestMorphCascadingPreservesAllEntries(t *testing.T) {
 func TestMorphAdvanceResetsBloomToExact(t *testing.T) {
 	const horizon = 10_000 // sliceLen = 5,000
 	const nb = 4
-	g := newGhost(nb*ghWords*8, horizon, 2, ghSubMax)
+	g := newGhost(nb*ghWords*8, horizon, 2, ghSubMax, 0)
 
 	// Fill all 4 buckets past capacity in slice 0.
 	var morphedKeys []uint64
@@ -211,7 +211,7 @@ func TestMorphAdvanceResetsBloomToExact(t *testing.T) {
 	}
 
 	// Also verify advance clears dead exact entries in words 1..ghWords-1 even when word 0 is 0.
-	g2 := newGhost(ghWords*8, horizon, 1, ghSubMax)
+	g2 := newGhost(ghWords*8, horizon, 1, ghSubMax, 0)
 	g2.add(1, 5, 1_000, false, 1_000)
 	g2.add(2, 6, 1_000, false, 1_000)
 	g2.add(3, 7, 1_000, false, 1_000) // index 2 spans into word 1
@@ -232,7 +232,7 @@ func TestMorphHeavyWeightWindowMatrix(t *testing.T) {
 	rng := rand.New(rand.NewPCG(99, 17))
 	for _, w := range weights {
 		for _, load := range loads {
-			g := newGhost(nb*ghWords*8, horizon, 2, ghSubMax)
+			g := newGhost(nb*ghWords*8, horizon, 2, ghSubMax, 0)
 			keys := make([]uint64, 0, load*nb)
 			fps := make(map[uint64]bool, load*nb)
 			for len(keys) < load*nb {
@@ -283,7 +283,7 @@ func TestMorphConcurrentRace(t *testing.T) {
 	const opsPerWriter = 1_500
 	for round := range rounds {
 		for _, ct := range []bool{false, true} {
-			g := newGhost(nb*ghWords*8, horizon, 2, ghSubMax)
+			g := newGhost(nb*ghWords*8, horizon, 2, ghSubMax, 0)
 			g.ct = ct
 			var clock atomic.Uint64
 			clock.Store(horizon)

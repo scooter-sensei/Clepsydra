@@ -72,7 +72,9 @@ func (f *Filter) moveOf(tg uint64) *moveCount { return &f.moves[tg&(1<<claimStri
 // into the slot this key was found in between the lookup and the load.
 // word0 is read again after word1: a realign between the two loads would
 // pair the old last touch with the new register, whose epoch is read
-// against it.
+// against it, and a key installed or moved in after the first load would
+// pair the old occupant's fingerprint with its own register where both have
+// the same tag.
 func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 	if i < 0 {
 		return 0, 0, false
@@ -86,7 +88,7 @@ func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 	if w0>>47 != fpd || w1>>tagShift != tg {
 		return w0, w1, false
 	}
-	if a := atomic.LoadUint64(&w[0]); a != w0 && f.unitOf(a&tsMask) != f.unitOf(w0&tsMask) {
+	if a := atomic.LoadUint64(&w[0]); a != w0 && (a>>47 != fpd || f.unitOf(a&tsMask) != f.unitOf(w0&tsMask)) {
 		return w0, w1, false
 	}
 	return w0, w1, true
@@ -134,8 +136,8 @@ func (f *Filter) slotWordsSnap(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 		if a == w0 {
 			return w0, w1, true
 		}
-		if f.unitOf(a&tsMask) != f.unitOf(w0&tsMask) {
-			return w0, w1, false // a realign between the loads, as in slotWords
+		if a>>47 != fpd || f.unitOf(a&tsMask) != f.unitOf(w0&tsMask) {
+			return w0, w1, false // another key, or a realign, between the loads, as in slotWords
 		}
 		if w16On && regrowOn && try == 0 { // lab/sw W16: the first attempt's re-read differs within the unit
 			w16Count(w16Snap)

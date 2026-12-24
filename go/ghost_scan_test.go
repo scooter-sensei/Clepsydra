@@ -114,3 +114,37 @@ func TestGhostTableScan(t *testing.T) {
 		f.Close()
 	}
 }
+
+// TestGhostScanAcrossEpoch: the epoch moves two slices on, and a live floor is
+// raised to the new slice, between the scan's loads of the epoch and of the
+// words. Decoded against the first epoch the new floor reads four slices
+// old, dead; the read must look again, since the floor counts 5 throughout.
+func TestGhostScanAcrossEpoch(t *testing.T) {
+	if !cpu.HasGhScan {
+		t.Skip("no vector scan on this architecture")
+	}
+	const horizon = 10_000 // slices of 5,000 ticks
+	const now = 20_100     // slice 4
+	for _, choices := range []int{1, 2} {
+		g := newGhost(4*64, horizon, choices, 3)
+		g.scan = true
+		bases, _, fp := g.slot(1)
+		g.add(2, 1, 10_500, false, 10_500) // slice 2
+		g.raiseFloor(bases[0], fp, 5, 2, 10_500)
+		if r, ok := g.estimate(1, horizon, now); !ok || r.Upper != 5 {
+			t.Fatalf("choices %d: the floor reads %+v before the epoch moves, want Upper 5", choices, r)
+		}
+		ran := false
+		testHookGhostScanning = func() {
+			testHookGhostScanning = nil
+			ran = true
+			g.add(3, 1, now-50, false, now-50)
+			g.raiseFloor(bases[0], fp, 5, 4, now-50)
+		}
+		r, ok := g.estimate(1, horizon, now)
+		testHookGhostScanning = nil
+		if !ran || !ok || r.Upper != 5 {
+			t.Errorf("choices %d: the floor reads %+v across the epoch's move (hook ran: %v), want Upper 5", choices, r, ran)
+		}
+	}
+}

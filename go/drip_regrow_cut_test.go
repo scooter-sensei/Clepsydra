@@ -488,3 +488,28 @@ func rgPanic(fn func()) (p string) {
 	fn()
 	return ""
 }
+
+// TestSlotWordsSnapHandOver: word0 changes within its unit on the first three
+// attempts, and on the last another key of the same tag takes the slot, in
+// the same unit, between the loads of word0 and word1. The attempts are
+// spent, but the pair (the old key's word0, the new key's register) must be
+// refused.
+func TestSlotWordsSnapHandOver(t *testing.T) {
+	f := newTest(t, 1000, time.Minute)
+	const fpd, tg = 0x1234 << 1, 0x5a5
+	last := 100*f.unit + 1
+	f.words[0], f.words[1] = fpd<<47|last, tg<<tagShift|1
+	n := 0
+	testHookSlotWords = func(int) {
+		if n++; n < 4 {
+			atomic.AddUint64(&f.words[0], 1)
+			return
+		}
+		atomic.StoreUint64(&f.words[0], 0x4321<<48|last)
+		atomic.StoreUint64(&f.words[1], tg<<tagShift|9)
+	}
+	defer func() { testHookSlotWords = nil }()
+	if w0, w1, ok := f.slotWords(0, fpd, tg); ok || n != 4 {
+		t.Errorf("after %d attempts slotWords returns %x, %x as the key's", n, w0, w1)
+	}
+}

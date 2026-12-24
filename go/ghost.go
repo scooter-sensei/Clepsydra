@@ -128,6 +128,9 @@ func (g *ghost) scanEstimate(bases [2]int, nb int, fp, window, now uint64) (r Re
 		if ep == 0 || now > g.until.Load() {
 			return Result{}, false
 		}
+		if testHookGhostScanning != nil {
+			testHookGhostScanning()
+		}
 		hit, wa, wb := cpu.GhScan(&g.words[bases[0]], &g.words[bases[1]], fp*ghLanes)
 		if hit {
 			return g.loopEstimate(bases, nb, fp, window, now)
@@ -395,6 +398,10 @@ func (g *ghost) advance(ns uint64) {
 // decodes against an epoch that may no longer be current
 // (TestGhostAddAcrossEpoch, TestGhostFloorAcrossEpoch, TestGhostEpochRace).
 var testHookGhostRead, testHookGhostReading, testHookGhostAdding, testHookGhostFloor func()
+
+// testHookGhostScanning, if set, runs after scanEstimate loads the epoch,
+// before the scan (TestGhostScanAcrossEpoch).
+var testHookGhostScanning func()
 
 // estimate is id's dropped events within window: matching entries count in
 // Count and Upper, the floors in Upper only. It loads both candidate lines

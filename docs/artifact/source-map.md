@@ -14,7 +14,7 @@ Every file of `go/`, by category. Go builds a package from one directory and req
 | `ct.go` | ConstantTime's pads, and the placement steps the pads and the Background placer both run | [§3.8](../paper/03-design.md#38-constant-time-mode), [§3.4](../paper/03-design.md#34-background-placement) |
 | `batch.go` | the batches: prefetched chunks of keys, each touched from the slot found | [§4.1](../paper/04-operations.md#41-operations) |
 | `decay.go` | the decay sweep: `ContinuousDecay` and its inline steps | [§3.9](../paper/03-design.md#39-reclaiming-slots) |
-| `register.go` | the velocity register: packing, advance, spill, the onset, the estimate, `unpoint` (D29), `swap2` (both words of a slot at once, A51, A54) | [§3.7](../paper/03-design.md#37-the-velocity-register) |
+| `register.go` | the velocity register: packing, advance, spill, the onset, the estimate, `unpoint` (D29), `swap2` (both words of a slot at once: the count, A50; A51, A54) | [§3.7](../paper/03-design.md#37-the-velocity-register) |
 | `hot.go` | hot entries: promotion, the lock-free add, demotion pinned to word0's unit (`demoteSlot`), reclaim, one reference per entry (`hotDrop`, `hotHold`, `hotForget`, A53) | [§3.6](../paper/03-design.md#36-hot-entries) |
 | `ghost.go` | the overflow ghost table: two buckets, floors, epochs | [§3.5](../paper/03-design.md#35-the-overflow-table) |
 | `overflow.go` | the count-min overflow sketch the ghost table replaced, kept for the experiments | [record/decisions.md](../record/decisions.md#overflow) |

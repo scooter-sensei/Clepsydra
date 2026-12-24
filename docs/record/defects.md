@@ -117,6 +117,8 @@ A touch of a hot key moves word0, then adds to the key's entry by identity; if t
 
 ## The residual high count
 
+Closed by 3d1376e, whose count compares both words of the slot (A50). What follows is how it was found and measured before that.
+
 A29 leaves one modelled residual that can be seen: a same-tag hand-over just after a count counts the event twice. `TestAbandonedMoveKeepsCounts` checks exact totals of ~77,000 touches per round at 99% load, so it sees it.
 
 - **The failure and its lost logs.** The test failed once in E22's replay and once on the tree without the eviction/move exclusion, and in none of 900 runs of the committed tree (three modes) or 500 reruns on each of E22 and 6b3cb39. Both logs were lost, and the second loss showed why: `verify/replay.sh stress` ran its four tests in one directory, so each test's `run.<n>.log` overwrote the one before, and `TestAbandonedMoveKeepsCounts` is third of four. Each test now has its own directory, and a failing run's summary lines are printed. Its sign tells: high is A29's residual, low is a lost count.

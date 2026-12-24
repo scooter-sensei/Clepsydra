@@ -160,7 +160,9 @@ pub(crate) fn find_any(f: &Filter, line: u64, fp: u64, tg: u64) -> isize {
 
 /// Under concurrent churn with relocations, evictions and sweeps, every
 /// entry's displaced bit must say which of its two lines it is in; otherwise
-/// locate would miss it.
+/// locate would miss it. A key whose two lines are one (alt(p, fp) == p) may
+/// sit there with either bit: locate looks in p with the bit clear, then in
+/// p again with it set.
 #[test]
 fn TestDisplacedBitTracksLine() {
     let t = T::new("TestDisplacedBitTracksLine");
@@ -192,8 +194,9 @@ fn TestDisplacedBitTracksLine() {
         let h = key(k, now);
         let (fp, tg) = (fingerprint(h), tag(h));
         let p = f.primary(h);
-        let (in_p, in_alt) = (find_any(&f, p, fp, tg), find_any(&f, f.alt(p, fp), fp, tg));
-        if in_p >= 0 && (ld(f.w(in_p)) & DISP_BIT) != 0 {
+        let a = f.alt(p, fp);
+        let (in_p, in_alt) = (find_any(&f, p, fp, tg), find_any(&f, a, fp, tg));
+        if in_p >= 0 && a != p && (ld(f.w(in_p)) & DISP_BIT) != 0 {
             fatalf!(t, "key {k} in its primary line marked displaced");
         }
         if in_p < 0 && in_alt >= 0 && (ld(f.w(in_alt)) & DISP_BIT) == 0 {

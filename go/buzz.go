@@ -129,16 +129,19 @@ func (e *buzzEntry) covers(now, window uint64) bool {
 
 // log records an admitted event at tick t. Events a horizon old (their step
 // ends a horizon before t) leave the ring first; a full ring drops its
-// oldest step, and the log may from then on miss events up to that step's
-// end.
+// oldest step. Either way the log may from then on miss events up to that
+// step's end: a caller whose clock is behind t can have an event a horizon
+// older than t in its window.
 func (e *buzzEntry) log(t, q, horizon uint64) {
 	before, n, head := e.before(), e.n(), e.head()
 	rq := max(t, e.w0&tsMask) / q
 	if t >= horizon+q { // else no step can be a horizon old
 		for fq := (t - horizon) / q; n > 0; n-- {
-			if e.stepAt((head-n)&15, rq) >= fq {
+			s := e.stepAt((head-n)&15, rq)
+			if s >= fq {
 				break
 			}
+			before = max(before, (s+1)*q-1) & tsMask
 		}
 	}
 	if n == buzzCap {

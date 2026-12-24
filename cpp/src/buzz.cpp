@@ -35,14 +35,17 @@ int BuzzEntry::count(u64 now, u64 window, u64 q) const {
 bool BuzzEntry::covers(u64 now, u64 window) const { return now >= window && before() < now - window; }
 
 // log records an admitted event at tick t. Events a horizon old leave the
-// ring first; a full ring drops its oldest step.
+// ring first; a full ring drops its oldest step. Either way the log may miss
+// events up to that step's end from then on.
 void BuzzEntry::log(u64 t, u64 q, u64 horizon) {
   u64 bf = before();
   int cnt = n(), hd = head();
   u64 rq = std::max(t, w0 & tsMask) / q;
   if (t >= horizon + q) {  // else no step can be a horizon old
     for (u64 fq = (t - horizon) / q; cnt > 0; cnt--) {
-      if (stepAt((hd - cnt) & 15, rq) >= fq) break;
+      u64 s = stepAt((hd - cnt) & 15, rq);
+      if (s >= fq) break;
+      bf = std::max(bf, (s + 1) * q - 1) & tsMask;
     }
   }
   if (cnt == buzzCap) {

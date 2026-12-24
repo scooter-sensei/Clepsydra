@@ -381,6 +381,7 @@ func (f *Filter) ReadFrom(r io.Reader) (int64, error) {
 	}
 	if s.err == nil {
 		f.hotSettle()
+		f.emptyInit()
 	}
 	if s.err == nil && f.ownClock {
 		target := f.continued(oldNow, wall)

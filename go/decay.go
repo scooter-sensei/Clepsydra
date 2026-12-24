@@ -87,10 +87,12 @@ func (f *Filter) sweepLine(line, now uint64) {
 		if testHookSweeping != nil {
 			testHookSweeping()
 		}
+		f.incEmpty(line)
 		if atomic.CompareAndSwapUint64(&f.words[base+s], w0, 0) {
 			atomic.StoreUint64(&f.words[base+s+1], 0)
 			f.hotDrop(f.slotID(line, w0, w1), w1)
 		} else {
+			f.decEmpty(line)
 			atomic.StoreUint64(&f.words[base+s+1], w1) // touched since: put word1 back
 		}
 		m.done.Add(1)

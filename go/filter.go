@@ -217,6 +217,14 @@ type Filter struct {
 	clockAdd   atomic.Uint64              // ticks the built-in clock is moved on by
 	roomMu     [stashStripes]paddedMutex
 	buzz       atomic.Pointer[buzzTable] // conditional touches' exact logs (buzz.go), nil until the first uncertain refusal
+	_          [64]byte
+	emptyMask  atomic.Uint64 // bit b set iff emptyShards[b] may be > 0 (read-only once full)
+	_          [56]byte
+	liveFloor  atomic.Uint64 // monotonic lower bound on min non-zero w0&tsMask (MaxTick when empty)
+	_          [56]byte
+	emptyMu    sync.Mutex // guards every update of emptyMask (and incEmpty)
+	_          [56]byte
+	emptyShards [64]paddedInt64 // per-shard count of w0 == 0 slots (shard = line & 63)
 }
 
 // Test hooks, if set: testHookCopied runs between a relocation's copy and
@@ -321,6 +329,7 @@ func New(cfg Config) (*Filter, error) {
 	}
 	f.unitInv = ^uint64(0)/f.unit + 1
 	f.words = alignedWords(int(lines * wordsPerLine))
+	f.emptyInitZero()
 	if f.clock == nil {
 		base, res := time.Now(), cfg.Resolution
 		f.ownClock = true

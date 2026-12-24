@@ -10,7 +10,7 @@ import (
 // choices buckets to choose from and a fingerprint of its own, so that none
 // merges into another's entry.
 func flooredHistories(choices, n int) []uint64 {
-	g := newGhost(uint64(choices)*ghWords*8, 60_000, choices, ghSubMax)
+	g := newGhost(uint64(choices)*ghWords*8, 60_000, choices, ghSubMax, 0)
 	fps := map[uint64]bool{}
 	ids := make([]uint64, 0, n)
 	for id := uint64(1); len(ids) < n; id++ {
@@ -42,7 +42,7 @@ func TestGhostFlooredOnce(t *testing.T) {
 		for _, another := range []bool{false, true} {
 			var wrong []int
 			for place := range places {
-				g := newGhost(uint64(choices)*ghWords*8, horizon, choices, ghSubMax)
+				g := newGhost(uint64(choices)*ghWords*8, horizon, choices, ghSubMax, 0)
 				for i, id := range ids[:places] {
 					n := uint64(20)
 					if i == place {
@@ -109,7 +109,7 @@ func TestGhostFlooredRace(t *testing.T) {
 		ids := flooredHistories(choices, places+workers*per)
 		wrong, extra := 0, int64(0)
 		for range rounds {
-			g := newGhost(uint64(choices)*ghWords*8, horizon, choices, ghSubMax)
+			g := newGhost(uint64(choices)*ghWords*8, horizon, choices, ghSubMax, 0)
 			for _, id := range ids[:places] {
 				g.add(id, 1, now, false, now)
 			}

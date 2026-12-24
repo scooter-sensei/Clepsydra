@@ -185,7 +185,7 @@ func (f *Filter) placeSet(p *stashTable, i, now uint64) {
 		if !cm.TryLock() {
 			continue
 		}
-		if w0, w1, ok := f.tableGet(p, id, now, true); ok {
+		if w0, w1, ok, _ := f.tableGet(p, id, now, true); ok {
 			pl := id >> 28
 			al := f.alt(pl, fp)
 			switch {

@@ -53,6 +53,11 @@ const (
 	ghSubBits   = ghCntBits + ghSlBits // a floor: count and slice, no fingerprint
 	ghSubMask   = 1<<ghSubBits - 1
 	ghSubMax    = ghEntryBits / ghSubBits // floors that fit in entry 0
+
+	certUnknown = 0 // fall back to ghost.estimate
+	certClean   = 1 // no own entry and no live floor at install
+	certPal0    = 2 // no own entry; non-saturated floor sum in floorPal[0]
+	certPal1    = 3 // no own entry; non-saturated floor sum in floorPal[1]
 )
 
 type ghost struct {
@@ -62,18 +67,31 @@ type ghost struct {
 	sub      int    // floors per bucket, picked by fingerprint: 1..3
 	sliceLen uint64
 	horizon  uint64
+	cert     []atomic.Uint64  // 2 bits per main-table slot, 32 slots per word
+	floorPal [2]atomic.Uint64 // write-once immutable non-zero floor sums (1..62)
 	mu       sync.Mutex
+	_        [56]byte      // keep epoch/until off read-mostly and mu lines
 	epoch    atomic.Uint64 // newest slice + 1 seen by an add (0: none)
 	until    atomic.Uint64 // tick before which an entry may be live
+	_        [56]byte      // keep until off floored and sat line
 	sat      atomic.Bool   // some entry saturated (count is a floor)
 	floored  atomic.Uint64 // histories that left to a bucket's floor
 }
 
 // newGhost sizes the table to bytes (rounded down to whole buckets).
-func newGhost(bytes, horizon uint64, choices, sub int) *ghost {
+// slots is the main table's slot count for the lazy 2-bit-per-slot cert side
+// table (0 leaves cert nil, always certUnknown).
+func newGhost(bytes, horizon uint64, choices, sub int, slots uint64) *ghost {
 	nb := max(1, bytes/(ghWords*8))
 	w := alignedWords(int(nb * ghWords))
 	prefault(w)
+	var cert []atomic.Uint64
+	if slots > 0 {
+		cert = make([]atomic.Uint64, (slots+31)/32)
+		for i := 0; i < len(cert); i += 4096 / 8 {
+			cert[i].Store(0)
+		}
+	}
 	return &ghost{
 		words:    w,
 		nb:       nb,
@@ -81,7 +99,51 @@ func newGhost(bytes, horizon uint64, choices, sub int) *ghost {
 		sub:      max(1, min(sub, ghSubMax)),
 		sliceLen: (horizon + 1) / 2,
 		horizon:  horizon,
+		cert:     cert,
 	}
+}
+
+func (g *ghost) certAt(slot uint64) uint64 {
+	if g.cert == nil {
+		return certUnknown
+	}
+	return (g.cert[slot>>5].Load() >> ((slot & 31) << 1)) & 3
+}
+
+func (g *ghost) setCert(slot, val uint64) {
+	if g.cert == nil {
+		return
+	}
+	w := &g.cert[slot>>5]
+	sh := (slot & 31) << 1
+	mask := uint64(3) << sh
+	bits := (val & 3) << sh
+	for {
+		old := w.Load()
+		if old&mask == bits || w.CompareAndSwap(old, old&^mask|bits) {
+			return
+		}
+	}
+}
+
+// palCert returns certPal0 or certPal1 for a non-zero non-saturated floor sum
+// in [1..62], claiming a free immutable palette slot if needed, or certUnknown
+// if both slots already hold other sums.
+func (g *ghost) palCert(sum uint64) uint64 {
+	if sum == 0 || sum > 2*ghCntMax {
+		return certUnknown
+	}
+	for i := range g.floorPal {
+		p := &g.floorPal[i]
+		v := p.Load()
+		if v == sum {
+			return certPal0 + uint64(i)
+		}
+		if v == 0 && (p.CompareAndSwap(0, sum) || p.Load() == sum) {
+			return certPal0 + uint64(i)
+		}
+	}
+	return certUnknown
 }
 
 func ghEntry(fp, cnt, sl uint64) uint64 { return fp<<(ghCntBits+ghSlBits) | cnt<<ghSlBits | sl&3 }
@@ -152,7 +214,9 @@ func (g *ghost) add(id, n, last uint64, sat bool, now uint64) {
 	}
 	if sat || n >= ghCntMax {
 		n, sat = ghCntMax, true
-		g.sat.Store(true)
+		if !g.sat.Load() {
+			g.sat.Store(true)
+		}
 	}
 	if u := sl*g.sliceLen + g.sliceLen - 1 + g.horizon; g.until.Load() < u {
 		for {

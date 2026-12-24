@@ -42,7 +42,7 @@ func TestGhostEpochRace(t *testing.T) {
 	var lost, stops, stale atomic.Int64
 	t.Cleanup(func() { testHookGhostAdding, testHookGhostFloor = nil, nil })
 	for round := range rounds {
-		g := newGhost(4*64, horizon, 1+round%2, 1+round%3) // one and two candidate buckets, one to three floors
+		g := newGhost(4*64, horizon, 1+round%2, 1+round%3, 0) // one and two candidate buckets, one to three floors
 		// stop holds the calling worker in its window on one pass in every,
 		// until the epoch has moved on one to three slices (2 ms at most).
 		// math/rand/v2's functions draw from the runtime's per-thread
@@ -120,7 +120,7 @@ func TestGhostEpochRace(t *testing.T) {
 // defect of changes 28, an add that read the epoch once).
 func TestGhostAddAcrossEpoch(t *testing.T) {
 	const horizon = 10_000             // slices of 5,000 ticks
-	g := newGhost(64, horizon, 2, 3)   // one bucket: the histories meet in it
+	g := newGhost(64, horizon, 2, 3, 0)   // one bucket: the histories meet in it
 	g.add(1, 5, 52_000, false, 52_000) // slice 10: the epoch is 11
 	fired := false
 	testHookGhostAdding = func() {
@@ -149,7 +149,7 @@ func TestGhostAddAcrossEpoch(t *testing.T) {
 // key reading the bucket must still see the higher floor in Upper.
 func TestGhostFloorAcrossEpoch(t *testing.T) {
 	const horizon = 10_000             // slices of 5,000 ticks
-	g := newGhost(64, horizon, 1, 1)   // one bucket, one floor that every fingerprint reads
+	g := newGhost(64, horizon, 1, 1, 0)   // one bucket, one floor that every fingerprint reads
 	g.add(1, 5, 52_000, false, 52_000) // slice 10: the epoch is 11
 	fired := false
 	testHookGhostFloor = func() {
@@ -178,7 +178,7 @@ func TestGhostFloorAcrossEpoch(t *testing.T) {
 // adds took its place as free and the next epoch swept it.
 func TestGhostAddAheadOfClock(t *testing.T) {
 	const horizon = 10_000 // slices of 5,000 ticks
-	g := newGhost(4*64, horizon, 2, 3)
+	g := newGhost(4*64, horizon, 2, 3, 0)
 	g.add(1, 5, 80_008, false, 79_989) // last touch 80,008; the evictor's clock reads 79,989
 	for _, now := range []uint64{79_989, 80_008, 80_037} {
 		if r, _ := g.estimate(1, horizon, now); r.Count != 5 {
@@ -201,7 +201,7 @@ func TestGhostAddAheadOfClock(t *testing.T) {
 func TestGhostReadAcrossEpoch(t *testing.T) {
 	const horizon = 10_000 // slices of 5,000 ticks
 	for _, choices := range []int{1, 2} {
-		g := newGhost(4*64, horizon, choices, 3)
+		g := newGhost(4*64, horizon, choices, 3, 0)
 		g.add(1, 5, 1_000, false, 1_000)   // slice 0
 		g.add(2, 5, 10_500, false, 10_500) // slice 2: the epoch moves on, nothing is dead yet
 		// At 20,100 (slice 4) history 1's newest event is 19,100 old: dead.
@@ -242,7 +242,7 @@ func TestGhostReadAcrossFloor(t *testing.T) {
 		low, reads := 0, 0
 		for place := range places {
 			for during := range choices {
-				g := newGhost(uint64(choices)*ghWords*8, horizon, choices, ghSubMax)
+				g := newGhost(uint64(choices)*ghWords*8, horizon, choices, ghSubMax, 0)
 				// next is a history with every bucket of the table to choose from
 				// and a fingerprint of its own: none merges into another's entry.
 				var id uint64

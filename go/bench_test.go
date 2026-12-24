@@ -599,7 +599,7 @@ func BenchmarkCountOverflowLive(b *testing.B) {
 // full.
 func BenchmarkGhostAdd(b *testing.B) {
 	const horizon, now = 60_000, 100_000
-	g := newGhost(1024*ghWords*8, horizon, 2, 3)
+	g := newGhost(1024*ghWords*8, horizon, 2, 3, 0)
 	for i := range uint64(1 << 16) {
 		g.add(mix64(i%(1<<16)+1<<40), 1+i%4, now, false, now)
 	}

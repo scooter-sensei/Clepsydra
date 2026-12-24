@@ -22,8 +22,10 @@ const noStripe = 1 << claimStripeBits
 // miss installs h, absent from the table, with this touch counted: a fresh
 // register, or its evicted history from the stash. Count < 0 means it lost a
 // race for a slot and the caller should look again. The caller holds h's
-// claim stripe, so no other first touch of h runs meanwhile.
-func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint64, src int) Result {
+// claim stripe, so no other first touch of h runs meanwhile. When gotGhost is
+// true, miss already folded the ghost table's answer (at window >= f.horizon)
+// into the returned Result so touch does not query ghost a second time.
+func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint64, src int, staleLeft bool) (Result, bool) {
 	var r Result
 	// Taken out of the wait room (srcRoom): its move ends once it is placed.
 	room := src == srcRoom
@@ -46,6 +48,21 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 	} else if f.lostRecently(now) {
 		r.Degraded = true
 	}
+	mineCert := uint64(certUnknown)
+	var gr Result
+	var gok, checkedGhost bool
+	if !f.cms && !f.ct && src == 0 && !staleLeft {
+		if g := f.gh.Load(); g != nil && now <= g.until.Load() {
+			gr, gok = g.estimate(f.stashID(h, fp, tg), f.horizon, now)
+			checkedGhost = true
+			switch {
+			case !gok:
+				mineCert = certClean
+			case gr.Count == 0 && !gr.Saturated && gr.Upper > 0 && gr.Upper < int(ghFloorMax):
+				mineCert = g.palCert(uint64(gr.Upper))
+			}
+		}
+	}
 	// A recalled history keeps its last touch even when this caller's clock is
 	// behind it (the register counted this touch in that unit too): stamped
 	// with the older clock, a later window starting between the two would
@@ -55,7 +72,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 	if f.ct || f.bg {
 		mode = claimDefer
 	}
-	ci := f.claim(h, fp, w1, now, stamp, sat, mode)
+	ci := f.claimCert(h, fp, w1, now, stamp, sat, mode, mineCert)
 	if ci == claimWait {
 		// No free slot: wait for one, in the stash (ConstantTime; pads place
 		// it) or the wait room (Background; the placer goroutine places it).
@@ -70,7 +87,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 				f.bgKick()
 			}
 		} else { // its set is full: search (and evict) now rather than drop a history
-			ci = f.claim(h, fp, w1, now, stamp, sat, claimFull)
+			ci = f.claimCert(h, fp, w1, now, stamp, sat, claimFull, mineCert)
 		}
 	}
 	if ci == -1 && (src == srcStash || room) { // put it back for the retry
@@ -80,13 +97,13 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 		f.moveOf(tg).done.Add(1)
 	}
 	if ci == -1 {
-		return Result{Count: -1}
+		return Result{Count: -1}, false
 	}
 	if hotRestore && !f.hotAdd(w1, f.stashID(h, fp, tg), now, nil, 0) {
 		// The entry was reclaimed since hotGone: look again. The key's slot
 		// (or wait) now points to another key's entry; the next look finds
 		// that and counts this touch afresh (bump's reset, or hotGone).
-		return Result{Count: -1}
+		return Result{Count: -1}, false
 	}
 	if hotRestore && now < last {
 		f.hotLower(w1, f.stashID(h, fp, tg), now)
@@ -94,12 +111,19 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 	if src == srcStash && r.Restored {
 		f.restored.Add(1)
 	}
+	gotGhost := checkedGhost && window >= f.horizon
 	if !wantCount {
-		return r
+		if gotGhost && gok {
+			addGhostResult(&r, gr)
+		}
+		return r, gotGhost
 	}
 	e := f.estimateAt(h, w1, stamp, now, window, sat != 0)
 	e.Seen, e.Restored, e.Degraded = r.Seen, r.Restored, r.Degraded
-	return e
+	if gotGhost && gok {
+		addGhostResult(&e, gr)
+	}
+	return e, gotGhost
 }
 
 // claim installs fp in an empty or expired slot of the primary line, then the
@@ -115,9 +139,13 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 // waits for a slot (miss). The entry's last touch is stamp; now is the
 // caller's clock (expiry, eviction scores).
 func (f *Filter) claim(h, fp, w1, now, stamp, sat uint64, mode int) int {
+	return f.claimCert(h, fp, w1, now, stamp, sat, mode, certUnknown)
+}
+
+func (f *Filter) claimCert(h, fp, w1, now, stamp, sat uint64, mode int, mineCert uint64) int {
 	p := f.primary(h)
-	return f.claimAt([2]uint64{p, f.alt(p, fp)},
-		[2]uint64{fp<<48 | sat | stamp, fp<<48 | dispBit | sat | stamp}, w1, now, h>>(64-claimStripeBits), mode, nil)
+	return f.claimAtCert([2]uint64{p, f.alt(p, fp)},
+		[2]uint64{fp<<48 | sat | stamp, fp<<48 | dispBit | sat | stamp}, w1, now, h>>(64-claimStripeBits), mode, nil, mineCert)
 }
 
 // claimAt modes: free slot, path or eviction (claimFull); free slot only,
@@ -133,6 +161,10 @@ const (
 // alternate), on claim stripe stripe, which the caller holds (noStripe: none).
 // put installs the entry (nil: install; see putNew).
 func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int, put putFunc) int {
+	return f.claimAtCert(lines, mine, w1, now, stripe, mode, put, certUnknown)
+}
+
+func (f *Filter) claimAtCert(lines, mine [2]uint64, w1, now, stripe uint64, mode int, put putFunc, mineCert uint64) int {
 	for {
 		if mode == claimFull && f.emptyMask.Load() == 0 && now <= f.liveFloor.Load()+f.horizon {
 			if p := f.pressure.Load(); p < pressureOne {
@@ -147,7 +179,7 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 						if testHookOpenSeen != nil {
 							testHookOpenSeen(base + s)
 						}
-						if o1 := atomic.LoadUint64(&f.words[base+s+1]); f.putOver(put, base+s, w0, o1, mine[li], w1) {
+						if o1 := atomic.LoadUint64(&f.words[base+s+1]); f.putOver(put, base+s, w0, o1, mine[li], w1, mineCert) {
 							return base + s
 						}
 						return -1
@@ -167,7 +199,7 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 				for li, line := range lines {
 					base := int(line * wordsPerLine)
 					for s := 0; s < wordsPerLine; s += 2 {
-						if f.relocate(base+s, line, mine[li], w1, now, depth, &budget, nil, put) {
+						if f.relocate(base+s, line, mine[li], w1, now, depth, &budget, nil, put, mineCert) {
 							f.pressure.Store(p - p>>3) // EWMA toward "searches succeed"
 							return base + s
 						}
@@ -201,7 +233,7 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 		if testHookVictim != nil {
 			testHookVictim()
 		}
-		return f.evict(lines[vli], mine[vli], w1, now, stripe, put, victim, victimW0, victimW1)
+		return f.evictCert(lines[vli], mine[vli], w1, now, stripe, put, victim, victimW0, victimW1, mineCert)
 	}
 }
 
@@ -211,6 +243,10 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 // loop, are open-coded: in the loop they were heap defers whose closures
 // escaped, three allocations an eviction.
 func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, victim int, victimW0, victimW1 uint64) int {
+	return f.evictCert(line, mine0, mine1, now, stripe, put, victim, victimW0, victimW1, certUnknown)
+}
+
+func (f *Filter) evictCert(line, mine0, mine1, now, stripe uint64, put putFunc, victim int, victimW0, victimW1, mineCert uint64) int {
 	// The victim's history goes to the stash under the victim's own claim
 	// stripe (its hash's top bits are its fp's), so a first touch of the
 	// victim, which takes that stripe, finds it either still here or
@@ -236,7 +272,7 @@ func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, vict
 	// victim in neither; the move count tells it to look again.
 	m.begun.Add(1)
 	defer m.done.Add(1)
-	if !f.putNew(put, victim, victimW0, victimW1, mine0, mine1) {
+	if !f.putNew(put, victim, victimW0, victimW1, mine0, mine1, mineCert) {
 		return -1
 	}
 	f.evictions.Add(1)
@@ -250,11 +286,11 @@ func (f *Filter) evict(line, mine0, mine1, now, stripe uint64, put putFunc, vict
 type putFunc func(i int, w0, w1, mine0, mine1 uint64) bool
 
 // putNew installs a new key's entry with put, or install if put is nil.
-func (f *Filter) putNew(put putFunc, i int, w0, w1, mine0, mine1 uint64) bool {
+func (f *Filter) putNew(put putFunc, i int, w0, w1, mine0, mine1, mineCert uint64) bool {
 	if put != nil {
 		return put(i, w0, w1, mine0, mine1)
 	}
-	return f.install(i, w0, w1, mine0, mine1)
+	return f.install(i, w0, w1, mine0, mine1, mineCert)
 }
 
 // putOver is putNew over slot i's expired occupant w0 (0: none), whose
@@ -268,13 +304,13 @@ func (f *Filter) putNew(put putFunc, i int, w0, w1, mine0, mine1 uint64) bool {
 // w0's stripe (or on none, over a word0 of 0), hid it from its own touches
 // and reads (claims A28). The occupant's hot entry is closed before the move
 // ends, while a first touch of it still waits (hotDrop).
-func (f *Filter) putOver(put putFunc, i int, w0, w1, mine0, mine1 uint64) bool {
+func (f *Filter) putOver(put putFunc, i int, w0, w1, mine0, mine1, mineCert uint64) bool {
 	if w1 == 0 || w1>>tagShift == tagBusy { // free (word1 is 0 only once word0 is), or held: no hold to count
-		return f.putNew(put, i, w0, w1, mine0, mine1)
+		return f.putNew(put, i, w0, w1, mine0, mine1, mineCert)
 	}
 	m := f.moveOf(w1 >> tagShift) // whoever holds w1 when the install takes it
 	m.begun.Add(1)
-	ok := f.putNew(put, i, w0, w1, mine0, mine1)
+	ok := f.putNew(put, i, w0, w1, mine0, mine1, mineCert)
 	if ok && w0 != 0 {
 		f.hotDrop(f.slotID(uint64(i/wordsPerLine), w0, w1), w1)
 	}
@@ -305,11 +341,12 @@ func (f *Filter) warmLine(line uint64) {
 }
 
 // install hands slot i (word index), if it still holds w0/w1, to the entry
-// mine0/mine1. word1 goes busy first: a reader of the old occupant then
-// misses rather than matching a half-written slot, and a late writer to the
-// old register (bump) backs off. Nobody else writes a busy word1, so it is
-// then set with plain stores.
-func (f *Filter) install(i int, w0, w1, mine0, mine1 uint64) bool {
+// mine0/mine1 (with cert state mineCert). word1 goes busy first: a reader of
+// the old occupant then misses rather than matching a half-written slot, and
+// a late writer to the old register (bump) backs off. Nobody else writes a
+// busy word1, so it is then set with plain stores. g.cert is updated only if
+// oldCert != mineCert, and restored on CAS(w0) failure before word1 returns.
+func (f *Filter) install(i int, w0, w1, mine0, mine1, mineCert uint64) bool {
 	if w1>>tagShift == tagBusy || !atomic.CompareAndSwapUint64(&f.words[i+1], w1, busy) {
 		return false
 	}
@@ -319,7 +356,21 @@ func (f *Filter) install(i int, w0, w1, mine0, mine1 uint64) bool {
 	if mine0 != 0 {
 		f.recordLive(mine0 & tsMask)
 	}
+	g := f.gh.Load()
+	var oldCert uint64
+	certChanged := false
+	if g != nil && g.cert != nil {
+		slot := uint64(i / 2)
+		oldCert = g.certAt(slot)
+		if oldCert != mineCert {
+			g.setCert(slot, mineCert)
+			certChanged = true
+		}
+	}
 	if !atomic.CompareAndSwapUint64(&f.words[i], w0, mine0) {
+		if certChanged {
+			g.setCert(uint64(i/2), oldCert)
+		}
 		atomic.StoreUint64(&f.words[i+1], w1) // lost the slot; put word1 back
 		return false
 	}
@@ -352,7 +403,7 @@ func (f *Filter) install(i int, w0, w1, mine0, mine1 uint64) bool {
 // matches) looks again, and an evictor leaves the source alone. parent is
 // the move whose copy (mine0; mine1 is busy, the parent publishes it) this
 // one installs, nil for a new key, which put installs.
-func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budget *int, parent *moveCount, put putFunc) bool {
+func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budget *int, parent *moveCount, put putFunc, mineCert uint64) bool {
 	w0 := atomic.LoadUint64(&f.words[i])
 	if w0 == 0 {
 		return false
@@ -382,7 +433,11 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 				return false
 			}
 		}
-		if f.putNew(put, i, w0, w1, mine0, mine1) { // deeper levels pass no put: install
+		srcCert := mineCert
+		if parent != nil {
+			srcCert = certUnknown
+		}
+		if f.putNew(put, i, w0, w1, mine0, mine1, srcCert) { // deeper levels pass no put: install
 			atomic.StoreUint64(&f.words[d+1], w1) // the source held w0/w1 until the hand-off: publish
 			f.relocations.Add(1)
 			return true
@@ -403,7 +458,7 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 			m.done.Add(1)
 			return false
 		}
-		if d1 := atomic.LoadUint64(&f.words[base+s+1]); f.putOver(nil, base+s, d0, d1, moved, busy) {
+		if d1 := atomic.LoadUint64(&f.words[base+s+1]); f.putOver(nil, base+s, d0, d1, moved, busy, certUnknown) {
 			if testHookCopied != nil {
 				testHookCopied()
 			}
@@ -414,7 +469,7 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 	if depth > 0 {
 		f.warmLine(a) // the next lines of a's entries together, not one miss at a time
 		for s := 0; s < wordsPerLine; s += 2 {
-			if f.relocate(base+s, a, moved, busy, now, depth-1, budget, m, nil) {
+			if f.relocate(base+s, a, moved, busy, now, depth-1, budget, m, nil, certUnknown) {
 				return replace(base + s)
 			}
 		}

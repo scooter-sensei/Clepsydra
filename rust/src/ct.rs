@@ -60,13 +60,15 @@ fn dither(n: u64) -> u64 {
 
 impl Core {
     /// ctBegin starts a ConstantTime call of kind op and returns its start
-    /// and pad (ns). Touch's pad is ConstantTime; Count's, whose paths differ
-    /// far less (no insert), is a running estimate of its own work's 99.5th
-    /// percentile, at most ConstantTime; with AutoPad both are. Before the
-    /// call's own work, so that how much it does can't depend on the caller's
-    /// key, it spends what the pad leaves beyond that estimate placing keys
-    /// that wait in the stash.
-    pub(crate) fn ct_begin(&self, op: usize, now: u64) -> (Instant, i64) {
+    /// t0, its own work's start s and its pad (ns). Touch's pad is
+    /// ConstantTime; Count's, whose paths differ far less (no insert), is a
+    /// running estimate of its own work's 99.5th percentile, at most
+    /// ConstantTime; with AutoPad both are. Before the call's own work, so
+    /// that how much it does can't depend on the caller's key, it spends what
+    /// the pad leaves beyond that estimate placing keys that wait in the
+    /// stash. With none waiting there is nothing to place, and s is t0: no
+    /// second clock read.
+    pub(crate) fn ct_begin(&self, op: usize, now: u64) -> (Instant, Instant, i64) {
         let t0 = Instant::now();
         let own = self.pad_q[op].q.load(SeqCst) / 1000;
         let pad = if op == OP_TOUCH && !self.auto {
@@ -76,8 +78,13 @@ impl Core {
         } else {
             own.min(self.pad)
         };
-        self.place(t0, pad - own, now);
-        (t0, pad)
+        let mut s = t0;
+        if self.deferred.load(SeqCst) > 0 {
+            // place may spend time: the call's own work starts after it
+            self.place(t0, pad - own, now);
+            s = Instant::now();
+        }
+        (t0, s, pad)
     }
 
     /// ctEnd moves op's own-work estimate with the work done since s (a
@@ -87,8 +94,13 @@ impl Core {
     /// time ends at a phase of those reads that follows the call's own work,
     /// and keys whose work time is narrow show it (Count at a fixed 1 µs pad:
     /// D 0.019-0.041; with the dither 0.007-0.014, claims S41). The dither
-    /// spans several reads and doesn't depend on the key.
-    pub(crate) fn ct_end(&self, op: usize, h: u64, t0: Instant, s: Instant, mut pad: i64) {
+    /// spans several reads and doesn't depend on the key. A tracked Count pad
+    /// (AutoPad's, or Count's estimate under ConstantTime) is spun out from
+    /// s, where its estimate's work is timed: from t0 it would end early by
+    /// whatever ran between them, and a call whose work ran that close to the
+    /// estimate would end on its own work, which differs between seen and
+    /// unseen keys. Touch's pad runs from t0, whose budget covers placing.
+    pub(crate) fn ct_end(&self, op: usize, h: u64, mut t0: Instant, s: Instant, mut pad: i64) {
         if ((h >> 8) & 3) == 0 {
             let qp = &self.pad_q[op].q;
             let est = qp.load(SeqCst) / 1000;
@@ -99,6 +111,9 @@ impl Core {
             } else if est > 0 {
                 qp.fetch_add(-AUTO_DOWN, SeqCst);
             }
+        }
+        if op == OP_COUNT && (self.auto || pad < self.pad) {
+            t0 = s;
         }
         pad += dither(PAD_DITHER_NS) as i64;
         while since_ns(t0) < pad {
@@ -244,8 +259,7 @@ impl Core {
     /// then the count or the insert, then the overflow table) padded.
     pub(crate) fn touch_ct(&self, h: u64, window: u64, now: u64, want_count: bool) -> Result {
         check_tick(now); // before the stripe: realign's check would panic holding it
-        let (t0, pad) = self.ct_begin(OP_TOUCH, now);
-        let s = Instant::now();
+        let (t0, s, pad) = self.ct_begin(OP_TOUCH, now);
         let r = self.touch(h, window, now, want_count, CT_INSIDE);
         self.ct_end(OP_TOUCH, h, t0, s, pad);
         r

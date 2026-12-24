@@ -14,10 +14,12 @@ u64 ditherNs() {
 }
 }  // namespace
 
-// ctBegin starts a ConstantTime call of kind op and returns its start and pad.
-// Before the call's own work it spends what the pad leaves beyond its own
-// estimate placing keys that wait in the stash.
-std::pair<Clock::time_point, Duration> Core::ctBegin(int op, u64 now) {
+// ctBegin starts a ConstantTime call of kind op and returns its start t0, its
+// own work's start s and its pad. Before the call's own work it spends what
+// the pad leaves beyond its own estimate placing keys that wait in the stash.
+// With none waiting there is nothing to place, and s is t0: no second clock
+// read.
+std::tuple<Clock::time_point, Clock::time_point, Duration> Core::ctBegin(int op, u64 now) {
   auto t0 = Clock::now();
   Duration own{padQ[op].q.load() / 1000};
   Duration p;
@@ -28,13 +30,22 @@ std::pair<Clock::time_point, Duration> Core::ctBegin(int op, u64 now) {
   } else {
     p = std::min(own, pad);
   }
-  place(t0, p - own, now);
-  return {t0, p};
+  auto s = t0;
+  if (deferred.load() > 0) {  // place may spend time: the call's own work starts after it
+    place(t0, p - own, now);
+    s = Clock::now();
+  }
+  return {t0, s, p};
 }
 
 // ctEnd moves op's own-work estimate with the work done since s (1 call in 4
 // by key moves it) and spins until the pad, plus a random dither, has passed
-// since t0.
+// since t0. A tracked Count pad (AutoPad's, or Count's estimate under
+// ConstantTime) is spun out from s, where its estimate's work is timed: from
+// t0 it would end early by whatever ran between them, and a call whose work
+// ran that close to the estimate would end on its own work, which differs
+// between seen and unseen keys. Touch's pad runs from t0, whose budget covers
+// placing.
 void Core::ctEnd(int op, u64 h, Clock::time_point t0, Clock::time_point s, Duration p) {
   if (((h >> 8) & 3) == 0) {
     auto& qp = padQ[op].q;
@@ -44,6 +55,7 @@ void Core::ctEnd(int op, u64 h, Clock::time_point t0, Clock::time_point s, Durat
       qp.fetch_sub(autoDown);
     }
   }
+  if (op == opCount && (autoPad || p < pad)) t0 = s;
   p += Duration(static_cast<i64>(ditherNs()));
   while (Clock::now() - t0 < p) {
   }
@@ -154,8 +166,7 @@ void Core::placeRoomSet(StashTable* p, u64 i) {
 // touchCT is touch in ConstantTime mode, padded.
 Result Core::touchCT(u64 h, u64 window, u64 now, bool wantCount) {
   checkTick(now);  // before the stripe: realign's check would throw holding it
-  auto [t0, p] = ctBegin(opTouch, now);
-  auto s = Clock::now();
+  auto [t0, s, p] = ctBegin(opTouch, now);
   Result r = touch(h, window, now, wantCount, ctInside);
   ctEnd(opTouch, h, t0, s, p);
   return r;

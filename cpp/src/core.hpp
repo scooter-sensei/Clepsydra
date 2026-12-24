@@ -634,7 +634,7 @@ struct Core {
   void dropped(u64 now);
 
   // ---- ct.go ----
-  std::pair<Clock::time_point, Duration> ctBegin(int op, u64 now);
+  std::tuple<Clock::time_point, Clock::time_point, Duration> ctBegin(int op, u64 now);
   void ctEnd(int op, u64 h, Clock::time_point t0, Clock::time_point s, Duration pad);
   void place(Clock::time_point t0, Duration budget, u64 now);
   bool placeNext(StashTable* p, u64 now);

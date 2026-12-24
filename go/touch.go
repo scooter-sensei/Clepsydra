@@ -15,8 +15,7 @@ func (f *Filter) count(h, window, now uint64, i0 int) Result {
 	var t0, s time.Time
 	var pad time.Duration
 	if f.ct {
-		t0, pad = f.ctBegin(opCount, now)
-		s = time.Now()
+		t0, s, pad = f.ctBegin(opCount, now)
 	}
 	w0, w1, src := f.read(h, now, i0)
 	var r Result

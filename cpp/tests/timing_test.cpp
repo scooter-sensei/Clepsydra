@@ -112,7 +112,9 @@ TEST(TestCTPadEndIsDithered) {
   const int n = 20'000;
   std::vector<double> ds(n);
   for (auto& d : ds) {
-    auto [t0, pad] = c.ctBegin(opTouch, 1);
+    Clock::time_point t0;
+    Duration pad;
+    std::tie(t0, std::ignore, pad) = c.ctBegin(opTouch, 1);
     c.ctEnd(opTouch, 0, t0, t0, pad);
     d = static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
   }

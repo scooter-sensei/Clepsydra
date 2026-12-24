@@ -105,7 +105,7 @@ fn TestCTPadEndIsDithered() {
     const N: usize = 20_000;
     let mut ds = vec![0f64; N];
     for d in &mut ds {
-        let (t0, pad) = f.ct_begin(OP_TOUCH, 1);
+        let (t0, _, pad) = f.ct_begin(OP_TOUCH, 1);
         f.ct_end(OP_TOUCH, 0, t0, t0, pad);
         *d = t0.elapsed().as_nanos() as f64;
     }

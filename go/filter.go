@@ -595,7 +595,7 @@ func (f *Filter) Bytes() int {
 		}
 	}
 	if g := f.gh.Load(); g != nil {
-		n += 8 * len(g.words)
+		n += 8*len(g.words) + int(unsafe.Sizeof(g.ver))
 	}
 	if sk := f.sk.Load(); sk != nil {
 		n += 4 * len(sk.cells)

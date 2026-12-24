@@ -425,7 +425,7 @@ func TestMemoryOnFirstUse(t *testing.T) {
 			f.TouchAt(mix64(i), 0, 1)
 		}
 	}
-	if g := f.gh.Load(); g == nil || f.Bytes() != table+stash+8*len(g.words) {
+	if g := f.gh.Load(); g == nil || f.Bytes() != table+stash+8*len(g.words)+int(unsafe.Sizeof(g.ver)) {
 		t.Fatalf("after the first fold: %d bytes, want the overflow table's too", f.Bytes())
 	}
 }

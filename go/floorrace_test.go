@@ -6,10 +6,10 @@ import (
 	"time"
 )
 
-// TestGhostFloorRace: TestGhostReadAcrossFloor's interleaving, waited for
-// instead of made to happen, with no hook. One full bucket's lightest history
-// is pushed out to a floor by a heavier newcomer while another goroutine reads
-// it, over and over: no read may find it in neither place.
+// TestGhostFloorRace: TestGhostReadAcrossFloor's interleaving without hooks.
+// One full bucket morphs into Bloom mode under a heavier newcomer while
+// another goroutine reads a resident history over and over: no read may find
+// it in neither exact nor Bloom mode.
 func TestGhostFloorRace(t *testing.T) {
 	budget := time.Second
 	if testing.Short() {
@@ -25,17 +25,17 @@ func TestGhostFloorRace(t *testing.T) {
 		next := func() uint64 { // a history with a fingerprint of its own
 			for {
 				id++
-				if _, _, fp := g.slot(id); !fps[fp] {
+				if _, _, _, fp := g.slot(id); !fps[fp] {
 					fps[fp] = true
 					return id
 				}
 			}
 		}
-		for range ghEntries - 2 {
+		for range ghMaxEntries - 1 {
 			g.add(next(), 20, now, false, now)
 		}
 		key, heavy := next(), next()
-		g.add(key, n, now, false, now) // the last free place, in the bucket's last word
+		g.add(key, n, now, false, now) // the last free exact slot
 		var done atomic.Bool
 		go func() {
 			g.add(heavy, 25, now, false, now)
@@ -47,12 +47,12 @@ func TestGhostFloorRace(t *testing.T) {
 				low++
 			}
 		}
-		if r, _ := g.estimate(key, horizon, now); r.Count != 0 || r.Upper != n {
-			t.Fatalf("round %d: the history reads %+v after the add, want a floor of %d alone", rounds, r, n)
+		if r, _ := g.estimate(key, horizon, now); r.Count != 25 || r.Upper != 25 {
+			t.Fatalf("round %d: the history reads %+v after morph, want Bloom maxCnt 25", rounds, r)
 		}
 	}
 	t.Logf("%d rounds, %d reads until the add returned", rounds, reads)
 	if low > 0 {
-		t.Fatalf("%d reads found the history in neither its entry nor the floor", low)
+		t.Fatalf("%d reads found the history in neither exact nor Bloom mode", low)
 	}
 }

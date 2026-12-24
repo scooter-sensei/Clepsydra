@@ -3,6 +3,8 @@ package temporalfilter
 import (
 	"math/rand/v2"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -182,6 +184,63 @@ func TestRegisterLayoutLiterals(t *testing.T) {
 			if v, ok := f.viewOf(1, w, 1000); !ok || register(v.c) != r {
 				t.Fatalf("viewOf(%#x).c = %v (ok %v), want %v", w, v.c, ok, r)
 			}
+		}
+	}
+}
+
+// TestFullBucketRace: goroutines that count one key at once, in one unit,
+// into a register whose newest bucket is full and which can't be promoted,
+// lose no event, and each finds its touch in the slot when it returns, the last
+// touch no older than its own and the saturated bit set: bump writes both
+// words in one step.
+func TestFullBucketRace(t *testing.T) {
+	const workers, each = 4, 250
+	rounds := 3000
+	if testing.Short() {
+		rounds = 300
+	}
+	for round := range rounds {
+		f, err := New(Config{Capacity: 64, Horizon: time.Minute, Hot: -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t0 := 100 * f.unit
+		if f.unit <= workers*each+satPerUnit+1 {
+			t.Fatalf("unit of %d ticks: too short for the round", f.unit)
+		}
+		const h = 0x9e3779b97f4a7c15
+		for range satPerUnit {
+			f.TouchAt(h, 0, t0)
+		}
+		i, _, _ := f.lookupStable(h, fingerprint(h), tag(h), false)
+		if i < 0 {
+			t.Fatal("the key has no slot")
+		}
+		var clock, behind atomic.Uint64
+		clock.Store(t0)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range each {
+					now := clock.Add(1)
+					f.TouchAt(h, 0, now)
+					if w0 := atomic.LoadUint64(&f.words[i]); w0&tsMask < now || w0&satBit == 0 {
+						behind.Add(1)
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		w0, w1 := f.words[i], f.words[i+1]
+		sum := uint32(0)
+		for _, c := range unpack(w1 & regMask) {
+			sum += uint32(c)
+		}
+		if sum != satPerUnit+workers*each || w0&tsMask != clock.Load() || w0&satBit == 0 || behind.Load() != 0 {
+			t.Fatalf("round %d: %d events of %d, last touch %d of %d, saturated bit %v, %d touches not in the slot when they returned",
+				round, sum, satPerUnit+workers*each, w0&tsMask, clock.Load(), w0&satBit != 0, behind.Load())
 		}
 	}
 }

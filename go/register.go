@@ -263,6 +263,9 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 				testHookHotAdding(i)
 			}
 			if f.hotAdd(old, id, now, &f.words[i+1], fpd) {
+				if now < ref {
+					f.hotLower(old, id, now)
+				}
 				return old, ref, false, true
 			}
 			if atomic.LoadUint64(&f.words[i+1]) != old {

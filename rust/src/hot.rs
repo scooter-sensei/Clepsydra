@@ -695,6 +695,27 @@ impl Core {
         }
     }
 
+    /// hotLower lowers the onset of the entry word1 points to for an event at
+    /// now, just added, if the event is in the entry's unit before it. Only a
+    /// caller whose clock is behind the key's last touch needs it: hotAdd's
+    /// one CAS adds to the count alone.
+    pub(crate) fn hot_lower(&self, w1: u64, id: u64, now: u64) {
+        let Some(t) = self.hot.get() else {
+            return;
+        };
+        let (e, u) = (&t.e[hot_idx(w1) as usize], self.unit_of(now));
+        let on = self.onset_of(now, u);
+        if e.epoch.load(SeqCst) != u || (e.c0.load(SeqCst) >> HOT_ON_SHIFT) <= on {
+            return;
+        }
+        let ver = e.lock();
+        let c = e.c0.load(SeqCst);
+        if e.id.load(SeqCst) == id && e.epoch.load(SeqCst) == u && (c >> HOT_ON_SHIFT) > on {
+            e.c0.store((c & !HOT_ON_MASK) | (on << HOT_ON_SHIFT), SeqCst);
+        }
+        e.unlock(ver);
+    }
+
     /// hotAdd counts one event at now into the entry word1 points to. slot,
     /// if not -1, is the slot (a word0 index; its word1 holds w1) the touch
     /// found the key by, under fpd in word0 (word0>>47): the entry may then be

@@ -642,6 +642,27 @@ func (f *Filter) hotAdd(w1, id, now uint64, slot *uint64, fpd uint64) bool {
 	return t != nil && t.add(f, hotIdx(w1), id, 1, f.unitOf(now), now, slot, w1, fpd)
 }
 
+// hotLower lowers the onset of the entry word1 points to for an event at now,
+// just added, if the event is in the entry's unit before it. Only a caller
+// whose clock is behind the key's last touch needs it: hotAdd's one CAS adds
+// to the count alone.
+func (f *Filter) hotLower(w1, id, now uint64) {
+	t := f.hot.Load()
+	if t == nil {
+		return
+	}
+	e, u := &t.e[hotIdx(w1)], f.unitOf(now)
+	on := f.onsetOf(now, u)
+	if e.epoch.Load() != u || e.c0.Load()>>hotOnShift <= on {
+		return
+	}
+	ver := e.lock()
+	if c := e.c0.Load(); e.id.Load() == id && e.epoch.Load() == u && c>>hotOnShift > on {
+		e.c0.Store(c&^hotOnMask | on<<hotOnShift)
+	}
+	e.unlock(ver)
+}
+
 // advanceWide is register.advance for a hot entry's uncapped counts.
 func advanceWide(r *[nBuckets]uint64, u0, u1 int64) {
 	if u1 <= u0 {

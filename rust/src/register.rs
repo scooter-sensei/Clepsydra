@@ -302,6 +302,9 @@ impl Core {
                 let id = self.slot_id((i as u64) / WORDS_PER_LINE, w0, old);
                 hooks::HOT_ADDING.run(i);
                 if self.hot_add(old, id, now, i, fpd) {
+                    if now < rf {
+                        self.hot_lower(old, id, now);
+                    }
                     return (old, rf, false, true);
                 }
                 if ld(self.w(i + 1)) != old {

@@ -115,6 +115,9 @@ impl Core {
             // hotGone).
             return Result { count: -1, ..Result::default() };
         }
+        if hot_restore && now < last {
+            self.hot_lower(w1, self.stash_id(h, fp, tg), now);
+        }
         if src == SRC_STASH && r.restored {
             inc(&self.restored);
         }

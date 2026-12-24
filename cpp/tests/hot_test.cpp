@@ -272,3 +272,22 @@ TEST(TestHotEntryReclaimedBeforeWait) {
   if (Result r = f.CountAt(s.k, core(f).horizon, s.tK); r.Upper < 2 && !r.Saturated)
     FATALF("K reads %+v after two touches, want Upper >= 2", r);
 }
+
+// TestHotOnsetLowered: an event before a hot entry's onset in its unit (a
+// caller whose clock is behind) lowers the onset, as it does a register's
+// (docs/specification/format.md).
+TEST(TestHotOnsetLowered) {
+  for (u64 n : {u64{3}, u64{60}}) {  // a register, a hot entry
+    auto f = newTest(1000, 1min);
+    Core& c = core(*f);
+    u64 h = mix64(1), at = 100 * c.unit;
+    for (u64 k = 0; k < n; k++) f->TouchAt(h, c.horizon, at + c.unit * 12 / 16);
+    f->TouchAt(h, c.horizon, at + c.unit * 4 / 16);
+    u64 fp = fingerprint(h), tg = tag(h), w0 = 0, w1 = 0;
+    c.lookupStable(h, fp, tg, false, w0, w1);
+    auto [v, ok] = c.viewOf(c.stashID(h, fp, tg), w1, w0 & tsMask);
+    u64 want = c.onsetOf(at + c.unit * 4 / 16, 100);
+    if (!ok || isHot(w1) != (n > 31) || v.on != want || v.c[0] != n + 1)
+      ERRORF("%d touches, then an earlier one: hot %v, onset %d (want %d), count %d", n, isHot(w1), v.on, want, v.c[0]);
+  }
+}

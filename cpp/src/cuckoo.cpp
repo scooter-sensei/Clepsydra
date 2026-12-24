@@ -70,6 +70,7 @@ Result Core::miss(u64 h, u64 fp, u64 tg, u64 window, u64 now, bool wantCount, u6
     x.Count = -1;
     return x;
   }
+  if (hotRestore && now < last) hotLower(w1, stashID(h, fp, tg), now);
   if (src == srcStash && r.Restored) restored.fetch_add(1);
   if (!wantCount) return r;
   Result e = estimateAt(h, w1, stampTick, now, window, sat != 0);

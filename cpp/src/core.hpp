@@ -670,6 +670,7 @@ struct Core {
   void hotForget(u64 id, u64 idx);
   void hotSettle();
   bool hotAdd(u64 w1, u64 id, u64 now, AU64* slot, u64 fpd);
+  void hotLower(u64 w1, u64 id, u64 now);
 
   // ---- overflow.go ----
   void spill(u64 id, u64 w0, u64 w1, u64 now);

@@ -432,6 +432,23 @@ void Core::hotSettle() {
   }
 }
 
+// hotLower lowers the onset of the entry word1 points to for an event at now,
+// just added, if the event is in the entry's unit before it: only for a caller
+// whose clock is behind the key's last touch (hotAdd's one CAS adds to the
+// count alone).
+void Core::hotLower(u64 w1, u64 id, u64 now) {
+  HotTable* t = hot.load();
+  if (!t) return;
+  HotEntry& e = t->e[static_cast<std::size_t>(hotIdx(w1))];
+  i64 u = unitOf(now);
+  u64 on = onsetOf(now, u);
+  if (e.epoch.load() != u || (e.c0.load() >> hotOnShift) <= on) return;
+  u64 ver = e.lock();
+  if (u64 c = e.c0.load(); e.id.load() == id && e.epoch.load() == u && (c >> hotOnShift) > on)
+    e.c0.store((c & ~hotOnMask) | (on << hotOnShift));
+  e.unlock(ver);
+}
+
 // hotAdd counts one event at now into the entry word1 points to; slot, if not
 // nullptr, is the word1 the touch found the key by, under fpd in word0
 // (word0>>47).

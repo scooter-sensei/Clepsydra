@@ -88,6 +88,9 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 		// that and counts this touch afresh (bump's reset, or hotGone).
 		return Result{Count: -1}
 	}
+	if hotRestore && now < last {
+		f.hotLower(w1, f.stashID(h, fp, tg), now)
+	}
 	if src == srcStash && r.Restored {
 		f.restored.Add(1)
 	}

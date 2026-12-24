@@ -116,6 +116,7 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, u64& 
       u64 id = slotID(static_cast<u64>(i / wordsPerLine), w0, old);
       if (testHookHotAdding) testHookHotAdding(i);
       if (hotAdd(old, id, now, &a1, fpd)) {
+        if (now < ref) hotLower(old, id, now);
         w1 = old;
         overflow = false;
         return true;

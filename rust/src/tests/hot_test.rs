@@ -1432,3 +1432,27 @@ fn TestSnapshotForgetsSharedWay() {
         errorf!(t, "after the load of a way of no line's: {}, in use {}", bad.unwrap_or_default(), g.hot_in_use());
     }
 }
+
+/// An event before a hot entry's onset in its unit (a caller whose clock is
+/// behind) lowers the onset, as it does a register's
+/// (docs/specification/format.md).
+#[test]
+fn TestHotOnsetLowered() {
+    let t = T::new("TestHotOnsetLowered");
+    for n in [3u64, 60] {
+        // a register, a hot entry
+        let f = new_test(1000, MINUTE);
+        let (h, at) = (mix64(1), 100 * f.unit);
+        for _ in 0..n {
+            f.touch_at(h, f.horizon, at + f.unit * 12 / 16);
+        }
+        f.touch_at(h, f.horizon, at + f.unit * 4 / 16);
+        let (fp, tg) = (fingerprint(h), tag(h));
+        let (_, w0, w1) = f.lookup_stable(h, fp, tg, false);
+        let (v, ok) = f.view_of(f.stash_id(h, fp, tg), w1, w0 & TS_MASK);
+        let want = f.onset_of(at + f.unit * 4 / 16, 100);
+        if !ok || is_hot(w1) != (n > 31) || v.on != want || v.c[0] != n + 1 {
+            errorf!(t, "{n} touches, then an earlier one: hot {}, onset {} (want {want}), count {}", is_hot(w1), v.on, v.c[0]);
+        }
+    }
+}

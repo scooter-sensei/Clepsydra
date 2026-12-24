@@ -154,14 +154,15 @@ func (f *Filter) slotWordsSnap(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 // another key since answers true, for the key's words went with the bit (a
 // move or an eviction copies both), and a later touch of the key clears it
 // there. Before, it answered false, and the touch read Saturated false over a
-// spilled register. It clears only while no bucket is hot, reading word1
-// after word0. The count that sets the bit writes it in the same step as its
-// register (bump, realign): by one 16-byte CAS, under a hold of word1, or over
-// a register already full. So a clear that read the bit reads, after it, that
-// register, a busy word1 or a later register, and each is hot. The bit is
-// never set here: set after the count, on whatever the slot held by then, it
-// was lost when a move or an eviction took the key's words between the two,
-// and a window that missed the spill then read below the truth.
+// spilled register. It clears only while no bucket is hot, in one step with
+// the word1 that says so (swap2). By a CAS of word0 alone, the clear could
+// come after two later touches, one that filled the newest bucket and one that
+// spilled: that one found the bit still set and left it, and the clear took
+// it. The count that sets the bit writes it in the same step as its register
+// (bump, realign). The bit is never set here: set after the count, on whatever
+// the slot held by then, it was lost when a move or an eviction took the key's
+// words between the two, and a window that missed the spill then read below
+// the truth.
 func (f *Filter) clearSat(i int, fpd uint64) bool {
 	for {
 		w0 := atomic.LoadUint64(&f.words[i])
@@ -171,10 +172,14 @@ func (f *Filter) clearSat(i int, fpd uint64) bool {
 		if w0&satBit == 0 {
 			return false
 		}
-		if w1 := atomic.LoadUint64(&f.words[i+1]); w1>>tagShift == tagBusy || hot(w1) {
+		w1 := atomic.LoadUint64(&f.words[i+1])
+		if w1>>tagShift == tagBusy || hot(w1) {
 			return true // a busy word1 (realign) may come back with a hot bucket
 		}
-		if atomic.CompareAndSwapUint64(&f.words[i], w0, w0^satBit) {
+		if testHookClearing != nil {
+			testHookClearing(i)
+		}
+		if f.swap2(i, w0, w1, w0^satBit, w1, w1>>tagShift) {
 			return false
 		}
 	}

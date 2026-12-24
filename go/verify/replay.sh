@@ -64,7 +64,7 @@ fixes() {
 	# that case ends at d7fb2b5. Racy cases get enough runs that the bug is
 	# missed with probability < 1e-4. A test file given as rev:file is taken
 	# as of that commit: HEAD's sets hooks that the commits it runs on lack.
-	# The fixes of claims A52 to A54 are proven on hooks of their own.
+	# The fixes of claims A52 to A55 are proven on hooks of their own.
 	while IFS='|' read -r name old fix files re runs env; do
 		[ -z "$name" ] && continue
 		runs=${runs:-$n}
@@ -119,6 +119,10 @@ fixes() {
 	floored-count-per-pass|76211c5|fc69873|floored_test.go|^TestGhostFlooredOnce$|3
 	saturated-bit-left-behind|6774985|ef97393|ef97393:tagstripe_test.go|^TestOverflowThen|3
 	saturated-answer-after-move|ef97393|103b7e0|103b7e0:tagstripe_test.go|^TestMoveBeforeClearAnswersSaturated$|3
+	hot-onset-not-lowered|b3cc318|31ebca9|31ebca9:hot_test.go|^TestHotOnsetLowered$|3
+	buzz-log-aged-events|31ebca9|8570d24|8570d24:buzz_test.go|^TestBuzzLogLag$|3
+	hot-touch-past-maxtick|8570d24|60128ae|60128ae:filter_test.go|^TestTickRange$|3
+	load-nan|26729cb|4bc1e06|4bc1e06:filter_test.go|^TestTickRange$|3
 	LIST
 }
 

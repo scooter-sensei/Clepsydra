@@ -43,6 +43,11 @@ type paddedMutex struct {
 	_ [56]byte
 }
 
+type paddedInt64 struct {
+	v atomic.Int64
+	_ [56]byte
+}
+
 // moveCount: moves of a stripe's keys begun and done, and evictions of
 // them under way. A relocation counts its move, then checks for an
 // eviction; an eviction counts itself, then checks for a move. With both

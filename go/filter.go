@@ -335,7 +335,7 @@ func New(cfg Config) (*Filter, error) {
 				for {
 					select {
 					case <-t.C:
-						f.coarse.Store(read())
+						raise(&f.coarse, read()) // never back: read before a restore moved the clock on, it is an old tick
 					case <-f.stop:
 						return
 					}
@@ -368,6 +368,15 @@ func alignedWords(n int) []uint64 {
 func (f *Filter) Close() {
 	if f.stop != nil {
 		f.stopOnce.Do(func() { close(f.stop) })
+	}
+}
+
+// raise moves a on to v if it is behind it.
+func raise(a *atomic.Uint64, v uint64) {
+	for {
+		if o := a.Load(); o >= v || a.CompareAndSwap(o, v) {
+			return
+		}
 	}
 }
 

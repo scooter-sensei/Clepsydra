@@ -465,7 +465,7 @@ inline Config cfgOf(std::int64_t capacity, Duration horizon, Duration res = Dura
 
 namespace helpers {
 // realignModes runs fn with realign's 16-byte CAS, when the CPU has it, and
-// then with its hold (go/cas2_amd64_test.go).
+// then with its hold (go/cas2_test.go).
 inline void realignModes(const std::function<void()>& fn) {
   if (cpu::HasCAS2) {
     check::log("-- cas2");

@@ -4,7 +4,7 @@
 #
 #   ./test.sh smoke        build, vet, format, one call of every operation (~2 s)
 #   ./test.sh sanity       smoke + the unit suite (short) + ConstantTime and Background modes + realign's hold
-#                          on amd64 (TF_NOCAS2=1) + conformance vectors (~40 s)
+#                          (TF_NOCAS2=1) + conformance vectors (~40 s)
 #   ./test.sh regression   bug-fix tests and every deterministic result against verify/expected/ (~1 min)
 #                          --full also replays fixes, history and old harnesses (verify/run.sh, ~25 min)
 #   ./test.sh perf [A]     benchmarks of A (default: HEAD, or HEAD~1 on a clean tree) vs the

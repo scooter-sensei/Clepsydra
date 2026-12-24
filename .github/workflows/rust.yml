@@ -1,9 +1,9 @@
 name: rust
 
 # The Rust port (rust/): the smoke, sanity and regression tiers on Linux, the
-# suite in each mode on Windows (MSVC) and on macOS (arm64: no 16-byte CAS,
-# every slot change takes the hold path), and a build at the declared minimum
-# Rust version, on every push and pull request that touches it or what it is
+# suite in each mode on Windows (MSVC) and on macOS (arm64: the
+# 16-byte CAS is CASPAL), and a build at the declared minimum Rust version, on
+# every push and pull request that touches it or what it is
 # checked against (the format's vectors, the Go reference's test data and
 # expected outputs).
 on:
@@ -83,3 +83,4 @@ jobs:
         run: |
           TF_SHORT=1 TF_CT=1 cargo test --lib
           TF_SHORT=1 TF_BG=1 cargo test --lib
+          TF_SHORT=1 TF_NOCAS2=1 cargo test --lib

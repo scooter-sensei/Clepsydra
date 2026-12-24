@@ -273,8 +273,8 @@ bool Core::stamp(i64 i, u64 w0, u64 p, u64 tg, u64 now) {
 }
 
 // realign is touch's count of a touch at now in a later unit than slot i's
-// last touch and register, or past the horizon of a hot key's slot. With
-// CMPXCHG16B both words move by one CAS (realign2U); elsewhere under a hold,
+// last touch and register, or past the horizon of a hot key's slot. With a
+// 16-byte CAS both words move by one (realign2U); elsewhere under a hold,
 // where a count that overflows sets the saturated bit (by an OR) before word1
 // is published.
 bool Core::realign(u64 h, i64 i, u64 w0, u64 old, u64 tg, u64 now, i64 nu, i64 lu, u64& w1, bool& over) {

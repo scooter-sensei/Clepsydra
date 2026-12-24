@@ -1,6 +1,7 @@
 package temporalfilter
 
 import (
+	"math"
 	"math/rand/v2"
 	"os"
 	"sync"
@@ -501,5 +502,8 @@ func TestTickRange(t *testing.T) {
 	}
 	if _, err := New(Config{Capacity: 1000, Horizon: 24 * time.Hour, Resolution: time.Nanosecond}); err == nil {
 		t.Error("New accepted a horizon of a day in nanoseconds (8.6e13 ticks)")
+	}
+	if _, err := New(Config{Capacity: 1000, Horizon: time.Minute, Load: math.NaN()}); err == nil {
+		t.Error("New accepted a Load of NaN")
 	}
 }

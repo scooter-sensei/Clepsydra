@@ -90,18 +90,37 @@ func waitFor(t *testing.T, done chan struct{}, what string) {
 	}
 }
 
-// TestCountAcrossSameTagHandOver (claims A29): K's touch at the tick of its
-// last checks K's slot, then, before its count's CAS, an insert of K2,
-// whose tag is K's, evicts K (one event, the lightest of the 8 slots) and
-// takes its slot with a fresh register bit-identical to K's. The CAS from
-// K's register then succeeds, into K2's: before, K's history went to the
-// stash without the touch (case 12598's kind).
+// TestCountAcrossSameTagHandOver (claims A29): K's second touch checks K's
+// slot, then, before its count's swap, an insert of K2, whose tag is K's,
+// evicts K (one event, the lightest of the 8 slots) and takes its slot with
+// a fresh register bit-identical to K's. The count's swap compares word0 as
+// well as word1, so it fails on K2's word0, and K's touch counts in K's own
+// history: each key reads exactly its own touches. Before, the count was a
+// CAS of word1 alone, which went into K2's register, and K2 read one high
+// (case 12598's kind; R1's case 1290). At K's last tick, and at a later
+// tick of the same unit, where the swap also moves K's last touch.
 func TestCountAcrossSameTagHandOver(t *testing.T) {
+	for _, later := range []bool{false, true} {
+		name := "same-tick"
+		if later {
+			name = "later-tick"
+		}
+		t.Run(name, func(t *testing.T) {
+			realignModes(t, func(t *testing.T) { countAcrossSameTagHandOver(t, later) })
+		})
+	}
+}
+
+func countAcrossSameTagHandOver(t *testing.T, later bool) {
 	f := newMinuteFilter(t, 4)
 	if f.lines != 2 {
 		t.Fatalf("lines %d, want 2", f.lines)
 	}
 	const t0, T = 60_000, 0x5a5
+	t1 := uint64(t0)
+	if later {
+		t1 = t0 + 1 // the same unit
+	}
 	fps := twoLineFPs(f, 0, 0x1100, 9)
 	for j := range 7 { // two events each
 		h := keyAt(f, uint64(j%2), fps[j], 0x100+uint64(j))
@@ -111,7 +130,7 @@ func TestCountAcrossSameTagHandOver(t *testing.T) {
 	k, k2 := keyAt(f, 1, fps[7], T), keyAt(f, 0, fps[8], T)
 	f.TouchAt(k, 0, t0)
 	ks := slotsOf(f, k)
-	if len(ks) != 1 || f.Occupancy(t0) != 8 {
+	if len(ks) != 1 || f.Occupancy(t0) != 8 || f.unitOf(t1) != f.unitOf(t0) {
 		t.Fatalf("setup: K in %v, occupancy %d", ks, f.Occupancy(t0))
 	}
 	i, kw1 := ks[0], atomic.LoadUint64(&f.words[ks[0]+1])
@@ -126,15 +145,15 @@ func TestCountAcrossSameTagHandOver(t *testing.T) {
 		same = len(sl) == 1 && sl[0] == i && atomic.LoadUint64(&f.words[i+1]) == kw1
 	}
 	defer func() { testHookBumping = nil }()
-	f.TouchAt(k, 0, t0)
+	f.TouchAt(k, 0, t1)
 	testHookBumping = nil
 	if !fired || !same {
 		t.Fatalf("K2 did not take K's slot with K's word1 (%#x) during K's count", kw1)
 	}
-	if r := f.CountAt(k, f.horizon, t0); r.Upper < 2 && !r.Saturated {
+	if r := f.CountAt(k, f.horizon, t1); r.Count != 2 || r.Upper != 2 {
 		t.Fatalf("K reads %+v after 2 touches", r)
 	}
-	if r := f.CountAt(k2, f.horizon, t0); r.Upper < 1 {
+	if r := f.CountAt(k2, f.horizon, t1); r.Count != 1 || r.Upper != 1 {
 		t.Fatalf("K2 reads %+v after 1 touch", r)
 	}
 }
@@ -520,14 +539,15 @@ func readAcrossSameTagHandOver(t *testing.T) {
 	}
 }
 
-// TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count lands in
-// K2's register, as in TestCountAcrossSameTagHandOver; then, before K's
-// touch reads word0 again, a touch of K2 10 units on holds the slot
-// (realign) for 20 ms. word0 is K2's and word1 busy: the touch must wait
-// out the hold, which puts back a register of K's tag, and count afresh.
-// Reading the busy word1 as another tag, K would read one low. With
-// realign's 16-byte CAS there is no hold: K's touch finds K2's realign
-// done, with K's tag in word1.
+// TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count meets K2
+// in K's slot with K's register bit for bit, as in
+// TestCountAcrossSameTagHandOver; then, before K's swap, a touch of K2 10
+// units on takes the slot (realign: word1 busy under a hold for 20 ms, or
+// one 16-byte swap). K's swap fails on the slot's words, and K's touch
+// looks again, waiting out the hold (which counts as a move of K's stripe,
+// the tag being K's), and counts in K's own history: K reads its 2 and K2
+// its 2. Before, the count's CAS went into K2's register, and the touch
+// then had to wait out the hold to tell where it had gone.
 func TestCountIntoHeldSameTagSlotLooksAgain(t *testing.T) {
 	realignModes(t, countIntoHeldSameTagSlot)
 }
@@ -555,7 +575,7 @@ func countIntoHeldSameTagSlot(t *testing.T) {
 	stage := 0
 	var inHold atomic.Bool
 	held, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	testHookStamped = func() { // K2's realign, word1 busy
+	testHookStamped = func() { // K2's realign: word1 busy, or its swap done
 		if inHold.CompareAndSwap(false, true) {
 			close(held)
 			<-release
@@ -567,29 +587,27 @@ func countIntoHeldSameTagSlot(t *testing.T) {
 			f.TouchAt(k2, 0, t0)
 			if sl := slotsOf(f, k2); len(sl) == 1 && sl[0] == i && atomic.LoadUint64(&f.words[i+1]) == kw1 {
 				stage = 2
+				go func() {
+					f.TouchAt(k2, 0, t1)
+					close(done)
+				}()
+				<-held
+				time.AfterFunc(20*time.Millisecond, func() { close(release) })
 			}
 		}
 	}
-	testHookBumped = func(j int) {
-		if stage == 2 && j == i {
-			stage = 3
-			go func() {
-				f.TouchAt(k2, 0, t1)
-				close(done)
-			}()
-			<-held
-			time.AfterFunc(20*time.Millisecond, func() { close(release) })
-		}
-	}
-	defer func() { testHookStamped, testHookBumping, testHookBumped = nil, nil, nil }()
+	defer func() { testHookStamped, testHookBumping = nil, nil }()
 	f.TouchAt(k, 0, t0)
-	testHookBumping, testHookBumped = nil, nil
-	if stage != 3 {
-		t.Fatalf("stage %d: K's count did not land in K2's slot", stage)
+	testHookBumping = nil
+	if stage != 2 {
+		t.Fatalf("stage %d: K2 did not take K's slot with K's word1 during K's count", stage)
 	}
 	waitFor(t, done, "K2's touch")
-	if r := f.CountAt(k, f.horizon, t0); r.Upper < 2 && !r.Saturated {
+	if r := f.CountAt(k, f.horizon, t1); r.Count != 2 || r.Upper != 2 {
 		t.Fatalf("K reads %+v after 2 touches", r)
+	}
+	if r := f.CountAt(k2, f.horizon, t1); r.Upper != 2 {
+		t.Fatalf("K2 reads %+v after 2 touches", r)
 	}
 }
 

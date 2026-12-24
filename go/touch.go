@@ -327,13 +327,11 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 				if !f.stamp(i, w0, old, tg, now) {
 					continue
 				}
-			} else if now > last && !atomic.CompareAndSwapUint64(&f.words[i], w0, w0&^tsMask|now) {
-				continue
+				if testHookStamped != nil {
+					testHookStamped()
+				}
 			}
-			if nu > lu && testHookStamped != nil {
-				testHookStamped()
-			}
-			w1, ref, over, ok = f.bump(i, fpd, tg, now, nu, last, lu)
+			w1, ref, over, ok = f.bump(i, fpd, tg, now, nu, last, lu) // and the last touch, in the same unit
 		}
 		if !ok {
 			continue // the slot was handed to another key, or moved on, meanwhile; look again
@@ -414,8 +412,8 @@ func (f *Filter) stamp(i int, w0, p, tg, now uint64) bool {
 // published; while word1 is busy, a lookup that misses the slot looks
 // again: the hold counts as a move of the key's stripe. A count that
 // overflows sets the saturated bit before word1 is published, while no
-// hand-off can take the slot (by an OR: a touch's CAS of the last touch may
-// move word0 meanwhile). ok is false if the slot changed meanwhile.
+// hand-off can take the slot (by an OR). ok is false if the slot changed
+// meanwhile.
 func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64) (w1 uint64, over, ok bool) {
 	checkTick(now)
 	if old>>tagShift != tg || isHot(old) && age(now, w0&tsMask) <= f.horizon {
@@ -460,7 +458,7 @@ func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64)
 // A33): word1 never goes busy, so no lookup looks again and no move is
 // counted, and a touch whose two loads straddle the CAS fails its own CAS
 // from what it read. The CAS compares word0 too: a slot handed meanwhile to
-// a key of old's tag can hold old bit for bit (promote). A promotion takes
+// a key of old's tag can hold old bit for bit (bump). A promotion takes
 // its entry first and publishes it by the same CAS, and closes it again if
 // the CAS fails. A count that overflows writes the saturated bit in the same
 // CAS.

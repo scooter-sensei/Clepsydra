@@ -58,7 +58,7 @@ The public API keeps [the Rust API Guidelines](https://rust-lang.github.io/api-g
 | `ct.go` | `src/ct.rs` | ConstantTime's pads and the placement steps |
 | `batch.go` | `src/batch.rs` | the batches and their prefetching |
 | `decay.go` | `src/decay.rs` | the decay sweep |
-| `register.go` | `src/register.rs` | the velocity register, `bump`, `unpoint`, `strayed`, `mass`, `estimate` |
+| `register.go` | `src/register.rs` | the velocity register, `bump`, `unpoint`, `mass`, `estimate` |
 | `hot.go` | `src/hot.rs` | hot entries |
 | `ghost.go` | `src/ghost.rs` | the overflow table |
 | `overflow.go` | `src/overflow.rs` | `spill`, the overflow table's allocation, and the count-min sketch the ghost table replaced (behind `Core::cms`, for the experiments and the answer digest) |

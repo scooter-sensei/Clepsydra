@@ -92,14 +92,19 @@ std::pair<u64, bool> Core::nextRegU(u64 old, u64 tg, u64 last, u64 now, i64 last
 }
 
 // bump counts one event at now in the register of the slot at word index i,
-// which must still hold the caller's key (fpd, tg). It reports false if the
-// slot has been handed to another key since the caller found it (claims A29).
-// A count that overflows while the slot has no saturated bit writes the bit
-// in its own step, from both words read (swap2), also when the register can't
-// count it and word1 stays as it is: a promotion that copied the register
-// without the bit must not go in beside it. A move or an eviction takes a slot
-// only by CASes from the two words it copied, so no copy holds the spilled
-// register without the bit (go/register.go).
+// which must still hold the caller's key (fpd, tg), and moves word0's last
+// touch to now if now is later, in the same step. It reports false if the
+// slot has been handed to another key since the caller found it. The count is
+// a swap of both words from the two values read (word1, then word0): by one
+// 16-byte CAS, or else under a hold of word1 with word0 compared under it. A
+// slot handed meanwhile to a key with the same tag can hold a register
+// bit-identical to the one read, and a swap of word1 alone would count there
+// (claims A29). A register that can't count the event (full in every
+// bucket) leaves word1 as it is, and the swap still compares it: a promotion that
+// copied the register without the bit must not go in beside it. A promotion is published by the same swap. A count that
+// overflows sets the saturated bit in word0 by the same swap: a move or an eviction copies both words, so no copy holds
+// the spilled register without the bit. Before, touch set it after the count, on whatever the slot held by then, and a
+// key moved or evicted between the two read low.
 bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, u64& w1, u64& ref, bool& overflow) {
   AU64& a0 = words[static_cast<std::size_t>(i)];
   AU64& a1 = words[static_cast<std::size_t>(i) + 1];
@@ -112,7 +117,13 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, u64& 
       return false;
     }
     ref = w0 & tsMask;
+    u64 n0 = now > ref ? (w0 & ~tsMask) | now : w0;  // word0 after the touch
     if (isHot(old)) {
+      if (n0 != w0) {  // the last touch first: the count goes to the entry
+        if (!cas(a0, w0, n0)) continue;
+        w0 = n0;
+        ref = now;
+      }
       u64 id = slotID(static_cast<u64>(i / wordsPerLine), w0, old);
       if (testHookHotAdding) testHookHotAdding(i);
       if (hotAdd(old, id, now, &a1, fpd)) {
@@ -136,43 +147,34 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, u64& 
     }
     i64 refU = lu;
     if (ref == last) {
-    } else if (ref == now) {  // the caller's own CAS
+    } else if (ref == now) {
       refU = nu;
     } else {
       refU = unitOf(ref);
     }
     auto [nw, over] = nextRegU(old, tg, ref, now, refU, nu, false);
+    u64 ver = 0;  // the entry of a promotion, locked until word1 points to it
     if (over) {
-      u64 pw = 0;
-      if (promote(i, w0, old, tg, ref, now, pw)) {
-        w1 = pw;
-        overflow = false;
-        return true;
+      if (auto [pw, x] = hotEntryFor(i, w0, old, tg, ref, now); pw != 0) {
+        nw = pw;
+        over = false;
+        ver = x;
       }
     }
+    if (over) n0 |= satBit;  // with the count it marks
     if (testHookBumping) testHookBumping(i);
-    if (over && (w0 & satBit) == 0) {
-      if (!swap2(i, w0, old, w0 | satBit, nw, tg)) {
-        continue;
-      }
-      if (nw != old && testHookBumped) testHookBumped(i);
-      w1 = nw;
-      overflow = true;
-      return true;
-    }
-    if (nw == old) {
+    if (nw == old && n0 == w0) {  // nothing to write
       w1 = nw;
       overflow = over;
       return true;
     }
-    if (cas(a1, old, nw)) {
-      if (testHookBumped) testHookBumped(i);
-      if ((a0.load() >> 47) != fpd && strayed(i, tg)) {
-        w1 = ref = 0;
-        overflow = false;
-        return false;  // the count went to another key: count afresh
-      }
+    bool swapped = swap2(i, w0, old, n0, nw, tg);
+    if (ver != 0) hotEnd(nw, ver, !swapped);  // given back if never published
+    if (swapped) {
+      if (ver != 0) promoted.fetch_add(1);
+      if (nw != old && testHookBumped) testHookBumped(i);
       w1 = nw;
+      ref = n0 & tsMask;
       overflow = over;
       return true;
     }
@@ -189,9 +191,9 @@ bool Core::swap2(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg) {
 // swapHeld replaces slot i's words w0, old (a register of tag tg) by n0, nw if
 // it still holds them, without a 16-byte CAS: word1 goes busy by a CAS from
 // old, counted as a move of tg's stripe, then word0 is compared and replaced,
-// then nw is published. A swap that fails on word0 (another key of tag tg
-// with old bit for bit, a touch's CAS of the last touch, clearSat) puts old
-// back and is looked at again by the caller.
+// then nw is published. A CAS from old can take a slot handed to another key
+// of tag tg whose register is old bit for bit: word0 then differs, and old
+// goes back as it was.
 bool Core::swapHeld(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg) {
   AU64* p = &words[static_cast<std::size_t>(i)];
   MoveCount& m = moveOf(tg);
@@ -200,7 +202,7 @@ bool Core::swapHeld(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg) {
     m.done.fetch_add(1);
     return false;
   }
-  if (!cas(p[0], w0, n0)) {
+  if (!cas(p[0], w0, n0)) {  // n0 == w0 compares
     p[1].store(old);
     m.done.fetch_add(1);
     return false;
@@ -252,16 +254,6 @@ bool Core::unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64
   hotEnd(old, ver, false);
   p[1].store(w1);
   return true;
-}
-
-// strayed reports whether bump's count may have gone to another key: word1
-// tells once any hold of the slot is over (claims A29).
-bool Core::strayed(i64 i, u64 tg) const {
-  for (;;) {
-    u64 w1 = words[static_cast<std::size_t>(i) + 1].load();
-    if ((w1 >> tagShift) != tagBusy) return w1 != 0 && (w1 >> tagShift) == tg;  // 0: a free slot
-    gosched();
-  }
 }
 
 // mass is the event count of the key with identity id in buckets that still

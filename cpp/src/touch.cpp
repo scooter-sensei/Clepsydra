@@ -221,11 +221,9 @@ Result Core::touch(u64 h, u64 window, u64 now, bool wantCount, i64 i0) {
         if (testHookStamping) testHookStamping();
         checkTick(now);
         if (!stamp(i, w0, old, tg, now)) continue;
-      } else if (now > last && !cas(a0, w0, (w0 & ~tsMask) | now)) {
-        continue;
+        if (testHookStamped) testHookStamped();
       }
-      if (nu > lu && testHookStamped) testHookStamped();
-      ok = bump(i, fpd, tg, now, nu, last, lu, w1, ref, over);
+      ok = bump(i, fpd, tg, now, nu, last, lu, w1, ref, over);  // and the last touch, in the same unit
     }
     if (!ok) continue;                      // handed to another key, or moved on, meanwhile; look again
     bool sat = over || (w0 & satBit) != 0;  // an overflowing count wrote the bit with its register

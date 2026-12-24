@@ -383,44 +383,17 @@ func (f *Filter) hotClose(idx, id uint64) (v view, ok bool) {
 	return v, ok
 }
 
-// promote moves the register of the key in slot i (word index; w0 and old:
-// its words, last: its lastTouch before this touch) to a hot entry with
-// this touch counted, instead of letting the touch spill. It returns the
-// slot's new word1, or ok false if no entry is free, a word changed
-// meanwhile, or the slot is another key's (claims A29).
-func (f *Filter) promote(i int, w0, old, tg, last, now uint64) (w1 uint64, ok bool) {
-	w1, ver := f.hotEntryFor(i, w0, old, tg, last, now)
-	if w1 == 0 {
-		return 0, false
-	}
-	// Published under a hold, counted as a move, not by a CAS from old: a
-	// slot handed to a key with old's tag can hold old bit for bit, and
-	// would point to this key's entry. Under the hold, word0 says whose the
-	// slot is. It must also have the saturated bit and the unit that the
-	// entry was copied with: a full register is the same old in the next
-	// unit, once that has filled it again, and the entry would date its counts
-	// a unit back; and a touch that could not count in old, with no entry
-	// free, has set the bit instead.
-	m := f.moveOf(tg)
-	m.begun.Add(1)
-	defer m.done.Add(1)
-	if !atomic.CompareAndSwapUint64(&f.words[i+1], old, busy) {
-		f.hotEnd(w1, ver, true) // never published
-		return 0, false
-	}
-	if a := atomic.LoadUint64(&f.words[i]); a != w0 && (a>>46 != w0>>46 || f.unitOf(a&tsMask) != f.unitOf(last)) {
-		atomic.StoreUint64(&f.words[i+1], old)
-		f.hotEnd(w1, ver, true)
-		return 0, false
-	}
-	atomic.StoreUint64(&f.words[i+1], w1)
-	f.hotEnd(w1, ver, false)
-	f.promoted.Add(1)
-	return w1, true
-}
+// A promotion moves the register of the key in slot i to a hot entry with
+// the touch counted, instead of letting the touch spill: hotEntryFor takes
+// the entry, locked, and the touch's own swap of both words publishes its
+// pointer (bump, realign2U), and then unlocks it, or gives it back if the
+// swap fails (hotEnd). Not by a CAS of word1 from the register: a slot
+// handed to a key with its tag can hold it bit for bit, and would point to
+// this key's entry (claims A29).
 
-// promoteHeld is promote for a touch that holds slot i's word1 busy
-// (realign), which publishes w1 itself and then unlocks its entry (hotEnd).
+// promoteHeld is a promotion for a touch that holds slot i's word1 busy
+// (realign without a 16-byte CAS), which publishes w1 itself and then
+// unlocks its entry (hotEnd).
 func (f *Filter) promoteHeld(i int, w0, old, tg, last, now uint64) (w1, ver uint64) {
 	if w1, ver = f.hotEntryFor(i, w0, old, tg, last, now); w1 != 0 {
 		f.promoted.Add(1)

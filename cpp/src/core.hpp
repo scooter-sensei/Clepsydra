@@ -576,7 +576,6 @@ struct Core {
   bool swapHeld(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg);
   bool swap2(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg);
   bool unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64 id, u64& w1, u64& ref);
-  bool strayed(i64 i, u64 tg) const;
   u64 mass(u64 id, u64 w1, u64 last, u64 now) const;
   u64 viewMass(const View& v, u64 now) const;
   std::pair<Result, bool> estimate(u64 id, u64 w1, u64 last, u64 now, u64 window, bool sat) const;
@@ -659,7 +658,6 @@ struct Core {
   bool demoteSlot(AU64* slot, u64 p, u64 nw, i64 u, u64 fpd);
   std::pair<u64, u64> hotAlloc(u64 id, View& v, u64 now);
   std::pair<View, bool> hotClose(u64 idx, u64 id);
-  bool promote(i64 i, u64 w0, u64 old, u64 tg, u64 last, u64 now, u64& w1);
   std::pair<u64, u64> promoteHeld(i64 i, u64 w0, u64 old, u64 tg, u64 last, u64 now);
   std::pair<u64, u64> hotEntryFor(i64 i, u64 w0, u64 old, u64 tg, u64 last, u64 now);
   std::pair<View, bool> viewOf(u64 id, u64 w1, u64 last) const;

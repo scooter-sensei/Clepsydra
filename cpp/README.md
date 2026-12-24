@@ -83,7 +83,7 @@ The two deterministic tests fail on every run of the mutants they cover (the fre
 | `ct.go` | `src/ct.cpp` | ConstantTime's pads and the placement steps |
 | `batch.go` | `src/batch.cpp` | the batches and their prefetching |
 | `decay.go` | `src/decay.cpp` | the decay sweep |
-| `register.go` | `src/register.cpp` | the velocity register, `bump`, `unpoint`, `strayed`, `mass`, `estimate` |
+| `register.go` | `src/register.cpp` | the velocity register, `bump`, `unpoint`, `mass`, `estimate` |
 | `hot.go` | `src/hot.cpp` | hot entries |
 | `ghost.go` | `src/ghost.cpp` | the overflow table |
 | `overflow.go` | `src/overflow.cpp` | `spill`, the overflow table's allocation, and the count-min sketch the ghost table replaced (behind `Core::cms`, for the experiments and the answer digest) |

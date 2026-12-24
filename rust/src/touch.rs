@@ -348,13 +348,9 @@ impl Core {
                     if !self.stamp(i, w0, old, tg, now) {
                         continue;
                     }
-                } else if now > last && !cas(self.w(i), w0, (w0 & !TS_MASK) | now) {
-                    continue;
-                }
-                if nu > lu {
                     hooks::STAMPED.run(());
                 }
-                (w1, rf, over, ok) = self.bump(i, fpd, tg, now, nu, last, lu);
+                (w1, rf, over, ok) = self.bump(i, fpd, tg, now, nu, last, lu); // and the last touch, in the same unit
             }
             if !ok {
                 continue; // the slot was handed to another key, or moved on, meanwhile; look again
@@ -433,9 +429,8 @@ impl Core {
     /// then word1 is published; while word1 is busy, a lookup that misses the
     /// slot looks again: the hold counts as a move of the key's stripe. A
     /// count that overflows sets the saturated bit before word1 is published,
-    /// while no hand-off can take the slot (by an OR: a touch's CAS of the
-    /// last touch may move word0 meanwhile). ok is false if the slot changed
-    /// meanwhile.
+    /// while no hand-off can take the slot (by an OR). ok is false if the
+    /// slot changed meanwhile.
     ///
     /// Returns (w1, over, ok).
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
@@ -484,7 +479,7 @@ impl Core {
     /// move is counted, and a touch whose two loads straddle the CAS fails
     /// its own CAS from what it read. The CAS compares word0 too: a slot
     /// handed meanwhile to a key of old's tag can hold old bit for bit
-    /// (promote). A promotion takes its entry first and publishes it by the
+    /// (bump). A promotion takes its entry first and publishes it by the
     /// same CAS, and closes it again if the CAS fails. A count that overflows
     /// writes the saturated bit in the same CAS.
     #[cfg(all(test, target_arch = "x86_64"))] // cas2_test's, as Go's cas2_amd64_test.go

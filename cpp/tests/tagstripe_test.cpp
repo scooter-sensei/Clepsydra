@@ -126,7 +126,7 @@ void countIntoHeldSameTagSlot() {
   std::atomic<int> stage{0};
   std::atomic<bool> inHold{false}, held{false}, release{false};
   DonePtr done;
-  testHookStamped = [&] {  // K2's realign, word1 busy
+  testHookStamped = [&] {  // K2's realign: word1 busy, or its swap done
     bool f0 = false;
     if (inHold.compare_exchange_strong(f0, true)) {
       held.store(true);
@@ -137,26 +137,59 @@ void countIntoHeldSameTagSlot() {
     if (stage == 0 && j == i) {
       stage = 1;
       f.TouchAt(k2, 0, t0);
-      if (auto sl = slotsOf(c, k2); sl.size() == 1 && sl[0] == i && word(c, i + 1) == kw1) stage = 2;
-    }
-  };
-  testHookBumped = [&](i64 j) {
-    if (stage == 2 && j == i) {
-      stage = 3;
-      done = go([&] { f.TouchAt(k2, 0, t1); });
-      while (!held.load()) std::this_thread::yield();
-      std::thread([&release] {
-        std::this_thread::sleep_for(20ms);
-        release.store(true);
-      }).detach();
+      if (auto sl = slotsOf(c, k2); sl.size() == 1 && sl[0] == i && word(c, i + 1) == kw1) {
+        stage = 2;
+        done = go([&] { f.TouchAt(k2, 0, t1); });
+        while (!held.load()) std::this_thread::yield();
+        std::thread([&release] {
+          std::this_thread::sleep_for(20ms);
+          release.store(true);
+        }).detach();
+      }
     }
   };
   f.TouchAt(k, 0, t0);
   testHookBumping = nullptr;
-  testHookBumped = nullptr;
-  if (stage != 3) FATALF("stage %d: K's count did not land in K2's slot", stage.load());
+  if (stage != 2) FATALF("stage %d: K2 did not take K's slot with K's word1 during K's count", stage.load());
   WAIT_FOR(done, "K2's touch");
-  if (Result r = f.CountAt(k, c.horizon, t0); r.Upper < 2 && !r.Saturated) FATALF("K reads %+v after 2 touches", r);
+  if (Result r = f.CountAt(k, c.horizon, t1); r.Count != 2 || r.Upper != 2) FATALF("K reads %+v after 2 touches", r);
+  if (Result r = f.CountAt(k2, c.horizon, t1); r.Upper != 2) FATALF("K2 reads %+v after 2 touches", r);
+}
+
+void countAcrossSameTagHandOver(bool later) {
+  Hooks hooks;
+  auto fp = newMinuteFilter(4);
+  Filter& f = *fp;
+  Core& c = core(f);
+  if (c.lines != 2) FATALF("lines %d, want 2", c.lines);
+  const u64 t0 = 60'000, T = 0x5a5;
+  const u64 t1 = later ? t0 + 1 : t0;  // the same unit
+  auto fps = twoLineFPs(c, 0, 0x1100, 9);
+  for (int j = 0; j < 7; j++) {  // two events each
+    u64 h = keyAt(c, static_cast<u64>(j % 2), fps[static_cast<std::size_t>(j)], 0x100 + static_cast<u64>(j));
+    f.TouchAt(h, 0, t0);
+    f.TouchAt(h, 0, t0);
+  }
+  u64 k = keyAt(c, 1, fps[7], T), k2 = keyAt(c, 0, fps[8], T);
+  f.TouchAt(k, 0, t0);
+  auto ks = slotsOf(c, k);
+  if (ks.size() != 1 || f.Occupancy(t0) != 8 || c.unitOf(t1) != c.unitOf(t0))
+    FATALF("setup: K in %v, occupancy %d", ks, f.Occupancy(t0));
+  i64 i = ks[0];
+  u64 kw1 = word(c, i + 1);
+  bool fired = false, same = false;
+  testHookBumping = [&](i64 j) {
+    if (fired || j != i) return;
+    fired = true;
+    f.TouchAt(k2, 0, t0);
+    auto sl = slotsOf(c, k2);
+    same = sl.size() == 1 && sl[0] == i && word(c, i + 1) == kw1;
+  };
+  f.TouchAt(k, 0, t1);
+  testHookBumping = nullptr;
+  if (!fired || !same) FATALF("K2 did not take K's slot with K's word1 (%#x) during K's count", kw1);
+  if (Result r = f.CountAt(k, c.horizon, t1); r.Count != 2 || r.Upper != 2) FATALF("K reads %+v after 2 touches", r);
+  if (Result r = f.CountAt(k2, c.horizon, t1); r.Count != 1 || r.Upper != 1) FATALF("K2 reads %+v after 1 touch", r);
 }
 
 void staleHotReset(u64 gap) {
@@ -185,42 +218,18 @@ void staleHotReset(u64 gap) {
 }
 }  // namespace
 
-// TestCountAcrossSameTagHandOver (claims A29): K's touch at the tick of its
-// last checks K's slot, then, before its count's CAS, an insert of K2, whose
-// tag is K's, evicts K and takes its slot with a fresh register bit-identical
-// to K's. The CAS from K's register then succeeds, into K2's.
+// TestCountAcrossSameTagHandOver (claims A29): K's second touch checks K's
+// slot, then, before its count's swap, an insert of K2, whose tag is K's,
+// evicts K and takes its slot with a fresh register bit-identical to K's. The
+// swap compares word0 as well as word1, so it fails on K2's word0, and K's
+// touch counts in K's own history: each key reads exactly its own touches
+// (before, the CAS of word1 alone went into K2's register, and K2 read one
+// high). At K's last tick, and at a later tick of the same unit.
 TEST(TestCountAcrossSameTagHandOver) {
-  Hooks hooks;
-  auto fp = newMinuteFilter(4);
-  Filter& f = *fp;
-  Core& c = core(f);
-  if (c.lines != 2) FATALF("lines %d, want 2", c.lines);
-  const u64 t0 = 60'000, T = 0x5a5;
-  auto fps = twoLineFPs(c, 0, 0x1100, 9);
-  for (int j = 0; j < 7; j++) {  // two events each
-    u64 h = keyAt(c, static_cast<u64>(j % 2), fps[static_cast<std::size_t>(j)], 0x100 + static_cast<u64>(j));
-    f.TouchAt(h, 0, t0);
-    f.TouchAt(h, 0, t0);
+  for (bool later : {false, true}) {
+    check::log(later ? "- later-tick" : "- same-tick");
+    realignModes([later] { countAcrossSameTagHandOver(later); });
   }
-  u64 k = keyAt(c, 1, fps[7], T), k2 = keyAt(c, 0, fps[8], T);
-  f.TouchAt(k, 0, t0);
-  auto ks = slotsOf(c, k);
-  if (ks.size() != 1 || f.Occupancy(t0) != 8) FATALF("setup: K in %v, occupancy %d", ks, f.Occupancy(t0));
-  i64 i = ks[0];
-  u64 kw1 = word(c, i + 1);
-  bool fired = false, same = false;
-  testHookBumping = [&](i64 j) {
-    if (fired || j != i) return;
-    fired = true;
-    f.TouchAt(k2, 0, t0);
-    auto sl = slotsOf(c, k2);
-    same = sl.size() == 1 && sl[0] == i && word(c, i + 1) == kw1;
-  };
-  f.TouchAt(k, 0, t0);
-  testHookBumping = nullptr;
-  if (!fired || !same) FATALF("K2 did not take K's slot with K's word1 (%#x) during K's count", kw1);
-  if (Result r = f.CountAt(k, c.horizon, t0); r.Upper < 2 && !r.Saturated) FATALF("K reads %+v after 2 touches", r);
-  if (Result r = f.CountAt(k2, c.horizon, t0); r.Upper < 1) FATALF("K2 reads %+v after 1 touch", r);
 }
 
 // TestCountThenEvictionCountsOnce (claims A29): right after K's count's CAS,
@@ -530,11 +539,11 @@ static void readAcrossSameTagHandOver() {
 
 TEST(TestReadAcrossSameTagHandOverLooksAgain) { realignModes(readAcrossSameTagHandOver); }
 
-// TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count lands in
-// K2's register; then, before K's touch reads word0 again, a touch of K2 10
-// units on holds the slot (realign) for 20 ms. The touch must wait out the
-// hold, which puts back a register of K's tag, and count afresh. With
-// realign's 16-byte CAS there is no hold.
+// TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count meets K2 in
+// K's slot with K's register bit for bit; then, before K's swap, a touch of K2
+// 10 units on takes the slot (realign: word1 busy under a hold for 20 ms, or
+// one 16-byte swap). K's swap fails, and its touch looks again, waiting out
+// the hold, and counts in K's own history: K reads its 2 and K2 its 2.
 TEST(TestCountIntoHeldSameTagSlotLooksAgain) { realignModes(countIntoHeldSameTagSlot); }
 
 // TestTornOpenScanHoldHidesKey (claims A28): K's second touch runs while L

@@ -219,6 +219,7 @@ Result Core::touch(u64 h, u64 window, u64 now, bool wantCount, i64 i0) {
     } else {
       if (nu > lu) {  // a hot key into a new unit: word0 moves only while word1 still points to the entry
         if (testHookStamping) testHookStamping();
+        checkTick(now);
         if (!stamp(i, w0, old, tg, now)) continue;
       } else if (now > last && !cas(a0, w0, (w0 & ~tsMask) | now)) {
         continue;

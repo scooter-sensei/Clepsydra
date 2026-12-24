@@ -323,6 +323,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 				if testHookStamping != nil {
 					testHookStamping()
 				}
+				checkTick(now)
 				if !f.stamp(i, w0, old, tg, now) {
 					continue
 				}

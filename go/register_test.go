@@ -1,6 +1,7 @@
 package temporalfilter
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"sync"
@@ -243,4 +244,59 @@ func TestFullBucketRace(t *testing.T) {
 				round, sum, satPerUnit+workers*each, w0&tsMask, clock.Load(), w0&satBit != 0, behind.Load())
 		}
 	}
+}
+
+// TestCountMovesWithLastTouch: a touch inside the last touch's unit moves
+// word0 (the last touch, the drip log's push) and the count by one swap
+// (claims A50). One goroutine touches K at a new tick each time; another
+// reads word0, word1 and word0 again: ticks don't repeat, so equal word0s
+// were there with that word1, whose newest bucket must count every touch of
+// the unit up to word0's tick. A word0 written ahead of its count shows as a
+// count one short.
+func TestCountMovesWithLastTouch(t *testing.T) {
+	realignModes(t, func(t *testing.T) {
+		f := newMinuteFilter(t, 1000)
+		k := mix64(1)
+		start := f.unit * 40
+		f.TouchAt(k, 0, start)
+		i := f.locate(k, fingerprint(k), tag(k))
+		const perUnit = 24 // below a bucket's and a promotion's limit
+		var done atomic.Bool
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer done.Store(true)
+			for u := range uint64(20_000) {
+				for j := range uint64(perUnit) {
+					f.TouchAt(k, 0, start+(u+1)*f.unit+j)
+				}
+			}
+		}()
+		pairs, bad, first := 0, 0, ""
+		for !done.Load() {
+			a := atomic.LoadUint64(&f.words[i])
+			w1 := atomic.LoadUint64(&f.words[i+1])
+			if atomic.LoadUint64(&f.words[i]) != a || w1>>tagShift != tag(k) || isHot(w1) {
+				continue
+			}
+			j := (a & tsMask) % f.unit
+			if a&tsMask < start+f.unit || j == 0 { // a unit's first touch stamps and realigns
+				continue
+			}
+			pairs++
+			if n := w1 & (1<<bucketBits0 - 1); n != j+1 {
+				if bad++; bad == 1 {
+					first = fmt.Sprintf("; first: last touch %d, touch %d of its unit, word1 %#x counts %d", a&tsMask, j+1, w1, n)
+				}
+			}
+		}
+		wg.Wait()
+		if t.Logf("%d pairs read, %d bad", pairs, bad); pairs < 1000 {
+			t.Skipf("only %d pairs read", pairs)
+		}
+		if bad > 0 {
+			t.Errorf("%d of %d pairs hold a last touch without its count%s", bad, pairs, first)
+		}
+	})
 }

@@ -191,7 +191,8 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 	for i := range heavy {
 		heavy[i] = key(1<<40 | uint64(i))
 	}
-	tr := &fuzzTruth{ev: map[uint64][]uint64{}, horizon: H, newest: newest.Load()}
+	reach := 9*f.unit + maxLag + 1 // as fuzzCase's: no answer counts an event further behind its window
+	tr := &fuzzTruth{ev: map[uint64][]uint64{}, horizon: H, newest: newest.Load(), keep: reach + maxLag}
 	pools := []float64{0.25, 0.5, 1, 2, 4, 8}
 	pool, phaseLeft := uint64(share), 0
 	tick, acc := float64(H)/perH, 0.0
@@ -204,6 +205,13 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 		if r.Saturated {
 			res.sat++
 			return true
+		}
+		if lo := now - min(now, min(window, H)+reach); amp != nil && !straggler && r.Upper > tr.since(h, lo) {
+			if bad := f.readsHigh(h, window, now, tr.since(h, lo)); bad != "" {
+				res.fail = fmt.Sprintf("goroutine %d op %d %s: %s events back to %d (result %+v); key %x window %d now %d; events %v; %s",
+					g, res.ops, op, bad, lo, r, h, window, now, tail(tr.ev[h], 12), f.whereIs(h, now))
+				return false
+			}
 		}
 		tr.newest = max(tr.newest, newest.Load()) // a call at this clock may have expired older events
 		exact := tr.count(h, window, now)
@@ -365,4 +373,33 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 		}
 	}
 	return res
+}
+
+// readsHigh says whether h's register counts more than its had events ("" if
+// not), for a key only the caller touches and no other key's identity
+// (TF_CFUZZ_TAGS): a race must not count one key's event for another (claims
+// A29). The overflow table's part, which counts other keys' too, is taken
+// out; it is read before and after the count, which is taken again if other
+// callers moved it meanwhile.
+func (f *Filter) readsHigh(h, window, now uint64, had int) string {
+	part := func() int {
+		g := f.gh.Load()
+		if g == nil {
+			return 0
+		}
+		s, _ := g.estimate(f.stashID(h, fingerprint(h), tag(h)), min(window, f.horizon), now)
+		return s.Upper
+	}
+	for range 8 {
+		p := part()
+		r := f.CountAt(h, window, now)
+		if part() != p {
+			continue
+		}
+		if !r.Saturated && r.Upper-p > had {
+			return fmt.Sprintf("Upper %d (the overflow's %d) > %d", r.Upper, p, had)
+		}
+		return ""
+	}
+	return ""
 }

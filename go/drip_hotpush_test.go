@@ -30,24 +30,24 @@ func hotPushKey(t *testing.T) (f *Filter, k uint64, i int) {
 	return f, k, s[0]
 }
 
-// TestHotPushOnce: D's touch of K, a tick after its last, has pushed; a second
-// touch of K at the same tick finds the entry gone and puts a register in the
+// TestHotPushOnce: D's touch of K, 3 quanta after its last (ones in the log,
+// which one push more would shift), has pushed; a second touch of K at D's tick finds the entry gone and puts a register in the
 // slot; D then counts in the register, and must not push again. The words
 // equal those of two touches one after the other.
 func TestHotPushOnce(t *testing.T) {
 	realignModes(t, func(t *testing.T) {
 		ref, k, i := hotPushKey(t)
-		ref.TouchAt(k, 0, rgL0+1)
-		ref.TouchAt(k, 0, rgL0+1)
+		ref.TouchAt(k, 0, rgD)
+		ref.TouchAt(k, 0, rgD)
 		f, _, _ := hotPushKey(t)
 		calls := 0
 		testHookHotAdding = func(int) {
 			if calls++; calls == 1 {
-				f.TouchAt(k, 0, rgL0+1)
+				f.TouchAt(k, 0, rgD)
 			}
 		}
 		defer func() { testHookHotAdding = nil }()
-		f.TouchAt(k, 0, rgL0+1)
+		f.TouchAt(k, 0, rgD)
 		if calls != 2 {
 			t.Fatalf("%d touches found the hot pointer, want 2", calls)
 		}

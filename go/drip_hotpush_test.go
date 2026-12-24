@@ -87,3 +87,39 @@ func TestHotPushThenLaterUnit(t *testing.T) {
 		}
 	})
 }
+
+// TestHotStampThenLaterUnit: D's touch of the hot key K has stamped a new unit,
+// its push with it; a touch of K one unit further on comes before D's count,
+// which the entry takes. D's event is then in the log at an earlier unit than
+// the last touch D counts beside: tfdrip clears the log (W4b); tfregrow keeps
+// it, as the sequential order's entry counts the event at its own unit.
+func TestHotStampThenLaterUnit(t *testing.T) {
+	realignModes(t, func(t *testing.T) {
+		f := newMinuteFilter(t, 1000)
+		k := keyAt(f, rgLine, twoLineFPs(f, rgLine, 0x6600, 1)[0], 0x321)
+		for range satPerUnit + 1 {
+			f.TouchAt(k, 0, rgL0)
+		}
+		i := slotsOf(f, k)[0]
+		d, a := rgL0+f.unit, rgL0+2*f.unit
+		calls, pushed := 0, uint64(0)
+		testHookStamped = func() {
+			if calls++; calls == 1 {
+				pushed = f.words[i]
+				f.TouchAt(k, 0, a)
+			}
+		}
+		defer func() { testHookStamped = nil }()
+		f.TouchAt(k, 0, d)
+		if calls < 2 || pushed&tsMask != d || !isHot(f.words[i+1]) || f.words[i]&tsMask != a {
+			t.Fatalf("path not taken: %d stamps, D's at %d (want %d), hot %v, last touch %d (want %d)", calls, pushed&tsMask, d, isHot(f.words[i+1]), f.words[i]&tsMask, a)
+		}
+		want := uint64(0)
+		if regrowOn {
+			want = dripOf(f.next0(pushed, a))
+		}
+		if got := dripOf(f.words[i]); got != want {
+			t.Errorf("log %#x, want %#x", got, want)
+		}
+	})
+}

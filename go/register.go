@@ -264,8 +264,7 @@ func hot(w1 uint64) bool {
 // is in, across bump's attempts and touch's: it is pushed again only into a
 // history from before it (W4c). Such a push may meet its count at a later
 // unit: the log is then cut (W15) or cleared (W4b) with the count, or, where
-// unpoint counts it, after it (dripLate). A hot entry counts an event at its
-// own unit, as the log has it. pt tallies the
+// the entry or unpoint counts it, cleared after it (dripLate). pt tallies the
 // pushes (lab/sw W13).
 func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int64, pushed *bool, pt *pushTally) (w1, ref uint64, overflow, ok bool) {
 	stamped := nu > lu // this attempt's stamp stored word0, the push with it
@@ -303,6 +302,7 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 				if now < ref {
 					f.hotLower(old, id, now)
 				}
+				f.dripLate(i, fpd, ref, now, nu)
 				return old, ref, false, true
 			}
 			if atomic.LoadUint64(&f.words[i+1]) != old {
@@ -386,9 +386,11 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 	}
 }
 
-// dripLate makes the drip log say nothing after unpoint put a register in at
-// ref, a later unit than the touch's (now, in nu): the push went in before
-// it. Under tfregrow unpoint cuts the log with its register (W15).
+// dripLate makes the drip log say nothing after a count at a later unit than
+// its event's (ref, the last touch it was counted beside, is in a later unit
+// than now, in nu) that word0's push could not go in with: a hot entry's, or
+// unpoint's. Under tfregrow the entry counts an event at its own unit, and
+// unpoint cuts the log with its register (W15).
 func (f *Filter) dripLate(i int, fpd, ref, now uint64, nu int64) {
 	if !dripOn || regrowOn || ref <= now || f.unitOf(ref) <= nu {
 		return

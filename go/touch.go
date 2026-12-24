@@ -406,8 +406,8 @@ func (f *Filter) stamp(i int, w0, p, tg, now uint64) bool {
 // last touch (word0 w0) and register (old), or past the horizon of
 // the slot of a hot key (old points to its entry, which it gives up and
 // starts afresh): word0 moves to now and word1 to the register, advanced to
-// now's unit with the touch counted. With CMPXCHG16B (amd64) both move by
-// one CAS (realign2). Elsewhere word1 goes busy, word0 moves, then word1 is
+// now's unit with the touch counted. With a 16-byte CAS (cpu.HasCAS2) both move by
+// one (realign2). Elsewhere word1 goes busy, word0 moves, then word1 is
 // published; while word1 is busy, a lookup that misses the slot looks
 // again: the hold counts as a move of the key's stripe. A count that
 // overflows sets the saturated bit before word1 is published, while no

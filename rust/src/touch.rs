@@ -422,8 +422,8 @@ impl Core {
     /// i's last touch (word0 w0) and register (old), or past the horizon of
     /// the slot of a hot key (old points to its entry, which it gives up and
     /// starts afresh): word0 moves to now and word1 to the register, advanced
-    /// to now's unit with the touch counted. With CMPXCHG16B (x86-64) both
-    /// move by one CAS (realign2). Elsewhere word1 goes busy, word0 moves,
+    /// to now's unit with the touch counted. With a 16-byte CAS (has_cas2) both
+    /// move by one (realign2). Elsewhere word1 goes busy, word0 moves,
     /// then word1 is published; while word1 is busy, a lookup that misses the
     /// slot looks again: the hold counts as a move of the key's stripe. A
     /// count that overflows sets the saturated bit before word1 is published,
@@ -480,7 +480,7 @@ impl Core {
     /// (bump). A promotion takes its entry first and publishes it by the
     /// same CAS, and closes it again if the CAS fails. A count that overflows
     /// writes the saturated bit in the same CAS.
-    #[cfg(all(test, target_arch = "x86_64"))] // cas2_test's, as Go's cas2_amd64_test.go
+    #[cfg(all(test, any(target_arch = "x86_64", target_arch = "aarch64")))] // cas2_test's, as Go's cas2_test.go
     pub(crate) fn realign2(&self, i: isize, w0: u64, old: u64, tg: u64, now: u64) -> (u64, bool, bool) {
         self.realign2_u(i, w0, old, tg, now, self.unit_of(now), self.unit_of(w0 & TS_MASK))
     }

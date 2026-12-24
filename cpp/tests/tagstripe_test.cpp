@@ -1,4 +1,4 @@
-// go/tagstripe_test.go and go/cas2_amd64_test.go: races where a CAS from a
+// go/tagstripe_test.go and go/cas2_test.go: races where a CAS from a
 // value read earlier takes a slot that changed hands: a slot's word1 isn't
 // unique to its occupant, since two keys with the same 12-bit tag have
 // bit-identical first registers in one unit, and a holder reads word0 and
@@ -633,10 +633,10 @@ TEST(TestStaleHotResetKeepsTouches) {
   }
 }
 
-// TestCAS2 (go/cas2_amd64_test.go): CAS2 replaces both words of a slot only
+// TestCAS2 (go/cas2_test.go): CAS2 replaces both words of a slot only
 // when both match, and touches no other word.
 TEST(TestCAS2) {
-  if (!cpu::HasCAS2) SKIP("no CMPXCHG16B, or TF_NOCAS2");
+  if (!cpu::HasCAS2) SKIP("no 16-byte CAS, or TF_NOCAS2");
   auto fp = newMinuteFilter(1000);
   Core& c = core(*fp);
   AU64* p = &c.words[2];  // a slot: 16-byte aligned
@@ -657,13 +657,47 @@ TEST(TestCAS2) {
   }
 }
 
+// TestCAS2Atomic: threads swap both words of one slot, each up by one, while
+// another adds to word1 alone and a last one to word0. No step is lost, so a
+// swap that succeeds compared both words and wrote both at once, against
+// other swaps and against 8-byte atomics on either word.
+TEST(TestCAS2Atomic) {
+  if (!cpu::HasCAS2) SKIP("no 16-byte CAS, or TF_NOCAS2");
+  auto fp = newMinuteFilter(1000);
+  Core& c = core(*fp);
+  AU64 *p = &c.words[2], *q = &c.words[3];
+  constexpr int swappers = 3;
+  constexpr u64 each = 20000;
+  std::vector<std::thread> ts;
+  for (int g = 0; g < swappers + 2; g++) {
+    ts.emplace_back([=] {
+      for (u64 n = 0; n < each;) {
+        if (g == swappers) {
+          p->fetch_add(1);
+        } else if (g == swappers + 1) {
+          u64 w = q->load();
+          if (!q->compare_exchange_strong(w, w + 1)) continue;
+        } else {
+          u64 w0 = p->load(), w1 = q->load();
+          if (!cpu::CAS2(p, w0, w1, w0 + 1, w1 + 1)) continue;
+        }
+        n++;
+      }
+    });
+  }
+  for (auto& th : ts) th.join();
+  constexpr u64 want = (swappers + 1) * each;
+  if (p->load() != want || q->load() != want || c.words[1].load() != 0 || c.words[4].load() != 0)
+    FATALF("words %d %d %d %d, want 0 %d %d 0", c.words[1].load(), p->load(), q->load(), c.words[4].load(), want, want);
+}
+
 // TestRealignCAS2 (claims A33): K's register is full and its next touch is 10
 // units on, so realign's advance spills and K is promoted. The entry is
 // published with both words by one CAS, with no move counted; if word0 moved
 // since realign read it, the slot is left as it was and the entry closed
 // again.
 TEST(TestRealignCAS2) {
-  if (!cpu::HasCAS2) SKIP("no CMPXCHG16B, or TF_NOCAS2");
+  if (!cpu::HasCAS2) SKIP("no 16-byte CAS, or TF_NOCAS2");
   for (bool moved : {false, true}) {
     auto fp = newMinuteFilter(1000);
     Filter& f = *fp;

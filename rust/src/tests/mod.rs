@@ -18,7 +18,7 @@ mod attack_test;
 mod background_test;
 mod batch_test;
 mod buzz_test;
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod cas2_test;
 mod conformance_test;
 mod ct_pad_test;

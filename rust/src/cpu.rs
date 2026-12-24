@@ -1,17 +1,17 @@
 //! The reference's `internal/cpu`: the 16-byte compare-and-swap of a slot's
-//! two words (LOCK CMPXCHG16B, after a CPUID check) and line prefetches, with
-//! the reference's fallbacks on other architectures. `math/bits`' `Mul64` and
+//! two words (LOCK CMPXCHG16B, or arm64's CASPAL, after asking for it) and line
+//! prefetches, with the reference's fallbacks on other architectures. `math/bits`' `Mul64` and
 //! `Div64` are here too, over `u128`.
 
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
-/// 0: not probed yet; 1: no 16-byte CAS (or turned off); 2: CMPXCHG16B.
+/// 0: not probed yet; 1: no 16-byte CAS (or turned off); 2: CMPXCHG16B or CASPAL.
 static HAS_CAS2: AtomicU8 = AtomicU8::new(0);
 
 /// HasCAS2: the CPU has CMPXCHG16B (x86-64 since 2006, but the baseline
-/// target doesn't promise it). Without it realign, stamp, unpoint and demotion
+/// target doesn't promise it) or CASPAL (arm64 since Armv8.1, likewise). Without it realign, stamp, unpoint and demotion
 /// hold word1, as on other architectures. The suite turns it off under
-/// `TF_NOCAS2` (tests/check.rs, as the reference's cas2_amd64_test.go does):
+/// `TF_NOCAS2` (tests/check.rs, as the reference's cas2_test.go does):
 /// the library itself reads no environment.
 #[inline(always)]
 pub(crate) fn has_cas2() -> bool {
@@ -24,7 +24,7 @@ pub(crate) fn has_cas2() -> bool {
 
 #[cold]
 fn probe() -> bool {
-    let has = cpu_has_cx16();
+    let has = cpu_has_cas2();
     // From unprobed only: never over a value the suite set meanwhile.
     match HAS_CAS2.compare_exchange(0, if has { 2 } else { 1 }, Ordering::Relaxed, Ordering::Relaxed) {
         Ok(_) => has,
@@ -35,16 +35,21 @@ fn probe() -> bool {
 /// Tests: turn the 16-byte CAS off (or back on, where the CPU has it).
 #[cfg(test)]
 pub(crate) fn set_has_cas2(on: bool) {
-    HAS_CAS2.store(if on && cpu_has_cx16() { 2 } else { 1 }, Ordering::Relaxed);
+    HAS_CAS2.store(if on && cpu_has_cas2() { 2 } else { 1 }, Ordering::Relaxed);
 }
 
 #[cfg(all(target_arch = "x86_64", not(miri)))]
-fn cpu_has_cx16() -> bool {
+fn cpu_has_cas2() -> bool {
     std::arch::is_x86_feature_detected!("cmpxchg16b")
 }
 
-#[cfg(not(all(target_arch = "x86_64", not(miri))))]
-fn cpu_has_cx16() -> bool {
+#[cfg(all(target_arch = "aarch64", not(miri)))]
+fn cpu_has_cas2() -> bool {
+    std::arch::is_aarch64_feature_detected!("lse")
+}
+
+#[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(miri))))]
+fn cpu_has_cas2() -> bool {
     false
 }
 
@@ -109,9 +114,38 @@ unsafe fn cmpxchg16b(dst: *mut u128, old: u128, new: u128) -> u128 {
     (u128::from(hi) << 64) | u128::from(lo)
 }
 
-#[cfg(not(all(target_arch = "x86_64", not(miri))))]
+/// CAS2 by CASPAL, on arm64 with the Large System Extensions (Armv8.1).
+#[cfg(all(target_arch = "aarch64", not(miri)))]
+#[inline(always)]
+pub(crate) fn cas2(p: &[AtomicU64], old0: u64, old1: u64, new0: u64, new1: u64) -> bool {
+    assert!(p.len() >= 2 && (p.as_ptr() as usize) % 16 == 0);
+    let (f0, f1): (u64, u64);
+    // SAFETY: p is two adjacent, live AtomicU64 at a 16-byte aligned address
+    // (checked above), and has_cas2 found the instruction before any call.
+    // CASPAL compares X2, X3 with the 16 bytes at X0, stores X4, X5 there if
+    // they are equal, and loads what it found into X2, X3: one atomic access,
+    // a load-acquire and, if it swaps, a store-release, as a SeqCst CAS of
+    // 8 bytes is there. Every other access to the two words is an atomic
+    // 64-bit one: mixed-size atomics are outside Rust's memory model and
+    // inside the Arm architecture's. Written out, since the baseline target's
+    // assembler refuses the mnemonic. It sets no flags and uses no stack.
+    unsafe {
+        core::arch::asm!(
+            ".inst 0x4862fc04", // caspal x2, x3, x4, x5, [x0]
+            in("x0") p.as_ptr(),
+            inout("x2") old0 => f0,
+            inout("x3") old1 => f1,
+            in("x4") new0,
+            in("x5") new1,
+            options(nostack, preserves_flags),
+        );
+    }
+    f0 == old0 && f1 == old1
+}
+
+#[cfg(not(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(miri))))]
 pub(crate) fn cas2(_p: &[AtomicU64], _old0: u64, _old1: u64, _new0: u64, _new1: u64) -> bool {
-    unreachable!("cas2 without CMPXCHG16B")
+    unreachable!("cas2 without a 16-byte CAS")
 }
 
 /// Prefetch the cache line of `w` (PREFETCHT0; PRFM PLDL1KEEP on arm64; a

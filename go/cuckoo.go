@@ -134,42 +134,48 @@ const (
 // put installs the entry (nil: install; see putNew).
 func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int, put putFunc) int {
 	for {
-		for li, line := range lines {
-			base := int(line * wordsPerLine)
-			for s := 0; s < wordsPerLine; s += 2 {
-				w0 := atomic.LoadUint64(&f.words[base+s])
-				if w0 == 0 || age(now, w0&tsMask) > f.horizon {
-					if testHookOpenSeen != nil {
-						testHookOpenSeen(base + s)
-					}
-					if o1 := atomic.LoadUint64(&f.words[base+s+1]); f.putOver(put, base+s, w0, o1, mine[li], w1) {
-						return base + s
-					}
-					return -1
-				}
+		if mode == claimFull && f.emptyMask.Load() == 0 && now <= f.liveFloor.Load()+f.horizon {
+			if p := f.pressure.Load(); p < pressureOne {
+				f.pressure.Store(p - p>>3 + pressureOne>>3) // EWMA toward "searches fail"
 			}
-		}
-		if mode == claimDefer {
-			return claimWait
-		}
-		// Iterative deepening: all short paths before any long one. The deep
-		// budget shrinks as recent searches fail, so an overfull table falls
-		// back to cheap eviction instead of searching in vain.
-		p := f.pressure.Load()
-		budget := 8 + int(uint64(relocBudget-8)*(pressureOne-uint64(p))>>pressureShift)
-		f.warmAlts(lines)
-		for depth := 0; depth <= relocDepth; depth++ {
+		} else {
 			for li, line := range lines {
 				base := int(line * wordsPerLine)
 				for s := 0; s < wordsPerLine; s += 2 {
-					if f.relocate(base+s, line, mine[li], w1, now, depth, &budget, nil, put) {
-						f.pressure.Store(p - p>>3) // EWMA toward "searches succeed"
-						return base + s
+					w0 := atomic.LoadUint64(&f.words[base+s])
+					if w0 == 0 || age(now, w0&tsMask) > f.horizon {
+						if testHookOpenSeen != nil {
+							testHookOpenSeen(base + s)
+						}
+						if o1 := atomic.LoadUint64(&f.words[base+s+1]); f.putOver(put, base+s, w0, o1, mine[li], w1) {
+							return base + s
+						}
+						return -1
 					}
 				}
 			}
+			if mode == claimDefer {
+				return claimWait
+			}
+			// Iterative deepening: all short paths before any long one. The deep
+			// budget shrinks as recent searches fail, so an overfull table falls
+			// back to cheap eviction instead of searching in vain.
+			p := f.pressure.Load()
+			budget := 8 + int(uint64(relocBudget-8)*(pressureOne-uint64(p))>>pressureShift)
+			f.warmAlts(lines)
+			for depth := 0; depth <= relocDepth; depth++ {
+				for li, line := range lines {
+					base := int(line * wordsPerLine)
+					for s := 0; s < wordsPerLine; s += 2 {
+						if f.relocate(base+s, line, mine[li], w1, now, depth, &budget, nil, put) {
+							f.pressure.Store(p - p>>3) // EWMA toward "searches succeed"
+							return base + s
+						}
+					}
+				}
+			}
+			f.pressure.Store(p - p>>3 + pressureOne>>3) // EWMA toward "searches fail"
 		}
-		f.pressure.Store(p - p>>3 + pressureOne>>3) // EWMA toward "searches fail"
 		victim, vli, victimScore, victimW0, victimW1 := -1, 0, uint64(1<<64-1), uint64(0), uint64(0)
 		for li, line := range lines {
 			base := int(line * wordsPerLine)
@@ -310,9 +316,15 @@ func (f *Filter) install(i int, w0, w1, mine0, mine1 uint64) bool {
 	if testHookInstalling != nil {
 		testHookInstalling(i)
 	}
+	if mine0 != 0 {
+		f.recordLive(mine0 & tsMask)
+	}
 	if !atomic.CompareAndSwapUint64(&f.words[i], w0, mine0) {
 		atomic.StoreUint64(&f.words[i+1], w1) // lost the slot; put word1 back
 		return false
+	}
+	if w0 == 0 && mine0 != 0 {
+		f.decEmpty(uint64(i / wordsPerLine))
 	}
 	atomic.StoreUint64(&f.words[i+1], mine1)
 	return true
@@ -414,6 +426,91 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 // changed before the hand-off, word0 first (a slot is never a fingerprint
 // with an empty register). Nobody else writes a busy word1.
 func (f *Filter) abandon(d int) {
+	f.incEmpty(uint64(d / wordsPerLine))
 	atomic.StoreUint64(&f.words[d], 0)
 	atomic.StoreUint64(&f.words[d+1], 0)
+}
+
+// emptyInitZero initializes emptyShards, emptyMask, and liveFloor for a
+// freshly allocated all-zero table in O(64).
+func (f *Filter) emptyInitZero() {
+	q, r := f.lines/64, f.lines%64
+	var mask uint64
+	for b := range uint64(64) {
+		linesInShard := q
+		if b < r {
+			linesInShard++
+		}
+		if linesInShard > 0 {
+			f.emptyShards[b].v.Store(int64(linesInShard * slotsPerLine))
+			mask |= uint64(1) << b
+		}
+	}
+	f.emptyMask.Store(mask)
+	f.liveFloor.Store(MaxTick)
+}
+
+// emptyInit recomputes emptyShards, emptyMask, and liveFloor from f.words.
+// The filter must be quiescent (e.g. during ReadFrom).
+func (f *Filter) emptyInit() {
+	var counts [64]int64
+	floor := uint64(MaxTick)
+	for line := range f.lines {
+		base := int(line * wordsPerLine)
+		b := line & 63
+		for s := 0; s < wordsPerLine; s += 2 {
+			w0 := f.words[base+s]
+			if w0 == 0 {
+				counts[b]++
+			} else if ts := w0 & tsMask; ts < floor {
+				floor = ts
+			}
+		}
+	}
+	f.emptyMu.Lock()
+	var mask uint64
+	for b := range counts {
+		f.emptyShards[b].v.Store(counts[b])
+		if counts[b] > 0 {
+			mask |= uint64(1) << b
+		}
+	}
+	f.emptyMask.Store(mask)
+	f.liveFloor.Store(floor)
+	f.emptyMu.Unlock()
+}
+
+// decEmpty records one w0 slot transitioning 0 -> non-zero (or rolls back an
+// incEmpty whose CAS failed). Every clear of an emptyMask bit holds emptyMu
+// across re-checking the shard count, preventing lost-set races with incEmpty.
+func (f *Filter) decEmpty(line uint64) {
+	b := line & 63
+	if f.emptyShards[b].v.Add(-1) == 0 {
+		f.emptyMu.Lock()
+		if f.emptyShards[b].v.Load() == 0 {
+			f.emptyMask.And(^(uint64(1) << b))
+		}
+		f.emptyMu.Unlock()
+	}
+}
+
+// incEmpty records one w0 slot transitioning non-zero -> 0. Must be called
+// before storing 0 to word0 so claimAt never skips a table with a free slot.
+func (f *Filter) incEmpty(line uint64) {
+	b := line & 63
+	f.emptyMu.Lock()
+	f.emptyShards[b].v.Add(1)
+	f.emptyMask.Or(uint64(1) << b)
+	f.emptyMu.Unlock()
+}
+
+// recordLive monotonically lowers liveFloor so it remains a lower bound on
+// every non-zero w0&tsMask in f.words. Must be called before installing mine0.
+func (f *Filter) recordLive(ts uint64) {
+	for {
+		cur := f.liveFloor.Load()
+		if ts >= cur || f.liveFloor.CompareAndSwap(cur, ts) {
+			return
+		}
+	}
 }

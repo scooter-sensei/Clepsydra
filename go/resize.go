@@ -110,6 +110,7 @@ func (z *Resizable) move(h, now uint64) {
 	}
 	mu.Unlock()
 	if ok {
+		o.incEmpty(uint64(i / wordsPerLine))
 		atomic.StoreUint64(&o.words[i+1], 0)
 		atomic.StoreUint64(&o.words[i], 0)
 		z.moved++

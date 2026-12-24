@@ -23,7 +23,8 @@ import (
 // Each owns its keys, so it knows their true counts: it touches, counts and
 // batches them (repeats included) at a shared clock that the goroutines move
 // on, reading it with a lag of up to two units, and checks Upper on every
-// Touch and Count as TestFuzzUpper does, with its documented exceptions.
+// Touch and Count as TestFuzzUpper does, with its documented exceptions, and
+// that no call answers unseen for a key with events in the window.
 // One operation in eight is on a few keys every goroutine shares, so a key's
 // reads race its touches; a Count of a shared key must cover the events whose
 // touches returned before it began. Events a call at the newest clock any
@@ -364,6 +365,12 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 			})
 		}
 	}
+	seen := func(op string, h, window, now uint64, got bool) { // before the touch goes into tr
+		tr.newest = max(tr.newest, newest.Load())
+		if bad := tr.missed(f, op, h, window, now, got); bad != "" {
+			res.failed("unseen", func() string { return fmt.Sprintf("goroutine %d op %d %s", g, res.ops, bad) })
+		}
+	}
 	for ; res.ops < uint64(ops); res.ops++ {
 		if phaseLeft == 0 {
 			pool = max(1, uint64(pools[rng.IntN(len(pools))]*float64(share)))
@@ -447,18 +454,19 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 			}
 			res.ops += uint64(n - 1)
 		case op < 50:
-			f.CheckAndTouchAt(h, window, now)
+			seen("CheckAndTouch", h, window, now, f.CheckAndTouchAt(h, window, now))
 			tr.add(h, now)
 		case op < 55:
-			f.TouchAndCountAt(h, window, now)
+			s, _ := f.TouchAndCountAt(h, window, now)
+			seen("TouchAndCount", h, window, now, s)
 			tr.add(h, now)
 		case op < 85:
 			arm(h)
 			r := f.CountAt(h, window, now)
 			check("Count", h, window, now, r)
 		case op < 90:
-			f.ContainsAt(h, window, now)
-			f.VelocityCountAt(h, window, now)
+			seen("Contains", h, window, now, f.ContainsAt(h, window, now))
+			seen("VelocityCount", h, window, now, f.VelocityCountAt(h, window, now) > 0)
 			res.ops++
 		case op < 97: // a batch of 16, drawn from 4 to 16 keys
 			ks := make([]uint64, 4+rng.IntN(13))
@@ -477,7 +485,8 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 			} else {
 				f.TouchAndCountBatch(hs, window, now, out, cnt)
 			}
-			for _, x := range hs {
+			for i, x := range hs { // in order: a repeat has the batch's earlier touch
+				seen("batch", x, window, now, out[i])
 				tr.add(x, now)
 			}
 			f.VelocityCountBatch(hs, window, now, cnt)

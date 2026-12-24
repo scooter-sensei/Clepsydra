@@ -416,7 +416,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			if nu > lu && testHookStamped != nil {
 				testHookStamped()
 			}
-			w1, ref, over, ok = f.bump(i, fpd, tg, now, nu, last, lu, stale)
+			w1, ref, over, ok = f.bump(i, fpd, tg, now, nu, last, lu)
 		}
 		if !ok {
 			if tpCount {

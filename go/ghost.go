@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 )
 
-// MorphGhost overflow table: each bucket is 128 B (16 words = 1,024 bits) and
-// starts in EXACT mode, morphing individually to a 1,012-bit Bloom filter when
+// MorphGhost overflow table: each bucket is 256 B (32 words = 2,048 bits) and
+// starts in EXACT mode, morphing individually to a 2,036-bit Bloom filter when
 // it overflows, and resetting back to empty EXACT mode once advance expires its
 // newest entry. It occupies the exact same byte budget as the legacy count-min
 // sketch / 64 B ghost table (plus a 4 KB reader-visible seqlock array ver).
@@ -20,20 +20,20 @@ import (
 //	bits 2..3  : lastSlice (Bloom mode: mod-4 slice of newest entry)
 //	bits 4..10 : maxCnt (Bloom mode: 7-bit 0..127 max count; 127 sets sat)
 //	bit  11    : reset (transient, set only by advance under morphSeq odd)
-//	bits 12..15: unused in exact mode; start of the 1,012 Bloom bits in Bloom mode
+//	bits 12..15: unused in exact mode; start of the 2,036 Bloom bits in Bloom mode
 //
 // Exact mode (mode == 0):
-//   - 42 entries of 24 bits each (disp:1 | fp:16 | cnt:5 | sl:2), at bit offset
-//     16 + idx*24 (16 + 42*24 = 1,024 bits; exact fit, 2-byte header + 42×3 B).
+//   - 78 entries of 26 bits each (disp:1 | fp:18 | cnt:5 | sl:2), at bit offset
+//     16 + idx*26 (16 + 78*26 = 2,044 bits, 4 unused bits at the top of word 31).
 //   - Balanced 2-choice placement between home bucket b0 and involution
 //     b1 = alt(b0, fp) = (off(fp) - b0) mod nb, keeping disp=0 in b0 and disp=1
 //     in b1. Exact entries match both disp and fp.
 //   - Writes to exact buckets hold bMu[b&63] and bracket updates with odd/even
-//     ver[b&63], so lock-free readers never observe a torn 24-bit entry that
+//     ver[b&63], so lock-free readers never observe a torn 26-bit entry that
 //     spans two uint64 words.
 //
 // Bloom mode (mode == 1):
-//   - 1,012 Bloom bits (bits 12..1023), k = 6 hash functions on fp.
+//   - 2,036 Bloom bits (bits 12..2047), k = 6 hash functions on fp.
 //   - Only disp=0 entries live in a bucket's Bloom filter: when a bucket morphs,
 //     its live disp=0 entries (plus the triggering entry) populate the Bloom
 //     image, and its live disp=1 entries are pushed onto a local work queue and
@@ -45,9 +45,9 @@ import (
 //
 // Lock order (cycle-free): morphMu -> bMu[0] -> bMu[1] -> ... -> bMu[63].
 //
-// To evaluate 256 B buckets with 18-bit fingerprints (0.857% FP at 8x heavy
-// flood), set ghWords = 32 and ghFPBits = 18; all derived constants adapt
-// automatically (ghEntryBits = 26, ghMaxEntries = 78, ghBloomBits = 2036).
+// To evaluate 128 B buckets with 16-bit fingerprints, set ghWords = 16 and
+// ghFPBits = 16; all derived constants adapt automatically (ghEntryBits = 24,
+// ghMaxEntries = 42, ghBloomBits = 1012).
 
 const (
 	ghWords      = 32 // 256 B = 2,048 bits per bucket
@@ -55,9 +55,9 @@ const (
 	ghCntBits    = 5
 	ghSlBits     = 2
 	ghDispBits   = 1
-	ghEntryBits  = ghFPBits + ghCntBits + ghSlBits + ghDispBits // 24
+	ghEntryBits  = ghFPBits + ghCntBits + ghSlBits + ghDispBits // 26
 	ghHdrBits    = 16                                           // low 16 bits of word 0 in exact mode
-	ghMaxEntries = (ghWords*64 - ghHdrBits) / ghEntryBits       // 42
+	ghMaxEntries = (ghWords*64 - ghHdrBits) / ghEntryBits       // 78
 
 	ghFPMask    = 1<<ghFPBits - 1
 	ghCntMax    = 1<<ghCntBits - 1 // 31 (exact entry count ceiling)
@@ -877,7 +877,7 @@ func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 			return Result{}, false
 		}
 		ex := g.exactBuckets.Load()
-		if ex == 0 && !g.ct {
+		if !g.ct && (ex == 0 || testHookGhostReading == nil) {
 			base0 := int(b0 * ghWords)
 			w0 := atomic.LoadUint64(&g.words[base0])
 			if w0&ghHdrMode != 0 {
@@ -894,35 +894,82 @@ func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 						break
 					}
 				}
-				if testHookGhostRead != nil {
-					testHookGhostRead()
-				}
-				if g.morphSeq.Load() == ms && g.epoch.Load() == ep {
-					if !hit {
-						return Result{}, false
-					}
+				var b0Res Result
+				if hit {
 					// Re-load header word after checking Bloom bits: addBloom updates
 					// word 0 before setting bits, so a reader that sees all bits set
 					// also sees the raised maxCnt/sat/lastSlice.
 					w0 = atomic.LoadUint64(&g.words[base0])
-					if w0&ghHdrMode == 0 || g.morphSeq.Load() != ms || g.epoch.Load() != ep {
+					if w0&ghHdrMode == 0 {
 						runtime.Gosched()
 						continue
 					}
 					sl := w0 >> ghHdrSlShift & 3
 					maxCnt := int(w0 >> ghHdrCntShift & ghBloomCntMax)
 					if maxCnt > 0 && g.live(g.real(sl, ep), window, now) {
-						return Result{
+						b0Res = Result{
 							Upper:     maxCnt,
 							Saturated: w0&ghHdrSat != 0 || uint64(maxCnt) == ghBloomCntMax,
-						}, true
+						}
 					}
-					return Result{}, false
+				}
+				if ex == 0 {
+					if testHookGhostRead != nil {
+						testHookGhostRead()
+					}
+					if g.morphSeq.Load() == ms && g.epoch.Load() == ep {
+						if b0Res.Upper == 0 {
+							return Result{}, false
+						}
+						return b0Res, true
+					}
+					runtime.Gosched()
+					continue
+				}
+				// ex > 0: b1 may still be exact and hold a disp=1 entry for id.
+				var b1Res Result
+				if nb > 1 {
+					base1 := int(b1 * ghWords)
+					w1Hdr := atomic.LoadUint64(&g.words[base1])
+					if w1Hdr&ghHdrMode == 0 {
+						s1 := b1 & (ghShards - 1)
+						v1 := g.ver[s1].v.Load()
+						if v1&1 != 0 {
+							runtime.Gosched()
+							continue
+						}
+						for i := 1; i < ghWords; i++ {
+							line[1][i] = atomic.LoadUint64(&g.words[base1+i])
+						}
+						if testHookGhostReading != nil {
+							testHookGhostReading()
+						}
+						w1Hdr = atomic.LoadUint64(&g.words[base1])
+						line[1][0] = w1Hdr
+						if w1Hdr&ghHdrMode != 0 || g.ver[s1].v.Load() != v1 {
+							runtime.Gosched()
+							continue
+						}
+						b1Res = g.scanExactEstimate(&line[1], fp, 1, ep, window, now)
+					}
+				}
+				if testHookGhostRead != nil {
+					testHookGhostRead()
+				}
+				if g.morphSeq.Load() == ms && g.epoch.Load() == ep {
+					r.Upper = b0Res.Upper + b1Res.Upper
+					r.Count = b1Res.Count
+					r.Saturated = b0Res.Saturated || b1Res.Saturated
+					r.Seen = b1Res.Seen
+					if r.Upper == 0 {
+						return Result{}, false
+					}
+					return r, true
 				}
 				runtime.Gosched()
 				continue
 			}
-			// Bucket was reset back to EXACT concurrently; fall through to full read.
+			// b0 is exact; fall through to full read (skipping Bloom b1 below).
 		}
 		readNb = nb
 		if ex == 0 && !g.ct {
@@ -945,6 +992,10 @@ func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 					retry = true
 					break
 				}
+			}
+			if !g.ct && testHookGhostReading == nil && bi == 1 && atomic.LoadUint64(&g.words[base])&ghHdrMode != 0 {
+				line[1][0] = ghHdrMode // Bloom b1 never holds disp=1 entries
+				continue
 			}
 			for i := 1; i < ghWords; i++ {
 				w := atomic.LoadUint64(&g.words[base+i])
@@ -974,7 +1025,7 @@ func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 			testHookGhostRead()
 		}
 		if g.morphSeq.Load() == ms && g.epoch.Load() == ep {
-			if empty {
+			if !g.ct && empty {
 				return Result{}, false
 			}
 			break
@@ -1010,41 +1061,50 @@ func (g *ghost) estimate(id, window, now uint64) (r Result, ok bool) {
 			}
 			continue
 		}
-		const matchMask = uint64(1)<<ghDispShift | uint64(ghFPMask)<<(ghCntBits+ghSlBits)
-		want := uint64(bi)<<ghDispShift | fp<<(ghCntBits+ghSlBits)
-		cur := ep - 1
-		minSl := g.minLiveSlice(window, now)
-		wi := 0
-		sh := uint(ghHdrBits)
-		w := line[bi][0]
-		for range ghMaxEntries {
-			e := w >> sh
-			sh += ghEntryBits
-			if sh >= 64 {
-				sh -= 64
-				wi++
-				if wi < ghWords {
-					w = line[bi][wi]
-					if sh > 0 {
-						e |= w << (ghEntryBits - sh)
-					}
-				}
-			}
-			e &= ghEntryMask
-			if e&matchMask == want {
-				sl := cur - (cur-e)&3
-				if sl >= minSl && sl <= cur {
-					c := int(ghCnt(e))
-					r.Upper += c
-					r.Count += c
-					r.Saturated = r.Saturated || c == ghCntMax
-				}
-			}
-		}
+		res := g.scanExactEstimate(&line[bi], fp, uint64(bi), ep, window, now)
+		r.Upper += res.Upper
+		r.Count += res.Count
+		r.Saturated = r.Saturated || res.Saturated
 	}
 	if r.Upper == 0 {
 		return Result{}, false
 	}
 	r.Seen = r.Count > 0
 	return r, true
+}
+
+func (g *ghost) scanExactEstimate(line *[ghWords]uint64, fp, disp, ep, window, now uint64) (r Result) {
+	const matchMask = uint64(1)<<ghDispShift | uint64(ghFPMask)<<(ghCntBits+ghSlBits)
+	want := disp<<ghDispShift | fp<<(ghCntBits+ghSlBits)
+	cur := ep - 1
+	minSl := g.minLiveSlice(window, now)
+	wi := 0
+	sh := uint(ghHdrBits)
+	w := line[0]
+	for range ghMaxEntries {
+		e := w >> sh
+		sh += ghEntryBits
+		if sh >= 64 {
+			sh -= 64
+			wi++
+			if wi < ghWords {
+				w = line[wi]
+				if sh > 0 {
+					e |= w << (ghEntryBits - sh)
+				}
+			}
+		}
+		e &= ghEntryMask
+		if e&matchMask == want {
+			sl := cur - (cur-e)&3
+			if sl >= minSl && sl <= cur {
+				c := int(ghCnt(e))
+				r.Upper += c
+				r.Count += c
+				r.Saturated = r.Saturated || c == ghCntMax
+			}
+		}
+	}
+	r.Seen = r.Count > 0
+	return r
 }

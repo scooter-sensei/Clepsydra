@@ -565,10 +565,10 @@ struct Core {
   std::pair<u64, bool> nextReg(u64 old, u64 tg, u64 last, u64 now, bool reset) const;
   std::pair<u64, bool> nextRegU(u64 old, u64 tg, u64 last, u64 now, i64 lastU, i64 nowU, bool reset) const;
   // bump: ok is false if the slot was handed to another key meanwhile.
-  bool bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool reset, u64& w1, u64& ref, bool& overflow);
+  bool bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, u64& w1, u64& ref, bool& overflow);
   bool swapHeld(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg);
   bool swap2(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg);
-  bool unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64 id, bool reset, u64& w1, u64& ref);
+  bool unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64 id, u64& w1, u64& ref);
   bool strayed(i64 i, u64 tg) const;
   u64 mass(u64 id, u64 w1, u64 last, u64 now) const;
   u64 viewMass(const View& v, u64 now) const;

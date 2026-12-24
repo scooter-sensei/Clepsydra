@@ -249,7 +249,7 @@ func hot(w1 uint64) bool {
 // now's unit is at most ref's (a later unit goes through realign). nu is
 // now's unit, last and lu the caller's last touch and its unit: ref is
 // usually one of the two.
-func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int64, reset bool) (w1, ref uint64, overflow, ok bool) {
+func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int64) (w1, ref uint64, overflow, ok bool) {
 	for {
 		old := atomic.LoadUint64(&f.words[i+1])
 		w0 := atomic.LoadUint64(&f.words[i])
@@ -259,28 +259,24 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 		ref = w0 & tsMask
 		if isHot(old) {
 			id := f.slotID(uint64(i/wordsPerLine), w0, old)
-			if !reset {
-				if testHookHotAdding != nil {
-					testHookHotAdding(i)
-				}
-				if f.hotAdd(old, id, now, &f.words[i+1], fpd) {
-					return old, ref, false, true
-				}
-				if atomic.LoadUint64(&f.words[i+1]) != old {
-					continue // word1 changed (a demotion, or the slot changed hands): look again
-				}
+			if testHookHotAdding != nil {
+				testHookHotAdding(i)
 			}
-			// The entry aged out with the key's history (or the caller
-			// resets it): start afresh, at the unit word0 has when the
-			// register replaces the pointer.
+			if f.hotAdd(old, id, now, &f.words[i+1], fpd) {
+				return old, ref, false, true
+			}
+			if atomic.LoadUint64(&f.words[i+1]) != old {
+				continue // word1 changed (a demotion, or the slot changed hands): look again
+			}
+			// The entry aged out with the key's history: start afresh, at
+			// the unit word0 has when the register replaces the pointer.
 			if testHookUnpointing != nil {
 				testHookUnpointing(i)
 			}
-			if nw, ref, ok := f.unpoint(i, w0, old, fpd, tg, now, nu, id, reset); ok {
+			if nw, ref, ok := f.unpoint(i, w0, old, fpd, tg, now, nu, id); ok {
 				return nw, ref, false, true
 			}
-			reset = false // a word changed, or the entry is the key's again: look again, and merge
-			continue
+			continue // a word changed, or the entry is the key's again: look again
 		}
 		refU := lu
 		switch ref {
@@ -290,7 +286,7 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 		default:
 			refU = f.unitOf(ref)
 		}
-		nw, over := f.nextRegU(old, tg, ref, now, refU, nu, reset)
+		nw, over := f.nextRegU(old, tg, ref, now, refU, nu, false)
 		if over {
 			if pw, ok := f.promote(i, w0, old, tg, ref, now); ok {
 				return pw, ref, false, true
@@ -302,7 +298,6 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 		if over && w0&satBit == 0 {
 			n0 := w0 | satBit
 			if !f.swap2(i, w0, old, n0, nw, tg) {
-				reset = false // a concurrent touch already reset it; merge
 				continue
 			}
 			if nw != old && testHookBumped != nil {
@@ -322,7 +317,6 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 			}
 			return nw, ref, over, true
 		}
-		reset = false // a concurrent touch already reset it; merge
 	}
 }
 
@@ -370,25 +364,20 @@ func (f *Filter) swapHeld(i int, w0, old, n0, nw, tg uint64) bool {
 // read at that unit. Whose the entry is, is asked under its lock, held across
 // the swap: since the caller found it another's, or free, it can be the key's
 // again (identity id), and the slot's words what they were (the key, reset
-// and promoted again within a tick). Taken for the dead one, it was closed, or
-// left behind, with all it had counted. The key's entry is closed only when
-// the caller resets it (reset), with the swap, before a touch that finds the
-// register can promote it. ok is false if a word changed, or the entry is the
-// key's after all: look again.
-func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64, id uint64, reset bool) (w1, ref uint64, ok bool) {
+// and promoted again within a tick). Taken for the dead one, it was left
+// behind, with all it had counted. ok is false if a word changed, or the entry
+// is the key's after all: look again.
+func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64, id uint64) (w1, ref uint64, ok bool) {
 	if cpu.HasCAS2 {
 		ver, own := f.hotHold(old, id)
-		if own && !reset {
+		if own {
 			f.hotEnd(old, ver, false)
 			return 0, 0, false
 		}
 		ref = w0 & tsMask
 		w1, _ = f.nextRegU(old, tg, ref, now, f.unitOf(ref), nu, true)
 		ok = cpu.CAS2(&f.words[i], w0, old, w0, w1)
-		if ok && own && testHookHotDropping != nil {
-			testHookHotDropping()
-		}
-		f.hotEnd(old, ver, ok && own)
+		f.hotEnd(old, ver, false)
 		return w1, ref, ok
 	}
 	m := f.moveOf(tg)
@@ -399,17 +388,14 @@ func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64, id uint6
 	}
 	a := atomic.LoadUint64(&f.words[i])
 	ver, own := f.hotHold(old, id)
-	if a>>47 != fpd || own && (!reset || a != w0) { // a reset is decided on w0
+	if a>>47 != fpd || own {
 		f.hotEnd(old, ver, false)
 		atomic.StoreUint64(&f.words[i+1], old)
 		return 0, 0, false
 	}
 	ref = a & tsMask
 	w1, _ = f.nextRegU(old, tg, ref, now, f.unitOf(ref), nu, true)
-	if own && testHookHotDropping != nil {
-		testHookHotDropping()
-	}
-	f.hotEnd(old, ver, own)
+	f.hotEnd(old, ver, false)
 	atomic.StoreUint64(&f.words[i+1], w1)
 	return w1, ref, true
 }

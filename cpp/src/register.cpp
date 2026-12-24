@@ -100,8 +100,7 @@ std::pair<u64, bool> Core::nextRegU(u64 old, u64 tg, u64 last, u64 now, i64 last
 // without the bit must not go in beside it. A move or an eviction takes a slot
 // only by CASes from the two words it copied, so no copy holds the spilled
 // register without the bit (go/register.go).
-bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool reset, u64& w1, u64& ref,
-                bool& overflow) {
+bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, u64& w1, u64& ref, bool& overflow) {
   AU64& a0 = words[static_cast<std::size_t>(i)];
   AU64& a1 = words[static_cast<std::size_t>(i) + 1];
   for (;;) {
@@ -115,27 +114,24 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool 
     ref = w0 & tsMask;
     if (isHot(old)) {
       u64 id = slotID(static_cast<u64>(i / wordsPerLine), w0, old);
-      if (!reset) {
-        if (testHookHotAdding) testHookHotAdding(i);
-        if (hotAdd(old, id, now, &a1, fpd)) {
-          w1 = old;
-          overflow = false;
-          return true;
-        }
-        if (a1.load() != old) continue;  // word1 changed (a demotion, or the slot changed hands): look again
+      if (testHookHotAdding) testHookHotAdding(i);
+      if (hotAdd(old, id, now, &a1, fpd)) {
+        w1 = old;
+        overflow = false;
+        return true;
       }
-      // The entry aged out with the key's history (or the caller resets it):
-      // start afresh, at the unit word0 has when the register replaces it.
+      if (a1.load() != old) continue;  // word1 changed (a demotion, or the slot changed hands): look again
+      // The entry aged out with the key's history: start afresh, at the unit
+      // word0 has when the register replaces it.
       if (testHookUnpointing) testHookUnpointing(i);
       u64 nw = 0, nref = 0;
-      if (unpoint(i, w0, old, fpd, tg, now, nu, id, reset, nw, nref)) {
+      if (unpoint(i, w0, old, fpd, tg, now, nu, id, nw, nref)) {
         w1 = nw;
         ref = nref;
         overflow = false;
         return true;
       }
-      reset = false;  // a word changed, or the entry is the key's again: look again, and merge
-      continue;
+      continue;  // a word changed, or the entry is the key's again: look again
     }
     i64 refU = lu;
     if (ref == last) {
@@ -144,7 +140,7 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool 
     } else {
       refU = unitOf(ref);
     }
-    auto [nw, over] = nextRegU(old, tg, ref, now, refU, nu, reset);
+    auto [nw, over] = nextRegU(old, tg, ref, now, refU, nu, false);
     if (over) {
       u64 pw = 0;
       if (promote(i, w0, old, tg, ref, now, pw)) {
@@ -156,7 +152,6 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool 
     if (testHookBumping) testHookBumping(i);
     if (over && (w0 & satBit) == 0) {
       if (!swap2(i, w0, old, w0 | satBit, nw, tg)) {
-        reset = false;  // a concurrent touch already reset it; merge
         continue;
       }
       if (nw != old && testHookBumped) testHookBumped(i);
@@ -180,7 +175,6 @@ bool Core::bump(i64 i, u64 fpd, u64 tg, u64 now, i64 nu, u64 last, i64 lu, bool 
       overflow = over;
       return true;
     }
-    reset = false;  // a concurrent touch already reset it; merge
   }
 }
 
@@ -221,13 +215,12 @@ bool Core::swapHeld(i64 i, u64 w0, u64 old, u64 n0, u64 nw, u64 tg) {
 // else under a hold of word1, word0 read under it. Whose the entry is, is
 // asked under its lock, held across the swap: since the caller found it gone
 // it can be the key's again (identity id), and the slot's words what they
-// were. The key's entry is closed only when the caller resets it (reset), with
-// the swap.
-bool Core::unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64 id, bool reset, u64& w1, u64& ref) {
+// were.
+bool Core::unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64 id, u64& w1, u64& ref) {
   AU64* p = &words[static_cast<std::size_t>(i)];
   if (cpu::HasCAS2) {
     auto [ver, own] = hotHold(old, id);
-    if (own && !reset) {
+    if (own) {
       hotEnd(old, ver, false);
       w1 = ref = 0;
       return false;
@@ -235,8 +228,7 @@ bool Core::unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64
     ref = w0 & tsMask;
     w1 = nextRegU(old, tg, ref, now, unitOf(ref), nu, true).first;
     bool ok = cpu::CAS2(p, w0, old, w0, w1);
-    if (ok && own && testHookHotDropping) testHookHotDropping();
-    hotEnd(old, ver, ok && own);
+    hotEnd(old, ver, false);
     return ok;
   }
   MoveCount& m = moveOf(tg);
@@ -248,7 +240,7 @@ bool Core::unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64
   }
   u64 a = p[0].load();
   auto [ver, own] = hotHold(old, id);
-  if ((a >> 47) != fpd || (own && (!reset || a != w0))) {  // a reset is decided on w0
+  if ((a >> 47) != fpd || own) {
     hotEnd(old, ver, false);
     p[1].store(old);
     w1 = ref = 0;
@@ -256,8 +248,7 @@ bool Core::unpoint(i64 i, u64 w0, u64 old, u64 fpd, u64 tg, u64 now, i64 nu, u64
   }
   ref = a & tsMask;
   w1 = nextRegU(old, tg, ref, now, unitOf(ref), nu, true).first;
-  if (own && testHookHotDropping) testHookHotDropping();
-  hotEnd(old, ver, own);
+  hotEnd(old, ver, false);
   p[1].store(w1);
   return true;
 }

@@ -85,6 +85,9 @@ pub(crate) static TAKEN: Hook = Hook::new();
 pub(crate) static STAMPED: Hook = Hook::new();
 pub(crate) static STAMPING: Hook = Hook::new();
 pub(crate) static PLACING: Hook = Hook::new();
+/// In ReadFrom, once it has moved the built-in clock on, before the cached
+/// tick follows (TestCoarseClockRestoreRefresh).
+pub(crate) static CLOCK_MOVED: Hook = Hook::new();
 pub(crate) static SWEEPING: Hook = Hook::new();
 pub(crate) static PICKED: Hook<isize> = Hook::new();
 pub(crate) static INSTALLING: Hook<isize> = Hook::new();

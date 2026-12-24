@@ -386,13 +386,20 @@ func (f *Filter) ReadFrom(r io.Reader) (int64, error) {
 			s.fail("the continued clock is past MaxTick")
 		} else if cur := f.clock(); target > cur {
 			f.clockAdd.Add(target - cur)
-			if f.stop != nil { // CoarseClock: the cached tick moves on too
-				f.coarse.Add(target - cur)
+			if testHookClockMoved != nil {
+				testHookClockMoved(f)
+			}
+			if f.stop != nil { // CoarseClock: the cached tick moves on too, unless a refresh has read the clock since
+				raise(&f.coarse, target)
 			}
 		}
 	}
 	return s.n, s.err
 }
+
+// testHookClockMoved, if set, runs in ReadFrom once it has moved the built-in
+// clock on, before the cached tick follows (TestCoarseClockRestoreRefresh).
+var testHookClockMoved func(*Filter)
 
 // fromV2 is a version 2 snapshot's slot pair (w0, w1) as version 3 holds it.
 // A register there kept 4 bits of its unit, read against its last touch's

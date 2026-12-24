@@ -179,6 +179,13 @@ template <class T, class V>
   return a.compare_exchange_strong(o, static_cast<T>(nw));
 }
 
+// raise moves a on to v if it is behind it.
+inline void raise(std::atomic<u64>& a, u64 v) {
+  u64 o = a.load();
+  while (o < v && !a.compare_exchange_weak(o, v)) {
+  }
+}
+
 // Defer runs f when it goes out of scope: Go's defer, when declared at the
 // function's own scope (Go runs every defer at function return, never at the
 // end of a block). Neither copyable nor movable: a copy would run f twice.
@@ -500,8 +507,8 @@ struct alignas(64) QuantilePad {
 // ---- test hooks and test-wide switches (Go: package variables) ----
 // Each hook, if set, runs at the point the Go reference's hook of the same
 // name runs (go/filter.go lists them).
-inline std::function<void()> testHookCopied, testHookVictim, testHookTaken, testHookStamped, testHookStamping,
-    testHookPlacing, testHookSweeping, testHookHotDropping, testHookGhostRead, testHookGhostReading,
+inline std::function<void()> testHookClockMoved, testHookCopied, testHookVictim, testHookTaken, testHookStamped,
+    testHookStamping, testHookPlacing, testHookSweeping, testHookHotDropping, testHookGhostRead, testHookGhostReading,
     testHookGhostAdding, testHookGhostFloor;
 inline std::function<void(i64)> testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen,
     testHookSweepSeen, testHookSweepRead, testHookHotAdding, testHookSlotRead, testHookHotTaken, testHookUnpointing,

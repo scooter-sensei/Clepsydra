@@ -12,6 +12,7 @@ use super::check::*;
 use super::gorand::Rand;
 use super::helpers::*;
 use crate::crc32c;
+use crate::hooks;
 use crate::hot::{HOT_IDX_MASK, HOT_IDX_SHIFT, hot_idx, is_hot};
 use crate::slots::*;
 use crate::{Config, Filter, MAX_TICK, Result};
@@ -607,4 +608,32 @@ fn TestSnapshotSize() {
         }
     }
     check("Capacity 200000, Stash 64, SpillMin 1", &f, true);
+}
+
+/// A refresh of CoarseClock's cached tick between a restore's two writes has
+/// read the clock already moved on: the restore must not move the tick again.
+/// Before, it did, and the clock read the shift twice, here an hour ahead,
+/// until the next refresh.
+#[test]
+fn TestCoarseClockRestoreRefresh() {
+    let t = T::new("TestCoarseClockRestoreRefresh");
+    if snap_modes() {
+        skip!(t, "{SKIP_MODES}");
+    }
+    const SHIFT: u64 = 3_600_000_000; // an hour of 1 µs ticks
+    let cfg = Config { capacity: 1, horizon: MINUTE, ..Config::default() };
+    let old = must(cfg.clone());
+    old.clock_add.store(SHIFT, SeqCst);
+    let b = snapshot_of(&old);
+    let f = must(Config { coarse_clock: ms(100), ..cfg });
+    let h = set_hook(&hooks::CLOCK_MOVED, |()| std::thread::sleep(ms(250))); // a refresh or two
+    let r = restore(&f, &b);
+    drop(h);
+    if let Err(e) = r {
+        fatalf!(t, "{e}");
+    }
+    let now = f.now();
+    if !(SHIFT..=SHIFT + SHIFT / 2).contains(&now) {
+        errorf!(t, "the restored clock reads {now}, want about {SHIFT}");
+    }
 }

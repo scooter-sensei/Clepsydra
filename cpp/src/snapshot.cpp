@@ -333,7 +333,9 @@ i64 Core::readFrom(std::istream& r) {
       s.fail("the continued clock is past MaxTick");
     } else if (u64 cur = clock(); target > cur) {
       clockAdd.fetch_add(target - cur);
-      if (coarseOn) coarse.fetch_add(target - cur);  // CoarseClock (closed or not): the cached tick moves on too
+      if (testHookClockMoved) testHookClockMoved();  // before the cached tick follows
+      // CoarseClock (closed or not): the cached tick moves on too, unless a refresh has read the clock since
+      if (coarseOn) raise(coarse, target);
     }
   }
   return done();

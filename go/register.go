@@ -261,7 +261,7 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 				if testHookHotAdding != nil {
 					testHookHotAdding(i)
 				}
-				if f.hotAdd(old, id, now, &f.words[i+1]) {
+				if f.hotAdd(old, id, now, &f.words[i+1], fpd) {
 					return old, ref, false, true
 				}
 				if atomic.LoadUint64(&f.words[i+1]) != old {
@@ -271,13 +271,13 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 			// The entry aged out with the key's history (or the caller
 			// resets it): start afresh, at the unit word0 has when the
 			// register replaces the pointer.
-			if nw, ref, ok := f.unpoint(i, w0, old, fpd, tg, now, nu); ok {
-				if reset {
-					f.slotDrop(id, old)
-				}
+			if testHookUnpointing != nil {
+				testHookUnpointing(i)
+			}
+			if nw, ref, ok := f.unpoint(i, w0, old, fpd, tg, now, nu, id, reset); ok {
 				return nw, ref, false, true
 			}
-			reset = false // a word changed: a concurrent touch may have reset it; merge
+			reset = false // a word changed, or the entry is the key's again: look again, and merge
 			continue
 		}
 		refU := lu
@@ -379,18 +379,36 @@ func (f *Filter) swapHeld(i int, w0, old, n0, nw, tg uint64) bool {
 // old, or else under a hold of word1, word0 read under it. A plain CAS of
 // word1 would not do: a touch of the key into a later unit moves word0 while
 // word1 still points to the entry (touch's stamp), and the register would be
-// read at that unit. ok is false if a word changed: look again.
-func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64) (w1, ref uint64, ok bool) {
+// read at that unit. Whose the entry is, is asked under its lock, held across
+// the swap: since the caller found it another's, or free, it can be the key's
+// again (identity id), and the slot's words what they were (the key, reset
+// and promoted again within a tick). Taken for the dead one, it was closed, or
+// left behind, with all it had counted. The key's entry is closed only when
+// the caller resets it (reset), with the swap, before a touch that finds the
+// register can promote it. ok is false if a word changed, or the entry is the
+// key's after all: look again.
+func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64, id uint64, reset bool) (w1, ref uint64, ok bool) {
 	if cpu.HasCAS2 {
+		ver, own := f.hotHold(old, id)
+		if own && !reset {
+			f.hotEnd(old, ver, false)
+			return 0, 0, false
+		}
 		ref = w0 & tsMask
 		w1, _ = f.nextRegU(old, tg, ref, now, f.unitOf(ref), nu, true)
+		n0 := w0
 		if w16On && regrowOn && f.unitOf(ref) > nu && dripOf(w0) > 1 { // lab/sw W16: the CAS would store word0 cut
 			w16Count(w16Unpoint)
 		}
 		if regrowOn && w16Off != "unpoint" && f.unitOf(ref) > nu { // the register counts the event at a later unit: its log goes in cut (W15)
-			return w1, ref, cpu.CAS2(&f.words[i], w0, old, dripCut(w0), w1)
+			n0 = dripCut(w0)
 		}
-		return w1, ref, cpu.CAS2(&f.words[i], w0, old, w0, w1)
+		ok = cpu.CAS2(&f.words[i], w0, old, n0, w1)
+		if ok && own && testHookHotDropping != nil {
+			testHookHotDropping()
+		}
+		f.hotEnd(old, ver, ok && own)
+		return w1, ref, ok
 	}
 	m := f.moveOf(tg)
 	m.begun.Add(1)
@@ -398,19 +416,27 @@ func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64) (w1, ref
 	if !atomic.CompareAndSwapUint64(&f.words[i+1], old, busy) {
 		return 0, 0, false
 	}
-	if w0 = atomic.LoadUint64(&f.words[i]); w0>>47 != fpd {
+	a := atomic.LoadUint64(&f.words[i])
+	ver, own := f.hotHold(old, id)
+	if a>>47 != fpd || own && (!reset || a != w0) { // a reset is decided on w0
+		f.hotEnd(old, ver, false)
 		atomic.StoreUint64(&f.words[i+1], old)
 		return 0, 0, false
 	}
-	ref = w0 & tsMask
+	ref = a & tsMask
 	w1, _ = f.nextRegU(old, tg, ref, now, f.unitOf(ref), nu, true)
-	if w16On && regrowOn && f.unitOf(ref) > nu && dripOf(w0) > 1 { // lab/sw W16: the hold would cut word0 (w0 as read under it)
+	if w16On && regrowOn && f.unitOf(ref) > nu && dripOf(a) > 1 { // lab/sw W16: the hold would cut word0 (as read under it)
 		w16Count(w16Unpoint)
 	}
-	if regrowOn && w16Off != "unpoint" && f.unitOf(ref) > nu && !f.cutWord0(i, fpd) { // counted at a later unit: the log is cut before the register goes in (W15)
+	if regrowOn && w16Off != "unpoint" && f.unitOf(ref) > nu && !f.cutWord0(i, fpd) { // counted at a later unit: the log is cut before the register goes in, and before the entry is given up (W15)
+		f.hotEnd(old, ver, false)
 		atomic.StoreUint64(&f.words[i+1], old)
 		return 0, 0, false
 	}
+	if own && testHookHotDropping != nil {
+		testHookHotDropping()
+	}
+	f.hotEnd(old, ver, own)
 	atomic.StoreUint64(&f.words[i+1], w1)
 	return w1, ref, true
 }

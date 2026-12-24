@@ -239,10 +239,15 @@ type Filter struct {
 // word1, before its hold; testHookHotAdding after bump checks slot i's
 // words and finds a hot pointer, before it adds to the entry;
 // testHookStamping after a hot key's touch into a later unit reads word0
-// and the pointer, before its stamp; testHookSlotRead after slotWords (or each try of slotWordsSnap) loads
-// slot i's word0, before its word1.
-var testHookCopied, testHookVictim, testHookTaken, testHookStamped, testHookStamping, testHookPlacing, testHookSweeping func()
-var testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen, testHookSweepSeen, testHookSweepRead, testHookHotAdding, testHookSlotRead func(i int)
+// and the pointer, before its stamp; testHookSlotRead after slotWords (or a try of slotWordsSnap) loads
+// slot i's word0, before its word1; testHookHotDropping after a slot's
+// exit past the horizon, before the hot entry of its history is closed
+// (hotDrop, unpoint, realign2); testHookHotTaken after a promotion of the
+// key in slot i takes an entry, before word1 points to it;
+// testHookUnpointing after bump finds slot i's hot entry not the key's,
+// before a register replaces the pointer.
+var testHookCopied, testHookVictim, testHookTaken, testHookStamped, testHookStamping, testHookPlacing, testHookSweeping, testHookHotDropping func()
+var testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen, testHookSweepSeen, testHookSweepRead, testHookHotAdding, testHookSlotRead, testHookHotTaken, testHookUnpointing func(i int)
 
 // forceCT turns ConstantTime on in every filter (tests: TF_CT=1).
 var forceCT bool

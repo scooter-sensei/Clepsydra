@@ -172,7 +172,7 @@ func cfuzzCase(seed uint64) (res fuzzResult) {
 	}
 	defer f.Close()
 	if mode == 0 {
-		f.ct, res.ct = true, 1
+		f.ct, f.bg, res.ct = true, false, 1 // as New: no Background with it (TF_BG)
 	}
 	workers := 2 + rng.IntN(2*runtime.GOMAXPROCS(0)-1)
 	ops := 1 << (13 + rng.IntN(5)) // per goroutine: 8K .. 128K
@@ -245,6 +245,17 @@ func cfuzzCase(seed uint64) (res fuzzResult) {
 		}
 	}
 	res.evictions, res.folded, res.promoted, res.waited = f.Evictions(), f.Folded(), f.Promoted(), f.Waited()
+	for t0 := time.Now(); f.placing.Load(); time.Sleep(100 * time.Microsecond) { // Background: the placer is moving keys
+		if time.Since(t0) > 10*time.Second {
+			res.failed("placer", func() string {
+				return fmt.Sprintf("the placer still runs after 10 s, %d keys waiting", f.Waiting())
+			})
+			return res
+		}
+	}
+	if bad := hotRefs(f); bad != "" {
+		res.failed("hot refs", func() string { return bad })
+	}
 	if occ := f.Occupancy(newest.Load()); occ > f.Slots() {
 		res.failed("occupancy", func() string {
 			return fmt.Sprintf("occupancy %d > %d slots", occ, f.Slots())

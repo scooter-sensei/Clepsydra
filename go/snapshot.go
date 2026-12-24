@@ -378,6 +378,9 @@ func (f *Filter) ReadFrom(r io.Reader) (int64, error) {
 			s.fail("trailing bytes")
 		}
 	}
+	if s.err == nil {
+		f.hotSettle()
+	}
 	if s.err == nil && f.ownClock {
 		target := f.continued(oldNow, wall)
 		if target > MaxTick { // crossed while the sections were read

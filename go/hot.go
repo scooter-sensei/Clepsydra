@@ -22,11 +22,11 @@ import (
 //
 // The table is allocated on the first promotion (Config.Hot entries). An
 // entry belongs to the identity (stashID) it records and is given up when
-// its newest event is past the horizon (then no live slot or stash entry
-// can refer to it), or when its key's rate falls (demote). With every entry
-// in use a key isn't promoted: it saturates as without hot entries, and
-// HotRefused counts it. Writers lock an entry (its version is odd while
-// held); readers read it as a seqlock.
+// the slot that points to it is, when its newest event is past the horizon
+// (reclaim) or when its key's rate falls (demote). With every entry in use a
+// key isn't promoted: it saturates as without hot entries, and HotRefused
+// counts it. Writers lock an entry (its version is odd while held); readers
+// read it as a seqlock.
 
 const (
 	hotIdxShift = bucketBits0 // the index sits above bucket 0's empty bits
@@ -177,7 +177,7 @@ func (t *hotTable) read(idx, id uint64) (view, bool) {
 // starts a new unit with every bucket at most half the register's width
 // hands the counts back to the slot as a register and frees the entry
 // (demote).
-func (t *hotTable) add(f *Filter, idx, id, n uint64, u int64, now uint64, slot *uint64, old uint64) bool {
+func (t *hotTable) add(f *Filter, idx, id, n uint64, u int64, now uint64, slot *uint64, old, fpd uint64) bool {
 	e := &t.e[idx]
 	for { // the usual case, a touch in the entry's own unit: one CAS
 		c := e.c0.Load()
@@ -223,7 +223,7 @@ func (t *hotTable) add(f *Filter, idx, id, n uint64, u int64, now uint64, slot *
 			r[j] = v.c[j]
 		}
 		nw := old&^(1<<tagShift-1) | v.on<<onsetShift | r.pack()
-		if f.demoteSlot(slot, old, nw, u) {
+		if f.demoteSlot(slot, old, nw, u, fpd) {
 			e.id.Store(0)
 			e.unlock(ver)
 			t.putFree(idx)
@@ -242,13 +242,15 @@ func (t *hotTable) add(f *Filter, idx, id, n uint64, u int64, now uint64, slot *
 // hold of word1, word0 read under it. A register must never sit beside a
 // last touch of another unit, and a touch of the hot key into a later unit
 // moves word0 while word1 points here (touch's stamp, which compares word1
-// or holds it in turn). A demotion that loses the race is left for a later
+// or holds it in turn). And only while word0 is still the key's (fpd): a key
+// of its tag that took the slot can have p there too, left from before the
+// entry was the key's. A demotion that loses the race is left for a later
 // unit.
-func (f *Filter) demoteSlot(slot *uint64, p, nw uint64, u int64) bool {
+func (f *Filter) demoteSlot(slot *uint64, p, nw uint64, u int64, fpd uint64) bool {
 	p0 := (*uint64)(unsafe.Add(unsafe.Pointer(slot), -8))
 	if cpu.HasCAS2 {
 		w0 := atomic.LoadUint64(p0)
-		return f.unitOf(w0&tsMask) == u && cpu.CAS2(p0, w0, p, w0, nw)
+		return w0>>47 == fpd && f.unitOf(w0&tsMask) == u && cpu.CAS2(p0, w0, p, w0, nw)
 	}
 	m := f.moveOf(p >> tagShift)
 	m.begun.Add(1)
@@ -256,7 +258,7 @@ func (f *Filter) demoteSlot(slot *uint64, p, nw uint64, u int64) bool {
 	if !atomic.CompareAndSwapUint64(slot, p, busy) {
 		return false
 	}
-	if f.unitOf(atomic.LoadUint64(p0)&tsMask) != u {
+	if w0 := atomic.LoadUint64(p0); w0>>47 != fpd || f.unitOf(w0&tsMask) != u {
 		atomic.StoreUint64(slot, p)
 		return false
 	}
@@ -288,17 +290,21 @@ func (t *hotTable) putFree(idx uint64) {
 	t.mu.Unlock()
 }
 
-// hotAlloc takes a free entry for id, holding v, or returns 0 if none is
-// free.
-func (f *Filter) hotAlloc(id uint64, v *view, now uint64) uint64 {
+// hotAlloc takes a free entry for id, holding v, and returns it locked, with
+// its version, or 0 if none is free. The caller unlocks it once a slot's
+// word1 points to it, or gives it back (hotEnd): a touch still holding a
+// pointer from an earlier use of the entry by the same key waits, and adds to
+// it only if it is the key's. Before, the add could land first, and went with
+// the entry when the promotion failed.
+func (f *Filter) hotAlloc(id uint64, v *view, now uint64) (idx, ver uint64) {
 	t := f.hotTable()
 	u := f.unitOf(now)
 	if t.full.Load() == u { // found none in this unit already: don't search again
 		f.hotRefused.Add(1)
-		return 0
+		return 0, 0
 	}
 	t.mu.Lock()
-	idx := uint64(0)
+	var was uint64
 	switch {
 	case len(t.free) > 0:
 		idx = uint64(t.free[len(t.free)-1])
@@ -307,7 +313,7 @@ func (f *Filter) hotAlloc(id uint64, v *view, now uint64) uint64 {
 		idx = t.next
 		t.next++
 	default:
-		idx = t.reclaim(u)
+		idx, was = t.reclaim(u)
 	}
 	if idx == 0 {
 		t.full.Store(u)
@@ -315,20 +321,25 @@ func (f *Filter) hotAlloc(id uint64, v *view, now uint64) uint64 {
 	t.mu.Unlock()
 	if idx == 0 {
 		f.hotRefused.Add(1)
-		return 0
+		return 0, 0
+	}
+	if was != 0 {
+		f.hotForget(was, idx)
 	}
 	e := &t.e[idx]
-	ver := e.lock()
+	ver = e.lock()
 	e.id.Store(id)
 	e.store(v)
-	e.unlock(ver)
 	t.inUse.Add(1)
-	return idx
+	return idx, ver
 }
 
 // reclaim takes an entry whose newest event is past the horizon at unit u,
-// so no live slot or stash entry can refer to it (caller holds t.mu).
-func (t *hotTable) reclaim(u int64) uint64 {
+// and returns it and whose it was (caller holds t.mu). A slot, or a way of
+// the stash or the wait room, can still point to it: it is no key's now, so
+// nothing they do reaches it, and hotForget clears the ways before it is
+// given out again.
+func (t *hotTable) reclaim(u int64) (idx, was uint64) {
 	dead := u - unitsPerHorizon - 2
 	n := uint64(len(t.e) - 1)
 	for range min(n, 256) {
@@ -338,17 +349,18 @@ func (t *hotTable) reclaim(u int64) uint64 {
 			continue // free ones are on the free list
 		}
 		ver := e.lock()
-		ok := e.id.Load() != 0 && e.epoch.Load() < dead
+		was = e.id.Load()
+		ok := was != 0 && e.epoch.Load() < dead
 		if ok {
 			e.id.Store(0)
 		}
 		e.unlock(ver)
 		if ok {
 			t.inUse.Add(-1)
-			return t.hand
+			return t.hand, was
 		}
 	}
-	return 0
+	return 0, 0
 }
 
 // hotClose gives up entry idx if it belongs to id and returns its last
@@ -377,7 +389,7 @@ func (f *Filter) hotClose(idx, id uint64) (v view, ok bool) {
 // slot's new word1, or ok false if no entry is free, word1 changed
 // meanwhile, or the slot is another key's (claims A29).
 func (f *Filter) promote(i int, w0, old, tg, last, now uint64) (w1 uint64, ok bool) {
-	w1, idx, id := f.hotEntryFor(i, w0, old, tg, last, now)
+	w1, ver := f.hotEntryFor(i, w0, old, tg, last, now)
 	if w1 == 0 {
 		return 0, false
 	}
@@ -389,12 +401,12 @@ func (f *Filter) promote(i int, w0, old, tg, last, now uint64) (w1 uint64, ok bo
 	m.begun.Add(1)
 	defer m.done.Add(1)
 	if !atomic.CompareAndSwapUint64(&f.words[i+1], old, busy) {
-		f.hotClose(idx, id) // never published
+		f.hotEnd(w1, ver, true) // never published
 		return 0, false
 	}
 	if atomic.LoadUint64(&f.words[i])>>47 != w0>>47 {
 		atomic.StoreUint64(&f.words[i+1], old)
-		f.hotClose(idx, id)
+		f.hotEnd(w1, ver, true)
 		return 0, false
 	}
 	if w16On && regrowOn && f.unitOf(now) < f.unitOf(last) && dripOf(atomic.LoadUint64(&f.words[i])) > 1 { // lab/sw W16: the hold would cut word0
@@ -404,36 +416,37 @@ func (f *Filter) promote(i int, w0, old, tg, last, now uint64) (w1 uint64, ok bo
 		// The entry counts the event at the last touch's unit, not its own:
 		// the log is cut before the pointer is published (W15).
 		atomic.StoreUint64(&f.words[i+1], old)
-		f.hotClose(idx, id)
+		f.hotEnd(w1, ver, true)
 		return 0, false
 	}
 	atomic.StoreUint64(&f.words[i+1], w1)
+	f.hotEnd(w1, ver, false)
 	f.promoted.Add(1)
 	return w1, true
 }
 
 // promoteHeld is promote for a touch that holds slot i's word1 busy
-// (realign), which publishes w1 itself.
-func (f *Filter) promoteHeld(i int, w0, old, tg, last, now uint64) (w1 uint64, ok bool) {
-	if w1, _, _ = f.hotEntryFor(i, w0, old, tg, last, now); w1 == 0 {
-		return 0, false
+// (realign), which publishes w1 itself and then unlocks its entry (hotEnd).
+func (f *Filter) promoteHeld(i int, w0, old, tg, last, now uint64) (w1, ver uint64) {
+	if w1, ver = f.hotEntryFor(i, w0, old, tg, last, now); w1 != 0 {
+		f.promoted.Add(1)
 	}
-	f.promoted.Add(1)
-	return w1, true
+	return w1, ver
 }
 
 // hotEntryFor takes a free hot entry for the key in slot i (word0 w0, its
 // register old, last touched at last) holding old's counts and one event at
-// now: word1 pointing to it (0 if none is free), its index and identity.
-func (f *Filter) hotEntryFor(i int, w0, old, tg, last, now uint64) (w1, idx, id uint64) {
+// now: word1 pointing to it (0 if none is free), and its version, locked
+// (hotAlloc).
+func (f *Filter) hotEntryFor(i int, w0, old, tg, last, now uint64) (w1, ver uint64) {
 	if f.hotN == 0 {
-		return 0, 0, 0
+		return 0, 0
 	}
 	if t := f.hot.Load(); t != nil && t.full.Load() == f.unitOf(now) {
 		f.hotRefused.Add(1) // every entry was in use a moment ago: don't search again this unit
-		return 0, 0, 0
+		return 0, 0
 	}
-	id = f.slotID(uint64(i/wordsPerLine), w0, old)
+	id := f.slotID(uint64(i/wordsPerLine), w0, old)
 	v := view{e: f.unitOf(last), on: old >> onsetShift & onsetMask, sat: satNone, hot: true}
 	r := unpack(old & regMask)
 	for j := range r {
@@ -452,10 +465,14 @@ func (f *Filter) hotEntryFor(i int, w0, old, tg, last, now uint64) (w1, idx, id 
 		v.on = 0 // an event from an earlier unit, counted at v.e
 	}
 	v.c[0]++
-	if idx = f.hotAlloc(id, &v, now); idx == 0 {
-		return 0, 0, 0
+	idx, ver := f.hotAlloc(id, &v, now)
+	if idx == 0 {
+		return 0, 0
 	}
-	return tg<<tagShift | idx<<hotIdxShift, idx, id
+	if testHookHotTaken != nil {
+		testHookHotTaken(i)
+	}
+	return tg<<tagShift | idx<<hotIdxShift, ver
 }
 
 // viewOf returns the register state that word1 holds or points to, for the
@@ -495,19 +512,130 @@ func (f *Filter) hotGone(id, w1 uint64) bool {
 	return !ok
 }
 
-// slotDrop gives up the hot entry, if any, of a slot's history that the
-// slot itself discards past the horizon (a touch's reset, the sweep, an
-// insert over the expired occupant): id is the history's identity, w1 the
-// slot's word1 as taken. A slot is its key's only live reference to the
-// entry, so nothing else counts in it any more; left held, it stayed in
-// HotInUse until a reclaim, and a lagging touch's add that came after
-// landed in it, where nothing pointed, instead of failing and looking
-// again. The stash's and the wait room's expired ways don't close theirs:
-// such a way can share its entry with the key's live slot, once the entry
-// was reclaimed and given to the same key again.
-func (f *Filter) slotDrop(id, w1 uint64) {
+// A hot entry is named by its index and its key's identity, so a reference
+// left over from before the entry was reclaimed and given to the same key
+// again would name the key's new one. There is none: a key's entry has one
+// reference, in its slot, in a way of the stash or the wait room, or with
+// the thread that moves the key between them, and it is gone before the
+// entry can be the key's again. Whoever discards a history closes its entry
+// (hotDrop), a slot's before the key can be found gone; a reclaim clears its
+// owner's ways (hotForget), and a way is written only while the entry is the
+// key's (hotGone, under the set's lock); the key's own reset closes it before the
+// key can be promoted (hotHold); and a promotion's entry stays locked until
+// word1 points to it (hotAlloc). A stalled touch can still hold an old
+// pointer: its event is the key's, and so is the entry it adds to. No clock
+// decides any of it: callers' clocks can be any distance apart.
+//
+// Locks are taken in this order: a claim stripe, a stash or wait-room set,
+// an entry, the free list (hotTable.mu). reclaim alone locks entries under
+// the free list's lock, and whoever holds an entry waits for nothing. No
+// thread holds two entries: a hot pointer is reset only past the horizon,
+// and the register it leaves, one event, is never promoted by the same step.
+
+// hotDrop gives up the hot entry, if any, of a history that is discarded: by
+// its slot past the horizon (a touch's reset, the sweep, an insert over the
+// expired occupant), or by its way in the stash or the wait room. id is the
+// history's identity, w1 the word1 it had. Left held, the entry stayed in
+// HotInUse until a reclaim, and a lagging touch's add that came after landed in
+// it, where nothing pointed, instead of failing and looking again. For a slot,
+// the caller still counts a move of the key's stripe, or holds the slot's word1:
+// a first touch of the key waits for the close. Closed after that, the entry
+// could already be the key's again (reclaimed, and the key promoted in another
+// slot): the close took the key's new history with it, all it had counted since
+// its return. For a way, the caller holds the set's lock: a reclaim, which
+// clears the way before it gives the entry out, waits.
+func (f *Filter) hotDrop(id, w1 uint64) {
 	if isHot(w1) {
+		if testHookHotDropping != nil {
+			testHookHotDropping()
+		}
 		f.hotClose(hotIdx(w1), id)
+	}
+}
+
+// hotHold locks the entry w1 points to, whosever it is, across a swap of the
+// slot's words that takes w1 away, and returns its version (0: no entry) and
+// whether it is id's; hotEnd then closes the entry (gone: it was id's, and the
+// swap was made) or lets it be. The key's touches that follow the swap can't
+// have the entry again before it is closed, and an entry that wasn't id's
+// can't become so before the swap (hotAlloc waits).
+func (f *Filter) hotHold(w1, id uint64) (ver uint64, own bool) {
+	t := f.hot.Load()
+	if !isHot(w1) || t == nil {
+		return 0, false
+	}
+	e := &t.e[hotIdx(w1)]
+	ver = e.lock()
+	return ver, e.id.Load() == id
+}
+
+func (f *Filter) hotEnd(w1, ver uint64, gone bool) {
+	if ver == 0 {
+		return
+	}
+	t, idx := f.hot.Load(), hotIdx(w1)
+	e := &t.e[idx]
+	if gone {
+		e.id.Store(0)
+	}
+	e.unlock(ver)
+	if gone {
+		t.putFree(idx)
+	}
+}
+
+// hotForget clears the ways of the stash and the wait room that point to
+// entry idx, which was id's and has just been reclaimed: before the entry is
+// given out, and with neither it nor the table's lock held (a spill closes
+// entries under a set's lock). Left there, a way that a fast caller's clock
+// had expired was still live to a slow one's: once the entry was the same
+// key's again, in a slot, dropping the way closed it. A way being placed in
+// the table (word1 busy) can't be read: placeRoomKey checks it when it puts
+// word1 back.
+func (f *Filter) hotForget(id, idx uint64) {
+	for _, p := range [...]*stashTable{f.stash.Load(), f.room.Load()} {
+		if p == nil {
+			continue
+		}
+		set, mu := p.set(id)
+		mu.Lock()
+		for i := range set {
+			if e := &set[i]; e.id == id && isHot(e.w1) && hotIdx(e.w1) == idx {
+				f.stashWrite(p, e, stashEntry{})
+			}
+		}
+		mu.Unlock()
+	}
+}
+
+// hotSettle clears the stash ways of a snapshot just read that point to an
+// entry that isn't theirs, or that the key's slot uses: a version before
+// hotForget could write them.
+func (f *Filter) hotSettle() {
+	st, t := f.stash.Load(), f.hot.Load()
+	if st == nil {
+		return
+	}
+	for i := range st.e {
+		e := &st.e[i]
+		if e.id == 0 || !isHot(e.w1) {
+			continue
+		}
+		if t != nil && hotIdx(e.w1) >= uint64(len(t.e)) {
+			continue // no such entry: not a filter's snapshot
+		}
+		fp, tg, pl := e.id>>tagBits&(1<<16-1), e.id&(1<<tagBits-1), e.id>>28
+		j := -1
+		if pl < f.lines {
+			if j = f.find(pl, fp<<1, tg); j < 0 {
+				j = f.find(f.alt(pl, fp), fp<<1|1, tg)
+			}
+		} else { // nor is this: no key has the identity
+			f.hotDrop(e.id, e.w1)
+		}
+		if f.hotGone(e.id, e.w1) || j >= 0 && f.words[j+1] == e.w1 {
+			f.stashWrite(st, e, stashEntry{})
+		}
 	}
 }
 
@@ -517,14 +645,15 @@ func (f *Filter) slotDrop(id, w1 uint64) {
 var testHookRestoreAdd func()
 
 // hotAdd counts one event at now into the entry word1 points to. slot, if
-// not nil, is the word1 (holding w1) the touch found the key by: the entry
-// may then be handed back to it as a register (demote).
-func (f *Filter) hotAdd(w1, id, now uint64, slot *uint64) bool {
+// not nil, is the word1 (holding w1) the touch found the key by, under fpd in
+// word0 (word0>>47): the entry may then be handed back to it as a register
+// (demote).
+func (f *Filter) hotAdd(w1, id, now uint64, slot *uint64, fpd uint64) bool {
 	if slot == nil && testHookRestoreAdd != nil {
 		testHookRestoreAdd()
 	}
 	t := f.hot.Load()
-	return t != nil && t.add(f, hotIdx(w1), id, 1, f.unitOf(now), now, slot, w1)
+	return t != nil && t.add(f, hotIdx(w1), id, 1, f.unitOf(now), now, slot, w1, fpd)
 }
 
 // advanceWide is register.advance for a hot entry's uncapped counts.

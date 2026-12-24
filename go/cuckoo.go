@@ -136,7 +136,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 	if ci == -1 {
 		return Result{Count: -1}
 	}
-	if hotRestore && !f.hotAdd(w1, f.stashID(h, fp, tg), now, nil) {
+	if hotRestore && !f.hotAdd(w1, f.stashID(h, fp, tg), now, nil, 0) {
 		// The entry was reclaimed since hotGone: look again. The key's slot
 		// (or wait) now points to another key's entry; the next look finds
 		// that and counts this touch afresh (bump's reset, or hotGone). The
@@ -205,9 +205,6 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 						testHookOpenSeen(base + s)
 					}
 					if o1 := atomic.LoadUint64(&f.words[base+s+1]); f.putOver(put, base+s, w0, o1, mine[li], w1) {
-						if w0 != 0 {
-							f.slotDrop(f.slotID(line, w0, o1), o1) // the expired occupant's
-						}
 						return base + s
 					}
 					if tpCount {
@@ -358,7 +355,8 @@ func (f *Filter) putNew(put putFunc, i int, w0, w1, mine0, mine1 uint64) bool {
 // slot and put the key in a second one (claims A27). w0 and w1 are two
 // reads: a key installed between them has w1, and the hold, counted on
 // w0's stripe (or on none, over a word0 of 0), hid it from its own touches
-// and reads (claims A28).
+// and reads (claims A28). The occupant's hot entry is closed before the move
+// ends, while a first touch of it still waits (hotDrop).
 func (f *Filter) putOver(put putFunc, i int, w0, w1, mine0, mine1 uint64) bool {
 	if w1 == 0 || w1>>tagShift == tagBusy { // free (word1 is 0 only once word0 is), or held: no hold to count
 		return f.putNew(put, i, w0, w1, mine0, mine1)
@@ -366,6 +364,9 @@ func (f *Filter) putOver(put putFunc, i int, w0, w1, mine0, mine1 uint64) bool {
 	m := f.moveOf(w1 >> tagShift) // whoever holds w1 when the install takes it
 	m.begun.Add(1)
 	ok := f.putNew(put, i, w0, w1, mine0, mine1)
+	if ok && w0 != 0 {
+		f.hotDrop(f.slotID(uint64(i/wordsPerLine), w0, w1), w1)
+	}
 	m.done.Add(1)
 	return ok
 }
@@ -497,9 +498,6 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
 			return false
 		}
 		if d1 := atomic.LoadUint64(&f.words[base+s+1]); f.putOver(nil, base+s, d0, d1, moved, busy) {
-			if d0 != 0 {
-				f.slotDrop(f.slotID(a, d0, d1), d1) // the expired occupant's
-			}
 			if testHookCopied != nil {
 				testHookCopied()
 			}

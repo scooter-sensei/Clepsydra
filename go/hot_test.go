@@ -322,3 +322,22 @@ func TestHotEntryReclaimedBeforeWait(t *testing.T) {
 		t.Fatalf("K reads %+v after two touches, want Upper >= 2", r)
 	}
 }
+
+// An event before a hot entry's onset in its unit (a caller whose clock is
+// behind) lowers the onset, as it does a register's (docs/specification/format.md).
+func TestHotOnsetLowered(t *testing.T) {
+	for _, n := range []int{3, 60} { // a register, a hot entry
+		f := newTest(t, 1000, time.Minute)
+		h, at := mix64(1), 100*f.unit
+		for range n {
+			f.TouchAt(h, f.horizon, at+f.unit*12/16)
+		}
+		f.TouchAt(h, f.horizon, at+f.unit*4/16)
+		fp, tg := fingerprint(h), tag(h)
+		_, w0, w1 := f.lookupStable(h, fp, tg, false)
+		v, ok := f.viewOf(f.stashID(h, fp, tg), w1, w0&tsMask)
+		if want := f.onsetOf(at+f.unit*4/16, 100); !ok || isHot(w1) != (n > 31) || v.on != want || v.c[0] != uint64(n+1) {
+			t.Errorf("%d touches, then an earlier one: hot %v, onset %d (want %d), count %d", n, isHot(w1), v.on, want, v.c[0])
+		}
+	}
+}

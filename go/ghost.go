@@ -50,8 +50,8 @@ import (
 // automatically (ghEntryBits = 26, ghMaxEntries = 78, ghBloomBits = 2036).
 
 const (
-	ghWords      = 16 // 128 B = 1,024 bits per bucket
-	ghFPBits     = 16
+	ghWords      = 32 // 256 B = 2,048 bits per bucket
+	ghFPBits     = 18
 	ghCntBits    = 5
 	ghSlBits     = 2
 	ghDispBits   = 1

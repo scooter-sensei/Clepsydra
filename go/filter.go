@@ -274,7 +274,7 @@ func New(cfg Config) (*Filter, error) {
 	if cfg.Load <= 0 {
 		cfg.Load = 0.85
 	}
-	if cfg.Load > 1 {
+	if !(cfg.Load <= 1) { // NaN too
 		return nil, errors.New("temporalfilter: Load must be <= 1")
 	}
 	if cfg.Clock != nil && cfg.Clock() > MaxTick {

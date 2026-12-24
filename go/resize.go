@@ -41,6 +41,7 @@ func NewResizable(cfg Config) (*Resizable, error) {
 		return nil, err
 	}
 	if f.ct || f.bg {
+		f.Close()
 		return nil, errors.New("temporalfilter: Resizable of a ConstantTime or Background filter")
 	}
 	return &Resizable{cfg: cfg, cur: f}, nil
@@ -66,7 +67,18 @@ func (z *Resizable) Resize(capacity int, now uint64) error {
 
 func (z *Resizable) settle(now uint64) {
 	if z.old != nil && now > z.until {
+		z.old.Close() // else its CoarseClock goroutine keeps the table
 		z.old = nil
+	}
+}
+
+// Close is Filter.Close for the filters held.
+func (z *Resizable) Close() {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	z.cur.Close()
+	if z.old != nil {
+		z.old.Close()
 	}
 }
 

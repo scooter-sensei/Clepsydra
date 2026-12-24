@@ -64,12 +64,13 @@ Result Core::miss(u64 h, u64 fp, u64 tg, u64 window, u64 now, bool wantCount, u6
     x.Count = -1;
     return x;
   }
-  if (hotRestore && !hotAdd(w1, stashID(h, fp, tg), now, nullptr)) {
+  if (hotRestore && !hotAdd(w1, stashID(h, fp, tg), now, nullptr, 0)) {
     // The entry was reclaimed since hotGone: look again.
     Result x;
     x.Count = -1;
     return x;
   }
+  if (hotRestore && now < last) hotLower(w1, stashID(h, fp, tg), now);
   if (src == srcStash && r.Restored) restored.fetch_add(1);
   if (!wantCount) return r;
   Result e = estimateAt(h, w1, stampTick, now, window, sat != 0);
@@ -102,10 +103,8 @@ i64 Core::claimAt(std::array<u64, 2> lns, std::array<u64, 2> mine, u64 w1, u64 n
         if (w0 == 0 || age(now, w0 & tsMask) > horizon) {
           if (testHookOpenSeen) testHookOpenSeen(base + s);
           if (u64 o1 = words[static_cast<std::size_t>(base + s + 1)].load();
-              putOver(put, base + s, w0, o1, mine[li], w1)) {
-            if (w0 != 0) slotDrop(slotID(lns[li], w0, o1), o1);  // the expired occupant's
+              putOver(put, base + s, w0, o1, mine[li], w1))
             return base + s;
-          }
           return -1;
         }
       }
@@ -190,12 +189,14 @@ bool Core::putNew(const PutFunc* put, i64 i, u64 w0, u64 w1, u64 mine0, u64 mine
 
 // putOver is putNew over slot i's expired occupant w0 (0: none), whose word1
 // read w1. The hold counts as a move of the stripe of w1's tag (claims A27,
-// A28).
+// A28), and the occupant's hot entry is closed before the move ends, while a
+// first touch of it still waits (hotDrop).
 bool Core::putOver(const PutFunc* put, i64 i, u64 w0, u64 w1, u64 mine0, u64 mine1) {
   if (w1 == 0 || (w1 >> tagShift) == tagBusy) return putNew(put, i, w0, w1, mine0, mine1);  // free, or held
   MoveCount& m = moveOf(w1 >> tagShift);  // whoever holds w1 when the install takes it
   m.begun.fetch_add(1);
   bool ok = putNew(put, i, w0, w1, mine0, mine1);
+  if (ok && w0 != 0) hotDrop(slotID(static_cast<u64>(i / wordsPerLine), w0, w1), w1);
   m.done.fetch_add(1);
   return ok;
 }
@@ -280,7 +281,6 @@ bool Core::relocate(i64 i, u64 line, u64 mine0, u64 mine1, u64 now, int depth, i
     }
     if (u64 d1 = words[static_cast<std::size_t>(base + s + 1)].load();
         putOver(nullptr, base + s, d0, d1, moved, busy)) {
-      if (d0 != 0) slotDrop(slotID(a, d0, d1), d1);  // the expired occupant's
       if (testHookCopied) testHookCopied();
       return replace(base + s);
     }

@@ -304,6 +304,9 @@ stress() {
 	else
 		check build-tsan build_tsan
 		[ -x "$TSAN_BIN" ] && tsan=1
+		if [ $tsan = 0 ]; then
+			for n in race-full race-constant-time race-background race-no-cas2; do skip $n "no ThreadSanitizer build"; done
+		fi
 	fi
 	if [ $tsan = 1 ]; then
 		# The suite under the race detector, without the soak and the fuzzer (their own checks follow).

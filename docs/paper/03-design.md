@@ -88,6 +88,7 @@ A key whose register would overflow (more than 31 events in its newest unit, 12.
 - A touch in the entry's own unit adds with one CAS on bucket 0's word (count, closed bit, generation); a writer (new unit, demotion, reclaim) closes that word and reopens it with a new generation, so no CAS lands across a change of owner or unit [A31].
 - An entry is demoted back to a register once a new unit starts with every bucket at most half the register's width (only while the slot's last touch is in that unit, since the register goes in at it [D29]), and reclaimed once its newest event is past the horizon.
 - A touch counts in an entry by its key's identity, not through the slot, so a history that leaves the stash takes its entry with it: the spill closes the entry and spills its last state, and a touch that found the key's slot before then fails its add and looks again. The stash's lightest way leaves through the spill too, even with no events in the horizon, which is how a hot history weighs while its touch has moved word0 and not yet added [A32].
+- An entry that is a key's has one reference: the key's slot, one way of the stash, or the thread moving the key between them. Whoever discards the history closes the entry before the key can be promoted again, and a reclaim clears its owner's stash way first, so an entry the same key gets twice is never closed by what is left of its first use ([§5.4](05-concurrency.md#one-reference-per-entry)) [A53].
 - With every entry in use a key saturates as before (`HotRefused`).
 
 ## 3.7 The velocity register

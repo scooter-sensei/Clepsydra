@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use crate::cpu::mul_hi;
 use crate::filter::Core;
+use crate::hooks;
 use crate::register::hot;
 
 pub(crate) const SLOTS_PER_LINE: u64 = 4;
@@ -229,7 +230,13 @@ impl Core {
     /// relocation can move it into the slot this key was found in between the
     /// lookup and the load. word0 is read again after word1: a realign
     /// between the two loads would pair the old last touch with the new
-    /// register, whose epoch is read against it.
+    /// register, whose epoch is read against it. And it must still be the
+    /// key's: a hand-over between the two loads to a key of the same tag (an
+    /// install puts word1 busy, word0, then word1) leaves word1 the
+    /// newcomer's register, of the key's tag, and word0 the newcomer's, often
+    /// in the same unit. Before, the second load compared only the unit, and
+    /// the key read the newcomer's register (a count under few tags read far
+    /// below the truth).
     #[inline]
     pub(crate) fn slot_words(&self, i: isize, fpd: u64, tg: u64) -> (u64, u64, bool) {
         if i < 0 {
@@ -237,38 +244,50 @@ impl Core {
         }
         let w = &self.words[i as usize..i as usize + 2]; // one bounds check for the three loads
         let w0 = ld(&w[0]);
+        hooks::SLOT_READ.run(i);
         let w1 = ld(&w[1]);
         if (w0 >> 47) != fpd || (w1 >> TAG_SHIFT) != tg {
             return (w0, w1, false);
         }
         let a = ld(&w[0]);
-        if a != w0 && self.unit_of(a & TS_MASK) != self.unit_of(w0 & TS_MASK) {
+        if a != w0 && ((a >> 47) != fpd || self.unit_of(a & TS_MASK) != self.unit_of(w0 & TS_MASK)) {
             return (w0, w1, false);
         }
         (w0, w1, true)
     }
 
-    /// markSat sets (on) or clears the saturated bit of the slot at word
-    /// index i if it still holds fpd (fingerprint and displaced bit:
-    /// word0>>47, as bump checks), and returns the bit as left. It clears
-    /// only while no bucket is hot, reading word1 after word0: an overflowing
-    /// touch writes its register before it sets the bit, so a clear that read
-    /// a register from before that touch fails its CAS on the newer word0.
-    pub(crate) fn mark_sat(&self, i: isize, fpd: u64, on: bool) -> bool {
+    /// clearSat clears the saturated bit of the slot at word index i if it
+    /// still holds fpd (fingerprint and displaced bit: word0>>47, as bump
+    /// checks), and returns the bit as left. The caller read the bit set: a
+    /// slot handed to another key since answers true, for the key's words
+    /// went with the bit (a move or an eviction copies both), and a later
+    /// touch of the key clears it there. Before, it answered false, and the
+    /// touch read Saturated false over a spilled register. It clears only
+    /// while no bucket is hot, in one step with the word1 that says so
+    /// (swap2). By a CAS of word0 alone, the clear could come after two later
+    /// touches, one that filled the newest bucket and one that spilled: that
+    /// one found the bit still set and left it, and the clear took it. The
+    /// count that sets the bit writes it in the same step as its register
+    /// (bump, realign). The bit is never set here: set after the count, on
+    /// whatever the slot held by then, it was lost when a move or an eviction
+    /// took the key's words between the two, and a window that missed the
+    /// spill then read below the truth.
+    pub(crate) fn clear_sat(&self, i: isize, fpd: u64) -> bool {
         loop {
             let w0 = ld(self.w(i));
             if (w0 >> 47) != fpd {
-                return on;
+                return true; // the key moved on with the bit
             }
-            if ((w0 & SAT_BIT) != 0) == on {
-                return on;
+            if w0 & SAT_BIT == 0 {
+                return false;
             }
             let w1 = ld(self.w(i + 1));
-            if !on && ((w1 >> TAG_SHIFT) == TAG_BUSY || hot(w1)) {
+            if (w1 >> TAG_SHIFT) == TAG_BUSY || hot(w1) {
                 return true; // a busy word1 (realign) may come back with a hot bucket
             }
-            if cas(self.w(i), w0, w0 ^ SAT_BIT) {
-                return on;
+            hooks::CLEARING.run(i);
+            if self.swap2(i, w0, w1, w0 ^ SAT_BIT, w1, w1 >> TAG_SHIFT) {
+                return false;
             }
         }
     }

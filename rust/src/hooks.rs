@@ -65,20 +65,30 @@ impl<A: 'static> Hook<A> {
 // marks a waiting key's wait-room entry busy, before it installs the key;
 // SWEEPING after the decay sweep's first write to an expired slot, before its
 // last; INSTALLING after an install takes slot i's word1 busy, before its
-// word0; BUMPING after bump checks slot i's words, before its count's CAS;
-// BUMPED after that CAS succeeds, before bump reads word0 again; OPEN_SEEN
-// after an insert reads slot i's word0 free or expired, before its word1;
-// SWEEP_SEEN after the decay sweep reads slot i's word0, before its word1;
+// word0; BUMPING after bump checks slot i's words, before its count's swap
+// (or the hold that makes it); BUMPED after that swap succeeds, before bump
+// returns; OPEN_SEEN after an insert reads slot i's word0 free or expired,
+// before its word1; SWEEP_SEEN after the decay sweep reads slot i's word0,
+// before its word1;
 // SWEEP_READ after it reads word1, before its hold; HOT_ADDING after bump
 // checks slot i's words and finds a hot pointer, before it adds to the entry;
 // STAMPING after a hot key's touch into a later unit reads word0 and the
-// pointer, before its stamp.
+// pointer, before its stamp; SLOT_READ after slotWords loads slot i's word0,
+// before its word1; HOT_DROPPING after a slot's exit past the horizon, before
+// the hot entry of its history is closed (hotDrop, unpoint, realign2);
+// HOT_TAKEN after a promotion of the key in slot i takes an entry, before word1
+// points to it; UNPOINTING after bump finds slot i's hot entry not the key's,
+// before a register replaces the pointer; CLEARING after clearSat finds no hot
+// bucket in slot i, before it clears the bit.
 pub(crate) static COPIED: Hook = Hook::new();
 pub(crate) static VICTIM: Hook = Hook::new();
 pub(crate) static TAKEN: Hook = Hook::new();
 pub(crate) static STAMPED: Hook = Hook::new();
 pub(crate) static STAMPING: Hook = Hook::new();
 pub(crate) static PLACING: Hook = Hook::new();
+/// In ReadFrom, once it has moved the built-in clock on, before the cached
+/// tick follows (TestCoarseClockRestoreRefresh).
+pub(crate) static CLOCK_MOVED: Hook = Hook::new();
 pub(crate) static SWEEPING: Hook = Hook::new();
 pub(crate) static PICKED: Hook<isize> = Hook::new();
 pub(crate) static INSTALLING: Hook<isize> = Hook::new();
@@ -88,6 +98,11 @@ pub(crate) static OPEN_SEEN: Hook<isize> = Hook::new();
 pub(crate) static SWEEP_SEEN: Hook<isize> = Hook::new();
 pub(crate) static SWEEP_READ: Hook<isize> = Hook::new();
 pub(crate) static HOT_ADDING: Hook<isize> = Hook::new();
+pub(crate) static SLOT_READ: Hook<isize> = Hook::new();
+pub(crate) static HOT_DROPPING: Hook = Hook::new();
+pub(crate) static HOT_TAKEN: Hook<isize> = Hook::new();
+pub(crate) static UNPOINTING: Hook<isize> = Hook::new();
+pub(crate) static CLEARING: Hook<isize> = Hook::new();
 
 // GHOST_READ runs after the overflow table's estimate loads its buckets,
 // before it checks the epoch again; GHOST_READING after it loads a bucket's

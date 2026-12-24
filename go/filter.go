@@ -230,16 +230,24 @@ type Filter struct {
 // after the decay sweep's first write to an expired slot, before its last;
 // testHookInstalling after an install takes slot i's word1 busy, before
 // its word0; testHookBumping after bump checks slot i's words, before its
-// count's CAS; testHookBumped after that CAS succeeds, before bump reads
-// word0 again; testHookOpenSeen after an insert reads slot i's word0 free
-// or expired, before its word1; testHookSweepSeen after the decay sweep
-// reads slot i's word0, before its word1; testHookSweepRead after it reads
-// word1, before its hold; testHookHotAdding after bump checks slot i's
-// words and finds a hot pointer, before it adds to the entry;
+// count's swap (or the hold that makes it); testHookBumped after that swap
+// succeeds, before bump returns; testHookOpenSeen after an insert reads
+// slot i's word0 free or expired, before its word1; testHookSweepSeen after
+// the decay sweep reads slot i's word0, before its word1; testHookSweepRead
+// after it reads word1, before its hold; testHookHotAdding after bump
+// checks slot i's words and finds a hot pointer, before it adds to the
+// entry;
 // testHookStamping after a hot key's touch into a later unit reads word0
-// and the pointer, before its stamp.
-var testHookCopied, testHookVictim, testHookTaken, testHookStamped, testHookStamping, testHookPlacing, testHookSweeping func()
-var testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen, testHookSweepSeen, testHookSweepRead, testHookHotAdding func(i int)
+// and the pointer, before its stamp; testHookSlotRead after slotWords loads
+// slot i's word0, before its word1; testHookHotDropping after a slot's
+// exit past the horizon, before the hot entry of its history is closed
+// (hotDrop, unpoint, realign2); testHookHotTaken after a promotion of the
+// key in slot i takes an entry, before word1 points to it;
+// testHookUnpointing after bump finds slot i's hot entry not the key's,
+// before a register replaces the pointer; testHookClearing after clearSat
+// finds no hot bucket in slot i, before it clears the bit.
+var testHookCopied, testHookVictim, testHookTaken, testHookStamped, testHookStamping, testHookPlacing, testHookSweeping, testHookHotDropping func()
+var testHookPicked, testHookInstalling, testHookBumping, testHookBumped, testHookOpenSeen, testHookSweepSeen, testHookSweepRead, testHookHotAdding, testHookSlotRead, testHookHotTaken, testHookUnpointing, testHookClearing func(i int)
 
 // forceCT turns ConstantTime on in every filter (tests: TF_CT=1).
 var forceCT bool
@@ -265,7 +273,7 @@ func New(cfg Config) (*Filter, error) {
 	if cfg.Load <= 0 {
 		cfg.Load = 0.85
 	}
-	if cfg.Load > 1 {
+	if !(cfg.Load <= 1) { // NaN too
 		return nil, errors.New("temporalfilter: Load must be <= 1")
 	}
 	if cfg.Clock != nil && cfg.Clock() > MaxTick {
@@ -326,7 +334,7 @@ func New(cfg Config) (*Filter, error) {
 				for {
 					select {
 					case <-t.C:
-						f.coarse.Store(read())
+						raise(&f.coarse, read()) // never back: read before a restore moved the clock on, it is an old tick
 					case <-f.stop:
 						return
 					}
@@ -362,16 +370,24 @@ func (f *Filter) Close() {
 	}
 }
 
+// raise moves a on to v if it is behind it.
+func raise(a *atomic.Uint64, v uint64) {
+	for {
+		if o := a.Load(); o >= v || a.CompareAndSwap(o, v) {
+			return
+		}
+	}
+}
+
 // Now returns the filter's current tick.
 func (f *Filter) Now() uint64 { return f.clock() }
 
 // MaxTick is the latest tick a filter can record: a slot keeps its last
 // touch in 46 bits, and a later tick would run into the slot's flag and
 // fingerprint bits (its key would read unseen from then on). New rejects a
-// Clock already past it, and a first touch (an insert), a touch that
-// realigns its register (8 or more units after the last) and
-// ContinuousDecay panic past it. A hit or a count doesn't check, to keep
-// those paths as they are: a clock that passes MaxTick after its keys were
+// Clock already past it, and a first touch (an insert), a touch that starts
+// a unit and ContinuousDecay panic past it. Another hit or a count doesn't
+// check, to keep those paths as they are: a clock that passes MaxTick after its keys were
 // inserted gets wrong answers for them until the next insert panics.
 const MaxTick = tsMask
 

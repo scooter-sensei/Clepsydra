@@ -3,6 +3,8 @@ package temporalfilter
 import (
 	"math/rand/v2"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -182,6 +184,152 @@ func TestRegisterLayoutLiterals(t *testing.T) {
 			if v, ok := f.viewOf(1, w, 1000); !ok || register(v.c) != r {
 				t.Fatalf("viewOf(%#x).c = %v (ok %v), want %v", w, v.c, ok, r)
 			}
+		}
+	}
+}
+
+// TestBumpAsBumpSlow: bump's own paths for the usual counts leave the slot's
+// words and the count of refused promotions, and answer, as bumpSlow does,
+// over random registers, last touches and clocks around them: with hot
+// entries to be had, with none left in the unit, and with them off.
+func TestBumpAsBumpSlow(t *testing.T) {
+	for _, kind := range []string{"entries", "none left", "off"} {
+		t.Run(kind, func(t *testing.T) { bumpAsBumpSlow(t, kind) })
+	}
+}
+
+func bumpAsBumpSlow(t *testing.T, kind string) {
+	cfg := Config{Capacity: 1000, Horizon: time.Minute}
+	if kind == "off" {
+		cfg.Hot = -1
+	}
+	mk := func() *Filter {
+		f, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == "none left" { // any promotion makes the table
+			for range 40 {
+				f.TouchAt(1, 0, 1000)
+			}
+			if f.hot.Load() == nil {
+				t.Fatal("no hot table after 40 touches")
+			}
+		}
+		return f
+	}
+	f, g := mk(), mk()
+	r := rand.New(rand.NewPCG(1, 2))
+	const tg, fpd = 0x5a5, 0x1234 << 1
+	quick, full := 0, 0
+	for n := range 200_000 {
+		last := 100*f.unit + r.Uint64N(3*f.unit)
+		reg := r.Uint64() & r.Uint64() & regMask
+		switch n % 8 {
+		case 0, 1:
+			reg |= satPerUnit // the newest bucket full
+		case 2:
+			reg = regMask &^ (r.Uint64() & r.Uint64() & r.Uint64() & r.Uint64() & r.Uint64()) // several full
+		case 3:
+			reg = regMask // every bucket full
+		}
+		if reg&satPerUnit == 0 {
+			reg++ // not a hot pointer
+		}
+		w0, w1 := uint64(fpd)<<47|last, uint64(tg)<<tagShift|r.Uint64N(16)<<onsetShift|reg
+		if r.IntN(2) == 0 {
+			w0 |= satBit
+		}
+		now := last - f.unit/8 + r.Uint64N(f.unit/4)
+		if r.IntN(8) == 0 || f.unitOf(now) > f.unitOf(last) {
+			now = last // a repeat in one tick; a later unit goes through realign
+		}
+		seen := last
+		if r.IntN(8) == 0 { // the caller read an older last touch
+			seen -= r.Uint64N(f.unit)
+		}
+		if kind == "none left" {
+			f.hot.Load().full.Store(f.unitOf(now))
+			g.hot.Load().full.Store(g.unitOf(now))
+		}
+		f.words[0], f.words[1], g.words[0], g.words[1] = w0, w1, w0, w1
+		a1, aref, aover, aok := f.bump(0, fpd, tg, now, f.unitOf(now), seen, f.unitOf(seen))
+		b1, bref, bover, bok := g.bumpSlow(0, fpd, tg, now, g.unitOf(now), seen, g.unitOf(seen))
+		if a1 != b1 || aref != bref || aover != bover || aok != bok || f.words[0] != g.words[0] || f.words[1] != g.words[1] ||
+			f.HotRefused() != g.HotRefused() {
+			t.Fatalf("w0 %#x w1 %#x now %d seen %d: bump %#x %d %v %v, words %#x %#x, refused %d; bumpSlow %#x %d %v %v, words %#x %#x, refused %d",
+				w0, w1, now, seen, a1, aref, aover, aok, f.words[0], f.words[1], f.HotRefused(),
+				b1, bref, bover, bok, g.words[0], g.words[1], g.HotRefused())
+		}
+		if now >= last && seen == last {
+			if aover {
+				full++
+			} else if f.words[1] == w1+1 {
+				quick++
+			}
+		}
+		if isHot(f.words[1]) { // promoted alike: free the entries
+			f, g = mk(), mk()
+		}
+	}
+	if quick < 10_000 || (full < 10_000) != (kind == "entries") {
+		t.Fatalf("the usual count was made %d times, into a full bucket %d times", quick, full)
+	}
+}
+
+// TestFullBucketRace: goroutines that count one key at once, in one unit,
+// into a register whose newest bucket is full and which can't be promoted,
+// lose no event, and each finds its touch in the slot when it returns, the last
+// touch no older than its own and the saturated bit set: bumpFull writes both
+// words in one step.
+func TestFullBucketRace(t *testing.T) {
+	const workers, each = 4, 250
+	rounds := 3000
+	if testing.Short() {
+		rounds = 300
+	}
+	for round := range rounds {
+		f, err := New(Config{Capacity: 64, Horizon: time.Minute, Hot: -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t0 := 100 * f.unit
+		if f.unit <= workers*each+satPerUnit+1 {
+			t.Fatalf("unit of %d ticks: too short for the round", f.unit)
+		}
+		const h = 0x9e3779b97f4a7c15
+		for range satPerUnit {
+			f.TouchAt(h, 0, t0)
+		}
+		i, _, _ := f.lookupStable(h, fingerprint(h), tag(h), false)
+		if i < 0 {
+			t.Fatal("the key has no slot")
+		}
+		var clock, behind atomic.Uint64
+		clock.Store(t0)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range each {
+					now := clock.Add(1)
+					f.TouchAt(h, 0, now)
+					if w0 := atomic.LoadUint64(&f.words[i]); w0&tsMask < now || w0&satBit == 0 {
+						behind.Add(1)
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		w0, w1 := f.words[i], f.words[i+1]
+		sum := uint32(0)
+		for _, c := range unpack(w1 & regMask) {
+			sum += uint32(c)
+		}
+		if sum != satPerUnit+workers*each || w0&tsMask != clock.Load() || w0&satBit == 0 || behind.Load() != 0 {
+			t.Fatalf("round %d: %d events of %d, last touch %d of %d, saturated bit %v, %d touches not in the slot when they returned",
+				round, sum, satPerUnit+workers*each, w0&tsMask, clock.Load(), w0&satBit != 0, behind.Load())
 		}
 	}
 }

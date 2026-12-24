@@ -480,7 +480,8 @@ impl Core {
                         if f.stop.load(SeqCst) {
                             return;
                         }
-                        f.coarse.store(f.read_own(), SeqCst);
+                        // never back: read before a restore moved the clock on, it is an old tick
+                        f.coarse.fetch_max(f.read_own(), SeqCst);
                     }
                 })
                 .map_err(|e| Error::new(format!("temporalfilter: the CoarseClock thread did not start: {e}")))?;

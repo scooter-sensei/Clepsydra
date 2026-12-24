@@ -184,6 +184,7 @@ impl Core {
                 let e = p.get(k);
                 if e.id != 0 && (e.w0 & DEFER_MARK) != 0 {
                     if age(now, e.w0 & TS_MASK) > self.horizon {
+                        self.hot_drop(e.id, e.w1);
                         self.stash_write(p, k, StashEntry::default()); // expired while it waited
                         continue;
                     }

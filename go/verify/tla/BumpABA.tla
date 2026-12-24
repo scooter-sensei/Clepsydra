@@ -1,6 +1,6 @@
 ------------------------------ MODULE BumpABA ------------------------------
 (***************************************************************************)
-(* bump's count CAS across hand-overs (go/register.go: bump, strayed).    *)
+(* bump's count swap across hand-overs (go/register.go: bump, swapHeld). *)
 (* Slot 1 holds K with one event; slot 2 is free. K's touch reads word1,   *)
 (* then word0, checks that they are K's, and CASes word1 to its count. An  *)
 (* insert of K2 evicts K, before the CAS or after it: it reads the        *)
@@ -21,8 +21,13 @@
 (* with K's history. It decides on the load of word1 it waited on: a hold  *)
 (* may begin after that load (deciding on a second load read the hold's    *)
 (* busy word1 as another tag). "noWait": "tag" reading a busy word1 as     *)
-(* another tag. "cas2" (experiment E21): the count is one CAS of both      *)
-(* words, from those read; no re-read.                                     *)
+(* another tag. "cas2" (as committed with a 16-byte CAS; first tried as   *)
+(* experiment E21): the count is one CAS of both words, from those read;   *)
+(* no re-read. A touch at a later tick moves word0's last touch in the     *)
+(* same CAS, which word0 here (its identity) doesn't show. "held" (as     *)
+(* committed without one): word1 goes busy by a CAS from the value read,   *)
+(* word0 is compared under the hold, and the count is published, or the   *)
+(* value read put back if word0 isn't K's.                                 *)
 (* Invariants: KKept (once all are done, K's events in its slot and the    *)
 (* stash are at least its two touches: never low), KExact (exactly two:    *)
 (* never high either), K2Kept (K2's event is in its slot or the stash).    *)
@@ -61,8 +66,16 @@ t_r0:
   rv0 := w0[1];
   if rv0 /= "K" \/ rv1.t /= "T" then goto t_miss; end if;
 t_cas:
-  if w1[1] = rv1 /\ (Variant /= "cas2" \/ w0[1] = rv0) then w1[1] := [t |-> "T", n |-> rv1.n + 1];
+  if Variant = "held" then
+    if w1[1] = rv1 then w1[1] := Busy; else goto t_r1; end if;
+  elsif w1[1] = rv1 /\ (Variant /= "cas2" \/ w0[1] = rv0) then w1[1] := [t |-> "T", n |-> rv1.n + 1];
   else goto t_r1;
+  end if;
+t_held:                                   \* "held": word0 under the hold
+  if Variant = "held" then
+    if w0[1] = rv0 then w1[1] := [t |-> "T", n |-> rv1.n + 1]; goto t_out;
+    else w1[1] := rv1; goto t_r1;
+    end if;
   end if;
 t_post:
   if Variant \in {"old", "cas2"} \/ w0[1] = "K" then goto t_out;

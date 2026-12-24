@@ -486,3 +486,46 @@ fn TestBuzzReading() {
         }
     }
 }
+
+/// TestBuzzLogLag: an admission a horizon after two logged events drops both
+/// from the log; a caller whose clock is behind still has them in its window.
+/// The log says from which tick on it is complete, so that caller must be
+/// refused, not admitted a second time in their place.
+#[test]
+fn TestBuzzLogLag() {
+    let t = T::new("TestBuzzLogLag");
+    if force_ct() {
+        skip!(t, "{SKIP_CT}");
+    }
+    let was = BUZZ_OFF.load(SeqCst);
+    let _back = Defer(move || BUZZ_OFF.store(was, SeqCst));
+    let mut over = [0; 2];
+    for (a, over) in over.iter_mut().enumerate() {
+        BUZZ_OFF.store(a == 0, SeqCst);
+        for seed in 0..1000u64 {
+            let mut r = Rand::new(seed, 1);
+            let f = new_test(1000, MINUTE);
+            let hz = f.horizon;
+            let (h, limit) = (mix64(seed + 1), 1 + r.uint64_n(8));
+            let mut at = 10 * hz + r.uint64_n(hz);
+            let mut ev: Vec<u64> = Vec::new();
+            for _ in 0..300 {
+                at += if r.int_n(3) == 0 { r.uint64_n(hz / 4) } else { r.uint64_n(hz / 30_000) };
+                let now = at - r.uint64_n(hz / 64);
+                if !f.touch_if_under_at(h, hz, limit, now).1 {
+                    continue;
+                }
+                let n = 1 + ev.iter().filter(|&&e| e <= now && e + hz > now).count() as u64;
+                if n > limit {
+                    *over += 1;
+                }
+                ev.push(now);
+            }
+        }
+    }
+    // Without the log a few go over: the filter forgets an event a horizon
+    // older than the newest clock it saw. The log must not add to them.
+    if over[1] > 2 * over[0] + 5 {
+        errorf!(t, "{} admissions past the limit with the log, {} without", over[1], over[0]);
+    }
+}

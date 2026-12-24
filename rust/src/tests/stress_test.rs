@@ -674,10 +674,18 @@ fn fuzz_run(
             res.ops += n as u64 - 1;
         } else if op < 50 {
             let s = f.check_and_touch_at(h, window, now);
+            if let Some(bad) = missed(&tr, f, "CheckAndTouch", h, window, now, s) {
+                res.fail = format!("op {} {bad}", res.ops);
+                return;
+            }
             tr.add(h, now);
             trace(&tr, res.ops, *tt, "CheckAndTouch", h, now, &|| s.to_string());
         } else if op < 55 {
             let (s, n) = f.touch_and_count_at(h, window, now);
+            if let Some(bad) = missed(&tr, f, "TouchAndCount", h, window, now, s) {
+                res.fail = format!("op {} {bad}", res.ops);
+                return;
+            }
             tr.add(h, now);
             trace(&tr, res.ops, *tt, "TouchAndCount", h, now, &|| format!("[{s} {n}]"));
         } else if op < 85 {
@@ -688,6 +696,10 @@ fn fuzz_run(
             }
         } else if op < 90 {
             let (s, v) = (f.contains_at(h, window, now), f.velocity_count_at(h, window, now));
+            if let Some(bad) = missed(&tr, f, "Contains", h, window, now, s).or_else(|| missed(&tr, f, "VelocityCount", h, window, now, v > 0)) {
+                res.fail = format!("op {} {bad}", res.ops);
+                return;
+            }
             trace(&tr, res.ops, *tt, "Contains+VelocityCount", h, now, &|| format!("[{s} {v}]"));
             res.ops += 1;
         } else if op < 97 {
@@ -699,7 +711,12 @@ fn fuzz_run(
             } else {
                 f.touch_and_count_batch(&hs, window, now, &mut out, &mut cnt);
             }
-            for &x in &hs {
+            for (&x, &s) in hs.iter().zip(&out) {
+                // in order: a repeat has the batch's earlier touch
+                if let Some(bad) = missed(&tr, f, "batch", x, window, now, s) {
+                    res.fail = format!("op {} {bad}", res.ops);
+                    return;
+                }
                 tr.add(x, now);
                 trace(&tr, res.ops, *tt, "batch", x, now, &String::new);
             }
@@ -845,7 +862,7 @@ fn cfuzz_case(seed: u64) -> FuzzResult {
         }
     };
     if mode == 0 {
-        f.tweak(|c| c.ct = true);
+        f.tweak(|c| (c.ct, c.bg) = (true, false)); // as New: no Background with it (TF_BG)
         res.ct = 1;
     }
     let workers = 2 + rng.int_n(2 * procs() as i64 - 1) as u64;
@@ -902,6 +919,21 @@ fn cfuzz_case(seed: u64) -> FuzzResult {
     });
     let mut res = total.into_inner().unwrap();
     (res.evictions, res.folded, res.promoted, res.waited) = (f.evictions(), f.folded(), f.promoted(), f.waited());
+    let t0 = Instant::now();
+    while f.placing.load(SeqCst) {
+        std::thread::sleep(std::time::Duration::from_micros(100)); // Background: the placer is moving keys
+        if t0.elapsed().as_secs() >= 10 {
+            if res.fail.is_empty() {
+                res.fail = format!("the placer still runs after 10 s, {} keys waiting; {desc}", f.waiting());
+            }
+            return res;
+        }
+    }
+    if let Some(bad) = hot_refs(&f) {
+        if res.fail.is_empty() {
+            res.fail = format!("{bad}; {desc}");
+        }
+    }
     let occ = f.occupancy(newest.load(SeqCst));
     if occ > f.slots() && res.fail.is_empty() {
         res.fail = format!("occupancy {occ} > {} slots; {desc}", f.slots());
@@ -960,7 +992,8 @@ impl CfuzzWorker<'_> {
         let amp = self.amp;
         let mut key = |k: u64| amp_h(amp, mix64((g << 48) ^ k), Some(&mut cache));
         let heavy: Vec<u64> = (0..1 + rng.int_n(4) as u64).map(|i| key((1 << 40) | i)).collect();
-        let mut tr = FuzzTruth { ev: HashMap::new(), horizon: hz, newest: newest.load(SeqCst), keep: 0 };
+        let reach = 9 * f.unit + self.max_lag + 1; // as fuzz_case's: no answer counts an event further behind its window
+        let mut tr = FuzzTruth { ev: HashMap::new(), horizon: hz, newest: newest.load(SeqCst), keep: reach + self.max_lag };
         const POOLS: [f64; 6] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0];
         let (mut pool, mut phase_left) = (self.share as u64, 0i64);
         let (tick, mut acc) = (hz as f64 / self.per_h, 0.0f64);
@@ -973,6 +1006,18 @@ impl CfuzzWorker<'_> {
             if r.saturated {
                 res.sat += 1;
                 return true;
+            }
+            let lo = now - now.min(window.min(hz) + reach);
+            let look = amp.is_some() && !self.straggler && r.upper > tr.since(h, lo);
+            if let Some(bad) = look.then(|| reads_high(f, h, window, now, tr.since(h, lo))).flatten() {
+                res.fail = format!(
+                    "goroutine {g} op {} {op}: {bad} events back to {lo} (result {}); key {h:x} window {window} now {now}; events {}; {}",
+                    res.ops,
+                    show(&r),
+                    gov(tail(tr.events(h), 12)),
+                    where_is(f, h, now)
+                );
+                return false;
             }
             tr.newest = tr.newest.max(newest.load(SeqCst)); // a call at this clock may have expired older events
             let exact = tr.count(h, window, now);
@@ -993,6 +1038,15 @@ impl CfuzzWorker<'_> {
                     gov(tail(tr.events(h), 12)),
                     where_is(f, h, now)
                 );
+                return false;
+            }
+            true
+        };
+        let seen = |tr: &mut FuzzTruth, res: &mut FuzzResult, op: &str, h: u64, window: u64, now: u64, got: bool| -> bool {
+            // before the touch goes into tr
+            tr.newest = tr.newest.max(newest.load(SeqCst));
+            if let Some(bad) = missed(tr, f, op, h, window, now, got) {
+                res.fail = format!("goroutine {g} op {} {bad}", res.ops);
                 return false;
             }
             true
@@ -1095,10 +1149,16 @@ impl CfuzzWorker<'_> {
                 }
                 res.ops += n as u64 - 1;
             } else if op < 50 {
-                f.check_and_touch_at(h, window, now);
+                let s = f.check_and_touch_at(h, window, now);
+                if !seen(&mut tr, &mut res, "CheckAndTouch", h, window, now, s) {
+                    return res;
+                }
                 tr.add(h, now);
             } else if op < 55 {
-                f.touch_and_count_at(h, window, now);
+                let (s, _) = f.touch_and_count_at(h, window, now);
+                if !seen(&mut tr, &mut res, "TouchAndCount", h, window, now, s) {
+                    return res;
+                }
                 tr.add(h, now);
             } else if op < 85 {
                 let r = f.count_at(h, window, now);
@@ -1106,8 +1166,14 @@ impl CfuzzWorker<'_> {
                     return res;
                 }
             } else if op < 90 {
-                let _ = f.contains_at(h, window, now);
-                let _ = f.velocity_count_at(h, window, now);
+                let s = f.contains_at(h, window, now);
+                if !seen(&mut tr, &mut res, "Contains", h, window, now, s) {
+                    return res;
+                }
+                let v = f.velocity_count_at(h, window, now);
+                if !seen(&mut tr, &mut res, "VelocityCount", h, window, now, v > 0) {
+                    return res;
+                }
                 res.ops += 1;
             } else if op < 97 {
                 // a batch of 16, drawn from 4 to 16 keys
@@ -1123,7 +1189,11 @@ impl CfuzzWorker<'_> {
                 } else {
                     f.touch_and_count_batch(&hs, window, now, &mut out, &mut cnt);
                 }
-                for &x in &hs {
+                for (&x, &s) in hs.iter().zip(&out) {
+                    // in order: a repeat has the batch's earlier touch
+                    if !seen(&mut tr, &mut res, "batch", x, window, now, s) {
+                        return res;
+                    }
                     tr.add(x, now);
                 }
                 f.velocity_count_batch(&hs, window, now, &mut cnt);
@@ -1139,4 +1209,43 @@ impl CfuzzWorker<'_> {
         }
         res
     }
+}
+
+/// missed says what is wrong with an answer got to "has h an event in the
+/// window?" (None if nothing): false, with an event in tr that no call at the
+/// newest clock could have expired. Upper's two excuses hold here too.
+fn missed(tr: &FuzzTruth, f: &Filter, op: &str, h: u64, window: u64, now: u64, got: bool) -> Option<String> {
+    let n = if got { 0 } else { tr.count(h, window, now) };
+    if n == 0 || floor_live(f, h, window, now) || f.sk_w == 0 && f.lost_recently(now) {
+        return None;
+    }
+    Some(format!(
+        "{op}: not Seen with {n} events; key {h:x} window {window} now {now} newest {}; events {}; {}",
+        tr.newest,
+        gov(tail(tr.events(h), 12)),
+        where_is(f, h, now)
+    ))
+}
+
+/// readsHigh says whether h's register counts more than its had events (None
+/// if not), for a key only the caller touches and no other key's identity
+/// (TF_CFUZZ_TAGS): a race must not count one key's event for another (claims
+/// A29). The overflow table's part, which counts other keys' too, is taken
+/// out; it is read before and after the count, which is taken again if other
+/// callers moved it meanwhile.
+fn reads_high(f: &Filter, h: u64, window: u64, now: u64, had: i64) -> Option<String> {
+    let part = || match f.gh.get() {
+        Some(g) => g.estimate(f.stash_id(h, fingerprint(h), tag(h)), window.min(f.horizon), now).0.upper,
+        None => 0,
+    };
+    for _ in 0..8 {
+        let p = part();
+        let r = f.count_at(h, window, now);
+        if part() != p {
+            continue;
+        }
+        let high = !r.saturated && r.upper - p > had;
+        return high.then(|| format!("Upper {} (the overflow's {p}) > {had}", r.upper));
+    }
+    None
 }

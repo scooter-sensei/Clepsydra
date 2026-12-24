@@ -272,6 +272,30 @@ func BenchmarkCheckAndTouchHitCached(b *testing.B) {
 	}
 }
 
+// HitCached's keys and clock with each visit touching its key twice at one
+// tick: the first touch moves the slot's last touch with its count, the
+// second, a repeat within that tick, counts alone. Each key comes back ~10
+// times a unit, 20 events: its register never fills.
+func BenchmarkCheckAndTouchRepeatCached(b *testing.B) {
+	const n = 1 << 12
+	f, _ := New(Config{Capacity: n, Horizon: time.Minute})
+	hs := make([]uint64, n)
+	for i := range hs {
+		hs[i] = mix64(uint64(i))
+		f.CheckAndTouchAt(hs[i], 0, 1000)
+	}
+	w := f.Ticks(30 * time.Second)
+	b.ResetTimer()
+	c := startCycles()
+	for i := 0; i < b.N; i++ {
+		f.CheckAndTouchAt(hs[i>>1&(n-1)], w, 2000+uint64(i>>1)*64)
+	}
+	c.report(b)
+	if f.HotRefused()+f.Promoted() != 0 || f.Evictions() != 0 {
+		b.Fatalf("a register filled or a key left: promoted %d, refused %d, evicted %d", f.Promoted(), f.HotRefused(), f.Evictions())
+	}
+}
+
 // Worst case: every insert lands in two full lines (no expiry).
 func BenchmarkInsertSaturated(b *testing.B) {
 	f, _ := New(Config{Capacity: benchKeys / 4, Horizon: time.Minute}) // 512K slots

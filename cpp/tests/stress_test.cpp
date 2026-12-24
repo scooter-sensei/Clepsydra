@@ -548,6 +548,14 @@ FuzzResult fuzzCase(std::uint64_t seed) {
     }
     return true;
   };
+  auto seen = [&](const char* op, u64 h, u64 window, u64 now, bool got) {  // before the touch goes into tr
+    std::int64_t n = got ? 0 : tr.count(h, window, now);
+    if (n == 0 || helpers::floorLive(c, h, window, now) || (c.skW == 0 && c.lostRecently(now))) return true;
+    res.fail = std::string("op ") + std::to_string(res.ops) + " " + op + ": not Seen with " + std::to_string(n) +
+               " events; key " + helpers::hex(h) + " window " + std::to_string(window) + " now " + std::to_string(now) +
+               " newest " + std::to_string(tr.newest) + "; " + helpers::whereIs(c, h, now);
+    return false;
+  };
   for (; res.ops < ops; res.ops++) {
     if (phaseLeft == 0) {  // the pool of live keys cycles across the table's capacity
       double pf = pools[rng.IntN(6)];
@@ -583,16 +591,16 @@ FuzzResult fuzzCase(std::uint64_t seed) {
       }
       res.ops += static_cast<std::uint64_t>(n - 1);
     } else if (op < 50) {
-      f.CheckAndTouchAt(h, window, now);
+      if (!seen("CheckAndTouch", h, window, now, f.CheckAndTouchAt(h, window, now))) return res;
       tr.add(h, now);
     } else if (op < 55) {
-      f.TouchAndCountAt(h, window, now);
+      if (!seen("TouchAndCount", h, window, now, f.TouchAndCountAt(h, window, now).first)) return res;
       tr.add(h, now);
     } else if (op < 85) {
       if (!checkR("Count", h, window, now, f.CountAt(h, window, now))) return res;
     } else if (op < 90) {
-      std::ignore = f.ContainsAt(h, window, now);
-      std::ignore = f.VelocityCountAt(h, window, now);
+      if (!seen("Contains", h, window, now, f.ContainsAt(h, window, now))) return res;
+      if (!seen("VelocityCount", h, window, now, f.VelocityCountAt(h, window, now) > 0)) return res;
       res.ops++;
     } else if (op < 97) {
       for (auto& x : hs) {
@@ -607,7 +615,10 @@ FuzzResult fuzzCase(std::uint64_t seed) {
       } else {
         f.TouchAndCountBatch(hs, window, now, out, cnt);
       }
-      for (u64 x : hs) tr.add(x, now);
+      for (std::size_t k = 0; k < std::size(hs); k++) {  // in order: a repeat has the batch's earlier touch
+        if (!seen("batch", hs[k], window, now, out[k])) return res;
+        tr.add(hs[k], now);
+      }
       f.VelocityCountBatch(hs, window, now, cnt);
       res.ops++;  // two calls (of 16 keys each)
     } else {
@@ -693,6 +704,29 @@ struct CfuzzShared {
   }
 };
 
+// readsHigh says whether h's register counts more than its had events (empty
+// if not), for a key only the caller touches and no other key's identity
+// (TF_CFUZZ_TAGS): a race must not count one key's event for another (claims
+// A29). The overflow table's part, which counts other keys' too, is taken
+// out; it is read before and after the count, which is taken again if other
+// callers moved it meanwhile.
+std::string readsHigh(Filter& f, u64 h, u64 window, u64 now, std::int64_t had) {
+  Core& c = core(f);
+  auto part = [&]() -> std::int64_t {
+    Ghost* g = c.gh.load();
+    if (!g) return 0;
+    return g->estimate(c.stashID(h, fingerprint(h), tag(h)), std::min(window, c.horizon), now).first.Upper;
+  };
+  for (int k = 0; k < 8; k++) {
+    const std::int64_t p = part();
+    const Result r = f.CountAt(h, window, now);
+    if (part() != p) continue;
+    if (r.Saturated || r.Upper - p <= had) return "";
+    return "Upper " + std::to_string(r.Upper) + " (the overflow's " + std::to_string(p) + ") > " + std::to_string(had);
+  }
+  return "";
+}
+
 // cfuzzWorker is one thread of a concurrent case: ops operations on its own
 // keys (g in the top bits), share its share of the capacity, and on the
 // shared keys. A straggler's calls run half a horizon to a horizon behind the
@@ -707,7 +741,8 @@ FuzzResult cfuzzWorker(Filter& f, u64 g, u64 seed, std::uint64_t ops, std::int64
   auto key = [&](u64 k) { return helpers::amp(amp, mix64((g << 48) ^ k), &cache); };
   std::vector<u64> heavy(static_cast<std::size_t>(1 + rng.IntN(4)));
   for (std::size_t i = 0; i < heavy.size(); i++) heavy[i] = key((u64{1} << 40) | i);
-  FuzzTruth tr{{}, H, newest.load(), 0};
+  const u64 reach = 9 * c.unit + maxLag + 1;  // as fuzzCase's: no answer counts an event further behind its window
+  FuzzTruth tr{{}, H, newest.load(), reach + maxLag};
   const double pools[6] = {0.25, 0.5, 1, 2, 4, 8};
   u64 pool = static_cast<u64>(share);
   std::int64_t phaseLeft = 0;
@@ -727,6 +762,16 @@ FuzzResult cfuzzWorker(Filter& f, u64 g, u64 seed, std::uint64_t ops, std::int64
       res.sat++;
       return true;
     }
+    const u64 lo = now - std::min(now, std::min(window, H) + reach);
+    if (amp && !straggler && r.Upper > tr.since(h, lo)) {
+      if (std::string bad = readsHigh(f, h, window, now, tr.since(h, lo)); !bad.empty()) {
+        res.fail = "thread " + std::to_string(g) + " op " + std::to_string(res.ops) + " " + op + ": " + bad +
+                   " events back to " + std::to_string(lo) + " (result " + helpers::show(r) + "); key " +
+                   helpers::hex(h) + " window " + std::to_string(window) + " now " + std::to_string(now) + "; events " +
+                   tailOf(evOf(tr, h), 12) + "; " + helpers::whereIs(c, h, now);
+        return false;
+      }
+    }
     tr.newest = std::max(tr.newest, newest.load());  // a call at this clock may have expired older events
     std::int64_t exact = tr.count(h, window, now);
     if (r.Upper >= exact) return true;
@@ -743,6 +788,15 @@ FuzzResult cfuzzWorker(Filter& f, u64 g, u64 seed, std::uint64_t ops, std::int64
       return false;
     }
     return true;
+  };
+  auto seen = [&](const char* op, u64 h, u64 window, u64 now, bool got) {  // before the touch goes into tr
+    tr.newest = std::max(tr.newest, newest.load());
+    std::int64_t n = got ? 0 : tr.count(h, window, now);
+    if (n == 0 || helpers::floorLive(c, h, window, now) || (c.skW == 0 && c.lostRecently(now))) return true;
+    res.fail = "thread " + std::to_string(g) + " op " + std::to_string(res.ops) + " " + op + ": not Seen with " +
+               std::to_string(n) + " events; key " + helpers::hex(h) + " window " + std::to_string(window) + " now " +
+               std::to_string(now) + " newest " + std::to_string(tr.newest) + "; " + helpers::whereIs(c, h, now);
+    return false;
   };
   for (; res.ops < ops; res.ops++) {
     if (phaseLeft == 0) {
@@ -814,16 +868,16 @@ FuzzResult cfuzzWorker(Filter& f, u64 g, u64 seed, std::uint64_t ops, std::int64
       }
       res.ops += static_cast<std::uint64_t>(n - 1);
     } else if (op < 50) {
-      f.CheckAndTouchAt(h, window, now);
+      if (!seen("CheckAndTouch", h, window, now, f.CheckAndTouchAt(h, window, now))) return res;
       tr.add(h, now);
     } else if (op < 55) {
-      f.TouchAndCountAt(h, window, now);
+      if (!seen("TouchAndCount", h, window, now, f.TouchAndCountAt(h, window, now).first)) return res;
       tr.add(h, now);
     } else if (op < 85) {
       if (!checkR("Count", h, window, now, f.CountAt(h, window, now))) return res;
     } else if (op < 90) {
-      std::ignore = f.ContainsAt(h, window, now);
-      std::ignore = f.VelocityCountAt(h, window, now);
+      if (!seen("Contains", h, window, now, f.ContainsAt(h, window, now))) return res;
+      if (!seen("VelocityCount", h, window, now, f.VelocityCountAt(h, window, now) > 0)) return res;
       res.ops++;
     } else if (op < 97) {  // a batch of 16, drawn from 4 to 16 keys
       std::vector<u64> ks(static_cast<std::size_t>(4 + rng.IntN(13)));
@@ -840,7 +894,10 @@ FuzzResult cfuzzWorker(Filter& f, u64 g, u64 seed, std::uint64_t ops, std::int64
       } else {
         f.TouchAndCountBatch(hs, window, now, out, cnt);
       }
-      for (u64 x : hs) tr.add(x, now);
+      for (std::size_t k = 0; k < std::size(hs); k++) {  // in order: a repeat has the batch's earlier touch
+        if (!seen("batch", hs[k], window, now, out[k])) return res;
+        tr.add(hs[k], now);
+      }
       f.VelocityCountBatch(hs, window, now, cnt);
       res.ops++;
     } else {
@@ -880,7 +937,7 @@ FuzzResult cfuzzCase(std::uint64_t seed) {
   }
   Filter& f = *fp;
   Core& c = core(f);
-  if (mode == 0) c.ct = true, res.ct = 1;
+  if (mode == 0) c.ct = true, c.bg = false, res.ct = 1;
   const int procs = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
   const int workers = 2 + static_cast<int>(rng.IntN(2 * procs - 1));
   const std::uint64_t ops = std::uint64_t{1} << (13 + rng.IntN(5));  // per thread: 8K .. 128K
@@ -917,6 +974,15 @@ FuzzResult cfuzzCase(std::uint64_t seed) {
   }
   for (auto& t : ts) t.join();
   res.evictions = f.Evictions(), res.folded = f.Folded(), res.promoted = f.Promoted(), res.waited = f.Waited();
+  for (auto t0 = std::chrono::steady_clock::now(); c.placing.load();) {  // Background: the placer is moving keys
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
+    if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(10)) {
+      if (res.fail.empty())
+        res.fail = "the placer still runs after 10 s, " + std::to_string(f.Waiting()) + " keys waiting; " + desc;
+      return res;
+    }
+  }
+  if (std::string bad = helpers::hotRefs(c); !bad.empty() && res.fail.empty()) res.fail = bad + "; " + desc;
   if (std::int64_t occ = f.Occupancy(newest.load()); occ > f.Slots() && res.fail.empty())
     res.fail = "occupancy " + std::to_string(occ) + " > slots; " + desc;
   return res;

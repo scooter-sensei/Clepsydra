@@ -7,7 +7,10 @@ namespace clepsydra::detail {
 // slotWords loads slot i's words if it still holds fpd/tg: the fingerprint
 // and displaced bit (word0>>47) and the tag the lookup matched there. word0 is
 // read again after word1: a realign between the two loads would pair the old
-// last touch with the new register.
+// last touch with the new register. And it must still be the key's: a
+// hand-over between the two loads to a key of the same tag leaves word1 the
+// newcomer's register and word0 the newcomer's, often in the same unit, which
+// the second load once let through (go/slots.go).
 bool Core::slotWords(i64 i, u64 fpd, u64 tg, u64& w0, u64& w1) const {
   if (i < 0) {
     w0 = w1 = 0;
@@ -15,25 +18,32 @@ bool Core::slotWords(i64 i, u64 fpd, u64 tg, u64& w0, u64& w1) const {
   }
   AU64* w = &words[static_cast<std::size_t>(i)];
   w0 = w[0].load();
+  if (testHookSlotRead) testHookSlotRead(i);
   w1 = w[1].load();
   if ((w0 >> 47) != fpd || (w1 >> tagShift) != tg) return false;
-  if (u64 a = w[0].load(); a != w0 && unitOf(a & tsMask) != unitOf(w0 & tsMask)) return false;
+  if (u64 a = w[0].load(); a != w0 && ((a >> 47) != fpd || unitOf(a & tsMask) != unitOf(w0 & tsMask))) return false;
   return true;
 }
 
-// markSat sets (on) or clears the saturated bit of the slot at word index i if
-// it still holds fpd, and returns the bit as left. It clears only while no
-// bucket is hot, reading word1 after word0.
-bool Core::markSat(i64 i, u64 fpd, bool on) {
+// clearSat clears the saturated bit of the slot at word index i if it still
+// holds fpd and no bucket is hot, and returns the bit as left, reading word1
+// after word0. The caller read the bit set: a slot handed to another key since
+// answers true, for the key's words went with the bit (a move or an eviction
+// copies both), and a later touch of the key clears it there. The clear is one
+// step with the word1 that says no bucket is hot (swap2): by a CAS of word0
+// alone it could come after a later spill, which found the bit still set and
+// left it (go/slots.go).
+bool Core::clearSat(i64 i, u64 fpd) {
   AU64& a0 = words[static_cast<std::size_t>(i)];
   AU64& a1 = words[static_cast<std::size_t>(i) + 1];
   for (;;) {
     u64 w0 = a0.load();
-    if ((w0 >> 47) != fpd) return on;
-    if (((w0 & satBit) != 0) == on) return on;
-    if (u64 w1 = a1.load(); !on && ((w1 >> tagShift) == tagBusy || detail::hot(w1)))
-      return true;  // a busy word1 (realign) may come back with a hot bucket
-    if (a0.compare_exchange_strong(w0, w0 ^ satBit)) return on;
+    if ((w0 >> 47) != fpd) return true;  // the key moved on with the bit
+    if ((w0 & satBit) == 0) return false;
+    u64 w1 = a1.load();
+    if ((w1 >> tagShift) == tagBusy || detail::hot(w1)) return true;  // a busy word1 may come back with a hot bucket
+    if (testHookClearing) testHookClearing(i);
+    if (swap2(i, w0, w1, w0 ^ satBit, w1, w1 >> tagShift)) return false;
   }
 }
 

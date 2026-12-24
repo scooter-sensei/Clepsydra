@@ -9,7 +9,7 @@ use super::check::*;
 use super::gorand::Rand;
 use super::gosort;
 use crate::ghost::GH_SUB_MASK;
-use crate::hot::is_hot;
+use crate::hot::{hot_idx, is_hot};
 use crate::slots::*;
 use crate::stash::STASH_WAYS;
 use crate::{Config, Filter, Result};
@@ -326,6 +326,40 @@ pub(crate) fn new_minute_filter(capacity: i64) -> Filter {
 
 /// a unit boundary (units of 2,500 ticks)
 pub(crate) const SWEEP_T0: u64 = 60_000;
+
+/// hotRefs checks a quiescent filter's hot entries (hot.rs): a way of the
+/// stash or the wait room points only to its own key's entry, and an entry
+/// that is a key's has one reference by the key. It returns what is wrong, if
+/// anything.
+pub(crate) fn hot_refs(f: &Filter) -> Option<String> {
+    let t = f.hot.get()?;
+    let mut refs = vec![0; t.e.len()];
+    let id = |w1: u64| ld(&t.e[hot_idx(w1) as usize].id);
+    for i in (0..f.words.len()).step_by(2) {
+        let (w0, w1) = (ld(&f.words[i]), ld(&f.words[i + 1]));
+        if w0 != 0 && (w1 >> TAG_SHIFT) != TAG_BUSY && is_hot(w1) && id(w1) == f.slot_id(i as u64 / WORDS_PER_LINE, w0, w1) {
+            refs[hot_idx(w1) as usize] += 1;
+        }
+    }
+    for p in [f.stash.get(), f.room.get()].into_iter().flatten() {
+        for e in (0..p.e.len()).map(|k| p.get(k)) {
+            if e.id == 0 || (e.w1 >> TAG_SHIFT) == TAG_BUSY || !is_hot(e.w1) {
+                continue;
+            }
+            if id(e.w1) != e.id {
+                return Some(format!("a way of key {:#x} points to hot entry {}, which is {:#x}'s", e.id, hot_idx(e.w1), id(e.w1)));
+            }
+            refs[hot_idx(e.w1) as usize] += 1;
+        }
+    }
+    for (idx, (e, n)) in t.e.iter().zip(refs).enumerate() {
+        let id = ld(&e.id);
+        if id != 0 && n != 1 {
+            return Some(format!("hot entry {idx} has {n} references by its key {id:#x}, want 1"));
+        }
+    }
+    None
+}
 
 /// A goroutine's `done` channel: closed when it returns.
 pub(crate) type Done = std::sync::mpsc::Receiver<()>;

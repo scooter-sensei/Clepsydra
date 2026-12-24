@@ -72,43 +72,76 @@ func (f *Filter) moveOf(tg uint64) *moveCount { return &f.moves[tg&(1<<claimStri
 // into the slot this key was found in between the lookup and the load.
 // word0 is read again after word1: a realign between the two loads would
 // pair the old last touch with the new register, whose epoch is read
-// against it.
+// against it. And it must still be the key's: a hand-over between the two
+// loads to a key of the same tag (an install puts word1 busy, word0, then
+// word1) leaves word1 the newcomer's register, of the key's tag, and word0
+// the newcomer's, often in the same unit. Before, the second load compared
+// only the unit, and the key read the newcomer's register (a count under
+// few tags read far below the truth).
 func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 	if i < 0 {
 		return 0, 0, false
 	}
 	w := f.words[i : i+2 : i+2] // one bounds check for the three loads
 	w0 = atomic.LoadUint64(&w[0])
+	if testHookSlotRead != nil {
+		hookSlotRead(i)
+	}
 	w1 = atomic.LoadUint64(&w[1])
 	if w0>>47 != fpd || w1>>tagShift != tg {
 		return w0, w1, false
 	}
-	if a := atomic.LoadUint64(&w[0]); a != w0 && f.unitOf(a&tsMask) != f.unitOf(w0&tsMask) {
-		return w0, w1, false
+	if a := atomic.LoadUint64(&w[0]); a != w0 {
+		return w0, w1, f.sameKeyUnit(a, w0)
 	}
 	return w0, w1, true
 }
 
-// markSat sets (on) or clears the saturated bit of the slot at word index i
-// if it still holds fpd (fingerprint and displaced bit: word0>>47, as bump
-// checks), and returns the bit as left. It clears only while no bucket is
-// hot, reading word1 after word0: an overflowing touch writes its register
-// before it sets the bit, so a clear that read a register from before that
-// touch fails its CAS on the newer word0.
-func (f *Filter) markSat(i int, fpd uint64, on bool) bool {
+// sameKeyUnit reports whether word0 a, loaded after w0, is still of w0's key
+// and unit. Not inlined, as hookSlotRead: neither is on a hit's usual path,
+// and slotWords is.
+//
+//go:noinline
+func (f *Filter) sameKeyUnit(a, w0 uint64) bool {
+	return a>>47 == w0>>47 && f.unitOf(a&tsMask) == f.unitOf(w0&tsMask)
+}
+
+//go:noinline
+func hookSlotRead(i int) { testHookSlotRead(i) }
+
+// clearSat clears the saturated bit of the slot at word index i if it still
+// holds fpd (fingerprint and displaced bit: word0>>47, as bump checks), and
+// returns the bit as left. The caller read the bit set: a slot handed to
+// another key since answers true, for the key's words went with the bit (a
+// move or an eviction copies both), and a later touch of the key clears it
+// there. Before, it answered false, and the touch read Saturated false over a
+// spilled register. It clears only while no bucket is hot, in one step with
+// the word1 that says so (swap2). By a CAS of word0 alone, the clear could
+// come after two later touches, one that filled the newest bucket and one that
+// spilled: that one found the bit still set and left it, and the clear took
+// it. The count that sets the bit writes it in the same step as its register
+// (bump, realign). The bit is never set here: set after the count, on whatever
+// the slot held by then, it was lost when a move or an eviction took the key's
+// words between the two, and a window that missed the spill then read below
+// the truth.
+func (f *Filter) clearSat(i int, fpd uint64) bool {
 	for {
 		w0 := atomic.LoadUint64(&f.words[i])
 		if w0>>47 != fpd {
-			return on
+			return true // the key moved on with the bit
 		}
-		if w0&satBit != 0 == on {
-			return on
+		if w0&satBit == 0 {
+			return false
 		}
-		if w1 := atomic.LoadUint64(&f.words[i+1]); !on && (w1>>tagShift == tagBusy || hot(w1)) {
+		w1 := atomic.LoadUint64(&f.words[i+1])
+		if w1>>tagShift == tagBusy || hot(w1) {
 			return true // a busy word1 (realign) may come back with a hot bucket
 		}
-		if atomic.CompareAndSwapUint64(&f.words[i], w0, w0^satBit) {
-			return on
+		if testHookClearing != nil {
+			testHookClearing(i)
+		}
+		if f.swap2(i, w0, w1, w0^satBit, w1, w1>>tagShift) {
+			return false
 		}
 	}
 }

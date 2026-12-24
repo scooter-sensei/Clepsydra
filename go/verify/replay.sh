@@ -62,7 +62,9 @@ fixes() {
 	# relocation test still lost one count in about 1 of 1,000-7,000 runs
 	# until 4a037a5 (abandoned moves) and d7fb2b5 (same-tag hand-over), so
 	# that case ends at d7fb2b5. Racy cases get enough runs that the bug is
-	# missed with probability < 1e-4.
+	# missed with probability < 1e-4. A test file given as rev:file is taken
+	# as of that commit: HEAD's sets hooks that the commits it runs on lack.
+	# The fixes of claims A52 to A55 are proven on hooks of their own.
 	while IFS='|' read -r name old fix files re runs env; do
 		[ -z "$name" ] && continue
 		runs=${runs:-$n}
@@ -70,7 +72,12 @@ fixes() {
 		for rev in "$old" "$fix"; do
 			local d="$WORK/fix-$name-$rev"
 			tree "$rev" "$d"
-			for f in $files; do cp "$f" "$d/"; done
+			for f in $files; do
+				case $f in
+				*:*) git -C "$TOP" show "${f%%:*}:go/${f#*:}" >"$d/${f#*:}" ;;
+				*) cp "$f" "$d/" ;;
+				esac
+			done
 			fix_imports "$d"
 			if ! (cd "$d" && go test -c -o fix.test . >"$d/build.log" 2>&1); then
 				res+=("build-failed")
@@ -104,12 +111,18 @@ fixes() {
 	restore-while-waiting|30cd90d|d6dbe56|restorewait_test.go|^TestEvictedKeyThatWaitsIsRestored$|3
 	spill-foreign-hot-entry|30cd90d|d6dbe56|hotspill_test.go|^TestSpillOfForeignHotEntryIsNotLost$|3
 	mirror-key-in-found-slot|30cd90d|d6dbe56|verify/testdata/mirror_test.go|^TestMirrorKeyInFoundSlotNotCounted$|3
-	slot-exit-frees-hot-entry|d6dbe56|fbf63fd|hotdrop_test.go|^TestSlotExitFreesHotEntry$|3
+	slot-exit-frees-hot-entry|d6dbe56|fbf63fd|fbf63fd:hotdrop_test.go|^TestSlotExitFreesHotEntry$|3
 	merge-own-stash|2ca617b|1cb3c35|merge_stash_test.go|^TestMergeKeepsOwnStash$|3
 	restore-past-maxtick|2883df8|b0ea20c|snapshot_test.go|^TestSnapshotRefusesClockPastMaxTick$|3
 	snapshot-no-overflow|eefb863|3bcdfd1|snapshot_test.go|^TestSnapshotNoOverflow$|3
 	overflow-floor-read-first|8b3ba44|76211c5|floorrace_test.go|^TestGhostFloorRace$|10
 	floored-count-per-pass|76211c5|fc69873|floored_test.go|^TestGhostFlooredOnce$|3
+	saturated-bit-left-behind|6774985|ef97393|ef97393:tagstripe_test.go|^TestOverflowThen|3
+	saturated-answer-after-move|ef97393|103b7e0|103b7e0:tagstripe_test.go|^TestMoveBeforeClearAnswersSaturated$|3
+	hot-onset-not-lowered|b3cc318|31ebca9|31ebca9:hot_test.go|^TestHotOnsetLowered$|3
+	buzz-log-aged-events|31ebca9|8570d24|8570d24:buzz_test.go|^TestBuzzLogLag$|3
+	hot-touch-past-maxtick|8570d24|60128ae|60128ae:filter_test.go|^TestTickRange$|3
+	load-nan|26729cb|4bc1e06|4bc1e06:filter_test.go|^TestTickRange$|3
 	LIST
 }
 

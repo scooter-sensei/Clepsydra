@@ -164,7 +164,10 @@ std::pair<Result, bool> Sketch::estimate(u64 id, u64 window, u64 now, bool full)
 // its own, is neither spilled nor lost.
 void Core::spill(u64 id, u64 w0, u64 w1, u64 now) {
   u64 last = w0 & tsMask;
-  if (age(now, last) > horizon) return;
+  if (age(now, last) > horizon) {
+    hotDrop(id, w1);
+    return;
+  }
   View v;
   if (isHot(w1)) {
     bool ok = false;

@@ -279,6 +279,7 @@ impl Core {
     pub(crate) fn spill(&self, id: u64, w0: u64, w1: u64, now: u64) {
         let last = w0 & TS_MASK;
         if age(now, last) > self.horizon {
+            self.hot_drop(id, w1);
             return;
         }
         let v: View;

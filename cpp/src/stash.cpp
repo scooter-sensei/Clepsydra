@@ -74,7 +74,10 @@ bool Core::roomGet(StashTable* p, u64 id, u64 now, MoveCount* mv, u64& w0, u64& 
         break;
       }
       if (age(now, e->w0 & tsMask) > horizon) {
-        if (take) stashWrite(p, e, StashEntry{});  // a fresh insert follows
+        if (take) {  // a fresh insert follows
+          hotDrop(id, e->w1);
+          stashWrite(p, e, StashEntry{});
+        }
         break;
       }
       w0 = e->w0;
@@ -130,7 +133,7 @@ void Core::placeRoomKey(StashTable* p, StashEntry e) {
     m.begun.fetch_add(1);
     bool ok = install(i, w0, w1, (c0 & ~deferMark) | (mine0 & dispBit), c1);
     mu->lock();
-    if (ok) {
+    if (ok || hotGone(id, c1)) {  // or its hot entry was reclaimed meanwhile (hotForget can't read a busy word1)
       stashWrite(p, c, StashEntry{});
     } else {
       c->w1 = c1;
@@ -226,7 +229,10 @@ StashTable* Core::waitTable() {
 
 // stashPutAs keeps an evicted entry in its set: in its own old place, a free
 // or expired way, or else in place of the way with the fewest events in the
-// horizon if that has fewer than it; wait marks it as waiting for a slot.
+// horizon if that has fewer than it; wait marks it as waiting for a slot. A
+// hot history whose entry was reclaimed since the caller read it isn't kept. A
+// history dropped here for a newer one of its key, or past the horizon, gives
+// its entry up (hotDrop).
 void Core::stashPutAs(u64 id, u64 w0, u64 w1, u64 now, bool wait) {
   if (stashN == 0) {
     spill(id, w0, w1, now);
@@ -237,6 +243,7 @@ void Core::stashPutAs(u64 id, u64 w0, u64 w1, u64 now, bool wait) {
   allocStash();
   auto [set, mu] = stash.load()->set(id);
   std::unique_lock<PaddedMutex> lk(*mu);
+  if (hotGone(id, w1)) return;  // nothing of it is left to keep
   int way = -1;
   u64 least = ~u64{0};
   bool full = true;  // every way holds another live history
@@ -247,8 +254,10 @@ void Core::stashPutAs(u64 id, u64 w0, u64 w1, u64 now, bool wait) {
       // overwrite the newer one.
       if ((e->w0 & tsMask) > (w0 & tsMask) ||
           ((e->w0 & tsMask) == (w0 & tsMask) &&
-           mass(e->id, e->w1, e->w0 & tsMask, now) >= mass(id, w1, w0 & tsMask, now)))
+           mass(e->id, e->w1, e->w0 & tsMask, now) >= mass(id, w1, w0 & tsMask, now))) {
+        if (w1 != e->w1) hotDrop(id, w1);
         return;
+      }
       way = i;
       least = 0;
       full = false;
@@ -275,7 +284,11 @@ void Core::stashPutAs(u64 id, u64 w0, u64 w1, u64 now, bool wait) {
     // (claims A32).
     out = set[way];
   }
-  if (out.id != 0) spill(out.id, out.w0 & ~deferMark, out.w1, now);
+  if (out.id != 0) {
+    spill(out.id, out.w0 & ~deferMark, out.w1, now);
+  } else if (StashEntry* e = &set[way]; e->w1 != w1) {
+    hotDrop(e->id, e->w1);
+  }
   stashWrite(stash.load(), &set[way], StashEntry{id, w0, w1});
   if (!wait) raiseStashUntil((w0 & tsMask) + horizon);  // a waiting key moves no gate
 }
@@ -291,14 +304,18 @@ void Core::raiseStashUntil(u64 until) {
 // stashWait puts a key that waits for a slot in a free or expired way of its
 // set in the wait table, or in its own old place, and reports whether it did.
 // A way being committed to the table (word1 busy) is never taken (claims A24).
+// A hot history whose entry was reclaimed meanwhile isn't kept: the caller's
+// add to the entry then fails, and it looks again.
 bool Core::stashWait(u64 id, u64 w0, u64 w1, u64 now) {
   StashTable* p = waitTable();
   if (!p) return false;
   auto [set, mu] = p->set(id);
   std::lock_guard<PaddedMutex> lk(*mu);
+  if (hotGone(id, w1)) return true;
   for (u64 i = 0; i < stashWays; i++) {
     if (StashEntry* e = &set[i];
         (e->w1 >> tagShift) != tagBusy && (e->id == 0 || e->id == id || age(now, e->w0 & tsMask) > horizon)) {
+      if (e->w1 != w1) hotDrop(e->id, e->w1);
       stashWrite(p, e, StashEntry{id, (w0 & ~dispBit) | deferMark, w1});
       return true;
     }
@@ -326,7 +343,9 @@ void Core::stashWrite(StashTable* p, StashEntry* e, StashEntry ne) {
   *e = ne;
 }
 
-// tableGet is stashGet in table p (nullptr: not allocated, so empty).
+// tableGet is stashGet in table p (nullptr: not allocated, so empty). A hot
+// history that take finds expired goes: the key comes back afresh, and a touch
+// still adding to the old entry must look again (hotDrop).
 bool Core::tableGet(StashTable* p, u64 id, u64 now, bool take, u64& w0, u64& w1) {
   w0 = w1 = 0;
   if (!p) return false;
@@ -335,7 +354,13 @@ bool Core::tableGet(StashTable* p, u64 id, u64 now, bool take, u64& w0, u64& w1)
   for (u64 i = 0; i < stashWays; i++) {
     StashEntry* e = &set[i];
     if (e->id != id) continue;
-    if (age(now, e->w0 & tsMask) > horizon) return false;
+    if (age(now, e->w0 & tsMask) > horizon) {
+      if (take && isHot(e->w1)) {
+        hotDrop(id, e->w1);
+        stashWrite(p, e, StashEntry{});
+      }
+      return false;
+    }
     w0 = e->w0;
     w1 = e->w1;
     if (take) stashWrite(p, e, StashEntry{});

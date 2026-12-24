@@ -344,23 +344,20 @@ impl Core {
                 if nu > lu {
                     // a hot key into a new unit: word0 moves only while word1 still points to the entry
                     hooks::STAMPING.run(());
+                    check_tick(now);
                     if !self.stamp(i, w0, old, tg, now) {
                         continue;
                     }
-                } else if now > last && !cas(self.w(i), w0, (w0 & !TS_MASK) | now) {
-                    continue;
-                }
-                if nu > lu {
                     hooks::STAMPED.run(());
                 }
-                (w1, rf, over, ok) = self.bump(i, fpd, tg, now, nu, last, lu, stale);
+                (w1, rf, over, ok) = self.bump(i, fpd, tg, now, nu, last, lu); // and the last touch, in the same unit
             }
             if !ok {
                 continue; // the slot was handed to another key, or moved on, meanwhile; look again
             }
-            let mut sat = (w0 & SAT_BIT) != 0;
-            if over != sat {
-                sat = self.mark_sat(i, fpd, over);
+            let mut sat = over || (w0 & SAT_BIT) != 0; // an overflowing count wrote the bit with its register
+            if !over && sat {
+                sat = self.clear_sat(i, fpd);
             }
             let mut r = Result::default();
             if want_count {
@@ -430,8 +427,10 @@ impl Core {
     /// to now's unit with the touch counted. With CMPXCHG16B (x86-64) both
     /// move by one CAS (realign2). Elsewhere word1 goes busy, word0 moves,
     /// then word1 is published; while word1 is busy, a lookup that misses the
-    /// slot looks again: the hold counts as a move of the key's stripe. ok is
-    /// false if the slot changed meanwhile.
+    /// slot looks again: the hold counts as a move of the key's stripe. A
+    /// count that overflows sets the saturated bit before word1 is published,
+    /// while no hand-off can take the slot (by an OR). ok is false if the
+    /// slot changed meanwhile.
     ///
     /// Returns (w1, over, ok).
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
@@ -456,16 +455,22 @@ impl Core {
         hooks::STAMPED.run(());
         let last = w0 & TS_MASK;
         let (mut w1, mut over) = self.next_reg_u(old, tg, last, now, lu, nu, age(now, last) > self.horizon);
+        let mut ver = 0; // the entry of a promotion, locked until word1 points to it
         if over {
-            let (pw, ok) = self.promote_held(i, w0, old, tg, last, now);
-            if ok {
-                (w1, over) = (pw, false);
+            let (pw, pv) = self.promote_held(i, w0, old, tg, last, now);
+            if pw != 0 {
+                (w1, over, ver) = (pw, false, pv);
             }
         }
-        st(self.w(i + 1), w1);
-        if is_hot(old) {
-            self.slot_drop(self.slot_id((i as u64) / WORDS_PER_LINE, w0, old), old); // a stale hot key's reset
+        if over {
+            self.w(i).fetch_or(SAT_BIT, SeqCst);
         }
+        if is_hot(old) {
+            // a stale hot key's reset: closed under the hold
+            self.hot_drop(self.slot_id((i as u64) / WORDS_PER_LINE, w0, old), old);
+        }
+        st(self.w(i + 1), w1);
+        self.hot_end(w1, ver, false);
         (w1, over, true)
     }
 
@@ -474,8 +479,9 @@ impl Core {
     /// move is counted, and a touch whose two loads straddle the CAS fails
     /// its own CAS from what it read. The CAS compares word0 too: a slot
     /// handed meanwhile to a key of old's tag can hold old bit for bit
-    /// (promote). A promotion takes its entry first and publishes it by the
-    /// same CAS, and closes it again if the CAS fails.
+    /// (bump). A promotion takes its entry first and publishes it by the
+    /// same CAS, and closes it again if the CAS fails. A count that overflows
+    /// writes the saturated bit in the same CAS.
     #[cfg(all(test, target_arch = "x86_64"))] // cas2_test's, as Go's cas2_amd64_test.go
     pub(crate) fn realign2(&self, i: isize, w0: u64, old: u64, tg: u64, now: u64) -> (u64, bool, bool) {
         self.realign2_u(i, w0, old, tg, now, self.unit_of(now), self.unit_of(w0 & TS_MASK))
@@ -486,26 +492,34 @@ impl Core {
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
     pub(crate) fn realign2_u(&self, i: isize, w0: u64, old: u64, tg: u64, now: u64, nu: i64, lu: i64) -> (u64, bool, bool) {
         let last = w0 & TS_MASK;
-        let n0 = (w0 & !TS_MASK) | now;
+        let mut n0 = (w0 & !TS_MASK) | now;
         let (mut w1, mut over) = self.next_reg_u(old, tg, last, now, lu, nu, age(now, last) > self.horizon);
-        let (mut idx, mut id) = (0u64, 0u64);
+        let mut pv = 0; // the entry of a promotion, locked until word1 points to it
         if over {
-            let (pw, x, y) = self.hot_entry_for(i, w0, old, tg, last, now);
+            let (pw, x) = self.hot_entry_for(i, w0, old, tg, last, now);
             if pw != 0 {
-                (w1, over, idx, id) = (pw, false, x, y);
+                (w1, over, pv) = (pw, false, x);
             }
         }
-        if !cpu::cas2(&self.words[i as usize..i as usize + 2], w0, old, n0, w1) {
-            if idx != 0 {
-                self.hot_close(idx, id); // never published
-            }
+        if over {
+            n0 |= SAT_BIT;
+        }
+        let (mut ver, mut own) = (0, false);
+        if is_hot(old) {
+            // a stale hot key's reset: its entry is closed with the swap
+            (ver, own) = self.hot_hold(old, self.slot_id((i as u64) / WORDS_PER_LINE, w0, old));
+        }
+        let ok = cpu::cas2(&self.words[i as usize..i as usize + 2], w0, old, n0, w1);
+        if ok && own {
+            hooks::HOT_DROPPING.run(());
+        }
+        self.hot_end(old, ver, ok && own);
+        self.hot_end(w1, pv, !ok); // given back if never published
+        if !ok {
             return (0, false, false);
         }
-        if idx != 0 {
+        if pv != 0 {
             inc(&self.promoted);
-        }
-        if is_hot(old) {
-            self.slot_drop(self.slot_id((i as u64) / WORDS_PER_LINE, w0, old), old); // a stale hot key's reset
         }
         hooks::STAMPED.run(());
         (w1, over, true)

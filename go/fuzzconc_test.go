@@ -20,7 +20,8 @@ import (
 // Each owns its keys, so it knows their true counts: it touches, counts and
 // batches them (repeats included) at a shared clock that the goroutines move
 // on, reading it with a lag of up to two units, and checks Upper on every
-// Touch and Count as TestFuzzUpper does, with its documented exceptions.
+// Touch and Count as TestFuzzUpper does, with its documented exceptions, and
+// that no call answers unseen for a key with events in the window.
 // One operation in eight is on a few keys every goroutine shares, so a key's
 // reads race its touches; a Count of a shared key must cover the events whose
 // touches returned before it began. Events a call at the newest clock any
@@ -102,7 +103,7 @@ func cfuzzCase(seed uint64) (res fuzzResult) {
 	}
 	defer f.Close()
 	if mode == 0 {
-		f.ct, res.ct = true, 1
+		f.ct, f.bg, res.ct = true, false, 1 // as New: no Background with it (TF_BG)
 	}
 	workers := 2 + rng.IntN(2*runtime.GOMAXPROCS(0)-1)
 	ops := 1 << (13 + rng.IntN(5)) // per goroutine: 8K .. 128K
@@ -138,6 +139,17 @@ func cfuzzCase(seed uint64) (res fuzzResult) {
 	}
 	wg.Wait()
 	res.evictions, res.folded, res.promoted, res.waited = f.Evictions(), f.Folded(), f.Promoted(), f.Waited()
+	for t0 := time.Now(); f.placing.Load(); time.Sleep(100 * time.Microsecond) { // Background: the placer is moving keys
+		if time.Since(t0) > 10*time.Second {
+			if res.fail == "" {
+				res.fail = fmt.Sprintf("the placer still runs after 10 s, %d keys waiting; %s", f.Waiting(), desc)
+			}
+			return res
+		}
+	}
+	if bad := hotRefs(f); bad != "" && res.fail == "" {
+		res.fail = bad + "; " + desc
+	}
 	if occ := f.Occupancy(newest.Load()); occ > f.Slots() && res.fail == "" {
 		res.fail = fmt.Sprintf("occupancy %d > %d slots; %s", occ, f.Slots(), desc)
 	}
@@ -179,7 +191,8 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 	for i := range heavy {
 		heavy[i] = key(1<<40 | uint64(i))
 	}
-	tr := &fuzzTruth{ev: map[uint64][]uint64{}, horizon: H, newest: newest.Load()}
+	reach := 9*f.unit + maxLag + 1 // as fuzzCase's: no answer counts an event further behind its window
+	tr := &fuzzTruth{ev: map[uint64][]uint64{}, horizon: H, newest: newest.Load(), keep: reach + maxLag}
 	pools := []float64{0.25, 0.5, 1, 2, 4, 8}
 	pool, phaseLeft := uint64(share), 0
 	tick, acc := float64(H)/perH, 0.0
@@ -192,6 +205,13 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 		if r.Saturated {
 			res.sat++
 			return true
+		}
+		if lo := now - min(now, min(window, H)+reach); amp != nil && !straggler && r.Upper > tr.since(h, lo) {
+			if bad := f.readsHigh(h, window, now, tr.since(h, lo)); bad != "" {
+				res.fail = fmt.Sprintf("goroutine %d op %d %s: %s events back to %d (result %+v); key %x window %d now %d; events %v; %s",
+					g, res.ops, op, bad, lo, r, h, window, now, tail(tr.ev[h], 12), f.whereIs(h, now))
+				return false
+			}
 		}
 		tr.newest = max(tr.newest, newest.Load()) // a call at this clock may have expired older events
 		exact := tr.count(h, window, now)
@@ -206,6 +226,14 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 		default:
 			res.fail = fmt.Sprintf("goroutine %d op %d %s: Upper %d < true %d (result %+v); key %x window %d now %d newest %d; events %v; %s",
 				g, res.ops, op, r.Upper, exact, r, h, window, now, tr.newest, tail(tr.ev[h], 12), f.whereIs(h, now))
+			return false
+		}
+		return true
+	}
+	seen := func(op string, h, window, now uint64, got bool) bool { // before the touch goes into tr
+		tr.newest = max(tr.newest, newest.Load())
+		if bad := tr.missed(f, op, h, window, now, got); bad != "" {
+			res.fail = fmt.Sprintf("goroutine %d op %d %s", g, res.ops, bad)
 			return false
 		}
 		return true
@@ -293,18 +321,23 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 			}
 			res.ops += uint64(n - 1)
 		case op < 50:
-			f.CheckAndTouchAt(h, window, now)
+			if !seen("CheckAndTouch", h, window, now, f.CheckAndTouchAt(h, window, now)) {
+				return res
+			}
 			tr.add(h, now)
 		case op < 55:
-			f.TouchAndCountAt(h, window, now)
+			if s, _ := f.TouchAndCountAt(h, window, now); !seen("TouchAndCount", h, window, now, s) {
+				return res
+			}
 			tr.add(h, now)
 		case op < 85:
 			if !check("Count", h, window, now, f.CountAt(h, window, now)) {
 				return res
 			}
 		case op < 90:
-			f.ContainsAt(h, window, now)
-			f.VelocityCountAt(h, window, now)
+			if !seen("Contains", h, window, now, f.ContainsAt(h, window, now)) || !seen("VelocityCount", h, window, now, f.VelocityCountAt(h, window, now) > 0) {
+				return res
+			}
 			res.ops++
 		case op < 97: // a batch of 16, drawn from 4 to 16 keys
 			ks := make([]uint64, 4+rng.IntN(13))
@@ -323,7 +356,10 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 			} else {
 				f.TouchAndCountBatch(hs, window, now, out, cnt)
 			}
-			for _, x := range hs {
+			for i, x := range hs { // in order: a repeat has the batch's earlier touch
+				if !seen("batch", x, window, now, out[i]) {
+					return res
+				}
 				tr.add(x, now)
 			}
 			f.VelocityCountBatch(hs, window, now, cnt)
@@ -337,4 +373,33 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 		}
 	}
 	return res
+}
+
+// readsHigh says whether h's register counts more than its had events ("" if
+// not), for a key only the caller touches and no other key's identity
+// (TF_CFUZZ_TAGS): a race must not count one key's event for another (claims
+// A29). The overflow table's part, which counts other keys' too, is taken
+// out; it is read before and after the count, which is taken again if other
+// callers moved it meanwhile.
+func (f *Filter) readsHigh(h, window, now uint64, had int) string {
+	part := func() int {
+		g := f.gh.Load()
+		if g == nil {
+			return 0
+		}
+		s, _ := g.estimate(f.stashID(h, fingerprint(h), tag(h)), min(window, f.horizon), now)
+		return s.Upper
+	}
+	for range 8 {
+		p := part()
+		r := f.CountAt(h, window, now)
+		if part() != p {
+			continue
+		}
+		if !r.Saturated && r.Upper-p > had {
+			return fmt.Sprintf("Upper %d (the overflow's %d) > %d", r.Upper, p, had)
+		}
+		return ""
+	}
+	return ""
 }

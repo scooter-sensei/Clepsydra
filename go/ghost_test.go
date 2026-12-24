@@ -155,11 +155,11 @@ func TestGhostFloorAcrossEpoch(t *testing.T) {
 	testHookGhostFloor = func() {
 		testHookGhostFloor = nil
 		fired = true
-		g.advance(11)                      // slice 11: the epoch moves on
-		g.raiseFloor(0, 2, 20, 11, 55_000) // a history of 20 events leaves to the floor
+		g.advance(11)                             // slice 11: the epoch moves on
+		g.raiseFloor(0, 2, 20, 11, 55_000, false) // a history of 20 events leaves to the floor
 	}
 	t.Cleanup(func() { testHookGhostFloor = nil })
-	g.raiseFloor(0, 3, 4, 10, 54_999) // a history of 4 events, slice 10, the epoch loaded before the move
+	g.raiseFloor(0, 3, 4, 10, 54_999, false) // a history of 4 events, slice 10, the epoch loaded before the move
 	testHookGhostFloor = nil
 	if !fired {
 		t.Fatal("the hook didn't run: the raise's window is gone")

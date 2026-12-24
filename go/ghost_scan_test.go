@@ -130,7 +130,7 @@ func TestGhostScanAcrossEpoch(t *testing.T) {
 		g.scan = true
 		bases, _, fp := g.slot(1)
 		g.add(2, 1, 10_500, false, 10_500) // slice 2
-		g.raiseFloor(bases[0], fp, 5, 2, 10_500)
+		g.raiseFloor(bases[0], fp, 5, 2, 10_500, false)
 		if r, ok := g.estimate(1, horizon, now); !ok || r.Upper != 5 {
 			t.Fatalf("choices %d: the floor reads %+v before the epoch moves, want Upper 5", choices, r)
 		}
@@ -139,7 +139,7 @@ func TestGhostScanAcrossEpoch(t *testing.T) {
 			testHookGhostScanning = nil
 			ran = true
 			g.add(3, 1, now-50, false, now-50)
-			g.raiseFloor(bases[0], fp, 5, 4, now-50)
+			g.raiseFloor(bases[0], fp, 5, 4, now-50, false)
 		}
 		r, ok := g.estimate(1, horizon, now)
 		testHookGhostScanning = nil

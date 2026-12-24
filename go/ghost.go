@@ -222,6 +222,7 @@ func (g *ghost) add(id, n, last uint64, sat bool, now uint64) {
 		}
 	}
 	bases, nb, fp := g.slot(id)
+	counted := false // an earlier pass counted, in floored, the history this add pushes out
 outer:
 	for {
 		// Entries' 2-bit slices are decoded against ep, so a write is
@@ -314,7 +315,7 @@ outer:
 			if nb > 1 && g.floorOf(bases[1], fp, ep, now) > g.floorOf(bases[0], fp, ep, now) {
 				fb = 1
 			}
-			g.raiseFloor(bases[fb], fp, n, sl, now)
+			g.raiseFloor(bases[fb], fp, n, sl, now, counted)
 			return
 		}
 		w, sh := g.at(bases[vb], victim)
@@ -323,7 +324,8 @@ outer:
 		if ghCnt(e) != vc || ghFP(e) == fp {
 			continue
 		}
-		g.raiseFloor(bases[vb], ghFP(e), vc, g.real(e, ep), now)
+		g.raiseFloor(bases[vb], ghFP(e), vc, g.real(e, ep), now, counted)
+		counted = true
 		if g.epoch.Load() == ep && atomic.CompareAndSwapUint64(w, old, old&^(ghEntryMask<<sh)|ghEntry(fp, n, sl)<<sh) {
 			return
 		}
@@ -331,9 +333,15 @@ outer:
 }
 
 // raiseFloor lifts the bucket's floor covering fingerprint fp to at least
-// n events, live until slice sl's events expire.
-func (g *ghost) raiseFloor(base int, fp, n, sl, now uint64) {
-	g.floored.Add(1)
+// n events, live until slice sl's events expire. It counts in floored the
+// history that leaves to it, unless an earlier pass of the same add did
+// (counted): an add pushes out one history, but a pass that raises a floor is
+// repeated if the entry's word changed under it, as word 0, which holds the
+// floors too, does whenever the raise writes (TestGhostFlooredOnce).
+func (g *ghost) raiseFloor(base int, fp, n, sl, now uint64, counted bool) {
+	if !counted { // before the floor is written: see estimate
+		g.floored.Add(1)
+	}
 	w, sh := &g.words[base], g.floorShift(fp)
 	for {
 		ep := g.epoch.Load() // as in add: a floor written after the epoch moved must not read as dead

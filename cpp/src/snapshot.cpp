@@ -401,7 +401,7 @@ void Core::snapScrub() {
     t->free.clear();
     t->next = 1;
     t->hand = 0;
-    t->full.store(0);
+    t->full.store(satNone);
     t->inUse.store(0);
   }
 }

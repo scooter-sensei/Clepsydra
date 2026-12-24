@@ -148,26 +148,27 @@ func (f *Filter) slotWordsSnap(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 	}
 }
 
-// markSat sets (on) or clears the saturated bit of the slot at word index i
-// if it still holds fpd (fingerprint and displaced bit: word0>>47, as bump
-// checks), and returns the bit as left. It clears only while no bucket is
-// hot, reading word1 after word0: an overflowing touch writes its register
-// before it sets the bit, so a clear that read a register from before that
-// touch fails its CAS on the newer word0.
-func (f *Filter) markSat(i int, fpd uint64, on bool) bool {
+// clearSat clears the saturated bit of the slot at word index i if it still
+// holds fpd (fingerprint and displaced bit: word0>>47, as bump checks), and
+// returns the bit as left. It clears only while no bucket is hot, reading
+// word1 after word0. The count that sets the bit writes it in the same step
+// as its register (bump, realign): by one 16-byte CAS, under a hold of word1,
+// or over a register already full. So a clear that read the bit reads, after
+// it, that register, a busy word1 or a later register, and each is hot. The
+// bit is never set here: set after the count, on whatever the slot held by
+// then, it was lost when a move or an eviction took the key's words between
+// the two, and a window that missed the spill then read below the truth.
+func (f *Filter) clearSat(i int, fpd uint64) bool {
 	for {
 		w0 := atomic.LoadUint64(&f.words[i])
-		if w0>>47 != fpd {
-			return on
+		if w0>>47 != fpd || w0&satBit == 0 {
+			return false
 		}
-		if w0&satBit != 0 == on {
-			return on
-		}
-		if w1 := atomic.LoadUint64(&f.words[i+1]); !on && (w1>>tagShift == tagBusy || hot(w1)) {
+		if w1 := atomic.LoadUint64(&f.words[i+1]); w1>>tagShift == tagBusy || hot(w1) {
 			return true // a busy word1 (realign) may come back with a hot bucket
 		}
 		if atomic.CompareAndSwapUint64(&f.words[i], w0, w0^satBit) {
-			return on
+			return false
 		}
 	}
 }

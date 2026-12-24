@@ -225,7 +225,7 @@ func TestDripRegrowHoldLoop(t *testing.T) {
 // still to come. One goroutine cannot place a reader's first load there, and
 // a reader driven before A would load word0 in the earlier unit and meet the
 // realign check, not the snapshot. The test goroutine then reads K through
-// f.read (CountAt's path); in the reader's first testHookSlotWords call,
+// f.read (CountAt's path); in the reader's first testHookSlotRead call,
 // between its loads of word0 and word1, it loads word0 (what the reader
 // loaded: D is parked), lets D go on and waits until D's touch has returned.
 // D's count lands at A's unit with the log cut, by CAS2 or by the hold, and D
@@ -298,7 +298,7 @@ func dripRegrowRead(t *testing.T) {
 	t.Cleanup(func() {
 		letGo()
 		rgWait(dDone)
-		testHookBumping, testHookSlotWords = nil, nil
+		testHookBumping, testHookSlotRead = nil, nil
 	})
 	go func() {
 		defer close(dDone)
@@ -316,7 +316,7 @@ func dripRegrowRead(t *testing.T) {
 	var calls atomic.Int32
 	var hw0 atomic.Uint64
 	var dReturned atomic.Bool
-	testHookSlotWords = func(j int) {
+	testHookSlotRead = func(j int) {
 		if j != i || calls.Add(1) != 1 {
 			return
 		}
@@ -325,7 +325,7 @@ func dripRegrowRead(t *testing.T) {
 		dReturned.Store(rgWait(dDone))
 	}
 	rw0, rw1, src := f.read(k, rgA, -1)
-	testHookSlotWords = nil
+	testHookSlotRead = nil
 	hc := calls.Load()
 	letGo() // if the hook never let D go
 	if !rgWait(dDone) {
@@ -357,7 +357,7 @@ func dripRegrowRead(t *testing.T) {
 }
 
 // TestDripRegrowReadBound: the snapshot's bound of 4 attempts. K, touched
-// once, holds a valid log with the field 0x7ff. testHookSlotWords, on each of
+// once, holds a valid log with the field 0x7ff. testHookSlotRead, on each of
 // its first four calls, records word0 (what the attempt loaded first: there
 // is no other writer) and then pushes a gap-0 event into it by hand (next0 at
 // the last touch, by a CAS), so that every attempt's re-read differs within
@@ -396,7 +396,7 @@ func TestDripRegrowReadBound(t *testing.T) {
 	logs := [5]uint64{dripV | 0x7ff, dripV | 0x7fe, dripV | 0x7fc, dripV | 0x7f8, dripV | 0x7f0}
 	var seen [4]uint64 // the first four calls' word0
 	calls, lost := 0, 0
-	testHookSlotWords = func(j int) {
+	testHookSlotRead = func(j int) {
 		if j != i {
 			return
 		}
@@ -409,9 +409,9 @@ func TestDripRegrowReadBound(t *testing.T) {
 			lost++
 		}
 	}
-	t.Cleanup(func() { testHookSlotWords = nil })
+	t.Cleanup(func() { testHookSlotRead = nil })
 	rw0, rw1, src := f.read(k, rgL0, -1)
-	testHookSlotWords = nil
+	testHookSlotRead = nil
 
 	e0, e1 := rgWords(f, i)
 	n := min(calls, len(seen))
@@ -500,7 +500,7 @@ func TestSlotWordsSnapHandOver(t *testing.T) {
 	last := 100*f.unit + 1
 	f.words[0], f.words[1] = fpd<<47|last, tg<<tagShift|1
 	n := 0
-	testHookSlotWords = func(int) {
+	testHookSlotRead = func(int) {
 		if n++; n < 4 {
 			atomic.AddUint64(&f.words[0], 1)
 			return
@@ -508,7 +508,7 @@ func TestSlotWordsSnapHandOver(t *testing.T) {
 		atomic.StoreUint64(&f.words[0], 0x4321<<48|last)
 		atomic.StoreUint64(&f.words[1], tg<<tagShift|9)
 	}
-	defer func() { testHookSlotWords = nil }()
+	defer func() { testHookSlotRead = nil }()
 	if w0, w1, ok := f.slotWords(0, fpd, tg); ok || n != 4 {
 		t.Errorf("after %d attempts slotWords returns %x, %x as the key's", n, w0, w1)
 	}

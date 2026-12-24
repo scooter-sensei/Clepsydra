@@ -23,7 +23,7 @@ const (
 // on the room's wait bits, which the placer clears once a set holds no
 // waiting key, so a key in neither the table nor the room meanwhile would
 // read absent.
-func (f *Filter) recall(h, fp, tg, now uint64, take bool) (w0, w1 uint64, src int) {
+func (f *Filter) recall(h, fp, tg, now uint64, take bool) (w0, w1 uint64, src int, staleLeft bool) {
 	id := f.stashID(h, fp, tg)
 	if !f.ct {
 		if p := f.room.Load(); p != nil && p.waiting(id) {
@@ -33,23 +33,24 @@ func (f *Filter) recall(h, fp, tg, now uint64, take bool) (w0, w1 uint64, src in
 			}
 			w0, w1, ok, retry := f.roomGet(p, id, now, mv)
 			if retry {
-				return 0, 0, srcRetry
+				return 0, 0, srcRetry, false
 			}
 			if ok && take {
-				return w0, w1, srcRoom
+				return w0, w1, srcRoom, false
 			}
 			if ok {
-				return w0, w1, srcStash
+				return w0, w1, srcStash, false
 			}
 		}
 		if now > f.stashUntil.Load() {
-			return 0, 0, 0
+			return 0, 0, 0, f.stash.Load() != nil
 		}
 	}
-	if w0, w1, ok := f.stashGet(id, now, take); ok {
-		return w0, w1, srcStash
+	if w0, w1, ok, stale := f.tableGet(f.stash.Load(), id, now, take); ok {
+		return w0, w1, srcStash, false
+	} else {
+		return 0, 0, 0, stale
 	}
-	return 0, 0, 0
 }
 
 // stashMay: h's history may be outside the table at now: an evicted entry
@@ -159,7 +160,7 @@ func (f *Filter) placeRoomKey(p *stashTable, e stashEntry) {
 			testHookPlacing()
 		}
 		m.begun.Add(1)
-		ok := f.install(i, w0, w1, c0&^deferMark|mine0&dispBit, c1)
+		ok := f.install(i, w0, w1, c0&^deferMark|mine0&dispBit, c1, certUnknown)
 		mu.Lock()
 		if ok || f.hotGone(id, c1) { // or its hot entry was reclaimed meanwhile (hotForget can't read a busy word1)
 			f.stashWrite(p, c, stashEntry{})
@@ -450,15 +451,18 @@ func (f *Filter) stashWrite(p *stashTable, e *stashEntry, ne stashEntry) {
 
 // stashGet returns the live stash entry for id; take also removes it.
 func (f *Filter) stashGet(id, now uint64, take bool) (w0, w1 uint64, ok bool) {
-	return f.tableGet(f.stash.Load(), id, now, take)
+	w0, w1, ok, _ = f.tableGet(f.stash.Load(), id, now, take)
+	return w0, w1, ok
 }
 
 // tableGet is stashGet in table p (nil: not allocated, so empty). A hot
 // history that take finds expired goes: the key comes back afresh, and a
-// touch still adding to the old entry must look again (hotDrop).
-func (f *Filter) tableGet(p *stashTable, id, now uint64, take bool) (w0, w1 uint64, ok bool) {
+// touch still adding to the old entry must look again (hotDrop). A non-hot
+// expired entry is left in place, and staleLeft reports it so miss keeps
+// certUnknown against a lagging caller later spilling that entry.
+func (f *Filter) tableGet(p *stashTable, id, now uint64, take bool) (w0, w1 uint64, ok, staleLeft bool) {
 	if p == nil {
-		return 0, 0, false
+		return 0, 0, false, false
 	}
 	set, mu := p.set(id)
 	mu.Lock()
@@ -472,16 +476,17 @@ func (f *Filter) tableGet(p *stashTable, id, now uint64, take bool) (w0, w1 uint
 			if take && isHot(e.w1) {
 				f.hotDrop(id, e.w1)
 				f.stashWrite(p, e, stashEntry{})
+				return 0, 0, false, false
 			}
-			return 0, 0, false
+			return 0, 0, false, take
 		}
 		w0, w1 = e.w0, e.w1
 		if take {
 			f.stashWrite(p, e, stashEntry{})
 		}
-		return w0, w1, true
+		return w0, w1, true, false
 	}
-	return 0, 0, false
+	return 0, 0, false, false
 }
 
 // dropped records that a live key's history was lost at now.

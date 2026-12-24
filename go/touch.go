@@ -17,7 +17,7 @@ func (f *Filter) count(h, window, now uint64, i0 int) Result {
 	if f.ct {
 		t0, s, pad = f.ctBegin(opCount, now)
 	}
-	w0, w1, src := f.read(h, now, i0)
+	w0, w1, src, i := f.readSlot(h, now, i0)
 	var r Result
 	if src != 0 && age(now, w0&tsMask) <= f.horizon {
 		r = f.estimateAt(h, w1, w0&tsMask, now, window, w0&satBit != 0)
@@ -26,7 +26,11 @@ func (f *Filter) count(h, window, now uint64, i0 int) Result {
 		r.Degraded = f.lostRecently(now)
 	}
 	if f.sketchLive(now) {
-		f.addSketch(&r, h, window, now)
+		if !f.ct && !f.cms && src == srcTable && i >= 0 {
+			f.addSketchCert(&r, i, w0>>47, tag(h), h, window, now)
+		} else {
+			f.addSketch(&r, h, window, now)
+		}
 	}
 	if f.ct {
 		f.ctEnd(opCount, h, t0, s, pad)
@@ -66,6 +70,11 @@ func (f *Filter) estimateAt(h, w1, last, now, window uint64, sat bool) Result {
 // where a lookup just found h (warm): the first look reads it instead of
 // scanning, and a miss is concluded only from a scan.
 func (f *Filter) read(h, now uint64, i0 int) (w0, w1 uint64, src int) {
+	w0, w1, src, _ = f.readSlot(h, now, i0)
+	return w0, w1, src
+}
+
+func (f *Filter) readSlot(h, now uint64, i0 int) (w0, w1 uint64, src, slot int) {
 	fp, tg := fingerprint(h), tag(h)
 	if !f.ct {
 		// lookupStable, inline: one scan whether the key is found or not.
@@ -81,12 +90,12 @@ func (f *Filter) read(h, now uint64, i0 int) (w0, w1 uint64, src int) {
 				i, fpd = f.locateAt(h, fp, tg)
 			}
 			if w0, w1, ok := f.slotWords(i, fpd, tg); ok {
-				return w0, w1, srcTable
+				return w0, w1, srcTable, i
 			}
 			may := f.stashMay(h, fp, tg, now)
 			if i < 0 && b == d && m.begun.Load() == b {
 				if !may {
-					return 0, 0, 0
+					return 0, 0, 0, -1
 				}
 				break
 			}
@@ -104,17 +113,17 @@ func (f *Filter) read(h, now uint64, i0 int) (w0, w1 uint64, src int) {
 	for {
 		b, d := m.begun.Load(), m.done.Load()
 		i, w0, w1 := f.lookupStable(h, fp, tg, true)
-		s0, s1, src := f.recall(h, fp, tg, now, false)
+		s0, s1, src, _ := f.recall(h, fp, tg, now, false)
 		if src == srcRetry {
 			continue
 		}
 		if i >= 0 {
-			return w0, w1, srcTable
+			return w0, w1, srcTable, i
 		}
 		if src == 0 && !f.settled(m, b, d) {
 			continue
 		}
-		return s0, s1, src
+		return s0, s1, src, -1
 	}
 }
 
@@ -164,6 +173,14 @@ func (f *Filter) sketchLive(now uint64) bool {
 // same event. Upper takes the overflow's bound, Count the key's own entry
 // (the count-min sketch: the part that clears the noise), and Degraded is
 // set when there is one: the key likely has a dropped history.
+func addGhostResult(r *Result, s Result) {
+	r.Count += s.Count
+	r.Upper += s.Upper
+	r.Saturated = r.Saturated || s.Saturated
+	r.Seen = r.Seen || s.Seen
+	r.Degraded = r.Degraded || s.Count > 0
+}
+
 func (f *Filter) addSketch(r *Result, h, window, now uint64) {
 	var s Result
 	var ok bool
@@ -175,11 +192,59 @@ func (f *Filter) addSketch(r *Result, h, window, now uint64) {
 	if !ok {
 		return
 	}
-	r.Count += s.Count
-	r.Upper += s.Upper
-	r.Saturated = r.Saturated || s.Saturated
-	r.Seen = r.Seen || s.Seen
-	r.Degraded = r.Degraded || s.Count > 0
+	addGhostResult(r, s)
+}
+
+// testHookCertRead, if set, runs in addSketchCert after loading (w0a, w1a)
+// matching (fpd, tg) and before loading g.certAt(i/2) (TestCertNoSameTickABA).
+var testHookCertRead func(i int)
+
+// addSketchCert skips ghost.estimate when slot i still holds (fpd, tg) with a
+// valid cert entry and no move of tg's stripe overlapped reading (w0, w1, cert).
+//
+//go:noinline
+func (f *Filter) addSketchCert(r *Result, i int, fpd, tg, h, window, now uint64) {
+	g := f.gh.Load()
+	if g == nil {
+		return
+	}
+	if g.cert == nil || i < 0 {
+		f.addSketch(r, h, window, now)
+		return
+	}
+	m := f.moveOf(tg)
+	b := m.done.Load()
+	w0a := atomic.LoadUint64(&f.words[i])
+	w1a := atomic.LoadUint64(&f.words[i+1])
+	if w0a>>47 != fpd || w1a>>tagShift != tg {
+		f.addSketch(r, h, window, now)
+		return
+	}
+	if testHookCertRead != nil {
+		testHookCertRead(i)
+	}
+	c := g.certAt(uint64(i / 2))
+	if c == certUnknown {
+		f.addSketch(r, h, window, now)
+		return
+	}
+	if m.begun.Load() != b {
+		f.addSketch(r, h, window, now)
+		return
+	}
+	if c == certClean {
+		return
+	}
+	if window < f.horizon {
+		f.addSketch(r, h, window, now)
+		return
+	}
+	u := g.floorPal[c-certPal0].Load()
+	if u == 0 {
+		f.addSketch(r, h, window, now)
+		return
+	}
+	r.Upper += int(u)
 }
 
 // touch is TouchAt. i0, if not -1, is a slot where a lookup just found h
@@ -235,14 +300,14 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			held.Lock()
 			var w0 uint64
 			i, w0, _ = f.lookupStable(h, fp, tg, true)
-			s0, s1, src := f.recall(h, fp, tg, now, true)
+			s0, s1, src, staleLeft := f.recall(h, fp, tg, now, true)
 			if i < 0 {
-				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src)
+				r, gotGhost := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src, staleLeft)
 				if r.Count < 0 {
 					continue
 				}
 				held.Unlock()
-				if f.sketchLive(now) {
+				if !gotGhost && f.sketchLive(now) {
 					f.addSketch(&r, h, window, now)
 				}
 				return r
@@ -273,17 +338,17 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			b, d := m.begun.Load(), m.done.Load()
 			var w0 uint64
 			if i, w0, _ = f.lookupStable(h, fp, tg, false); i < 0 {
-				s0, s1, src := f.recall(h, fp, tg, now, true)
+				s0, s1, src, staleLeft := f.recall(h, fp, tg, now, true)
 				if src == srcRetry || src == 0 && !f.settled(m, b, d) {
 					mu.Unlock()
 					continue
 				}
-				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src)
+				r, gotGhost := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src, staleLeft)
 				mu.Unlock()
 				if r.Count < 0 {
 					continue
 				}
-				if f.sketchLive(now) {
+				if !gotGhost && f.sketchLive(now) {
 					f.addSketch(&r, h, window, now)
 				}
 				return r
@@ -351,7 +416,11 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 		// clear: a hit already Seen skips the overflow read. ConstantTime
 		// reads the overflow table whatever it holds.
 		if f.sketchLive(now) && (wantCount || !r.Seen || f.ct) {
-			f.addSketch(&r, h, window, now)
+			if !f.ct && !f.cms {
+				f.addSketchCert(&r, i, fpd, tg, h, window, now)
+			} else {
+				f.addSketch(&r, h, window, now)
+			}
 		}
 		return r
 	}

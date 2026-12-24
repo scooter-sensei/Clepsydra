@@ -85,12 +85,13 @@ registerepoch() {
 	for v in noHold ownRef noWait noReread; do
 		run violation RegisterEpoch "$v" "$inv" "Touchers = $(procs t 2)" "$c" "Variant = \"$v\"" "H = 24"
 	done
-	# Realign by one CAS of both words (no hold): as committed on amd64, the
-	# count's CAS of word1 alone (cas2r, claims A33); experiment E21, the
-	# count's CAS comparing word0 too (cas2).
+	# Realign by one CAS of both words (no hold): with the count's CAS of
+	# word1 alone (cas2r, claims A33 as first committed), or with the count's
+	# CAS comparing word0 too (cas2: as committed on amd64, claims A29; first
+	# tried as E21).
 	for v in cas2r cas2; do
-		local what="amd64, A33"
-		[ $v = cas2 ] && what=E21
+		local what=A33
+		[ $v = cas2 ] && what="amd64, A29"
 		run ok RegisterEpoch "$v ($what), 2 touchers" "$inv" "Touchers = $(procs t 2)" "$c" "Variant = \"$v\"" "H = 24"
 		[ "${TLA_BIG:-}" = 1 ] && run ok RegisterEpoch "$v ($what), 3 touchers" "$inv" "Touchers = $(procs t 3)" "$c" "Variant = \"$v\"" "H = 24"
 	done
@@ -219,9 +220,12 @@ bumpaba() {
 	run ok BumpABA "old, other tag, hold, second" "KKept KExact K2Kept" 'Variant = "old"' 'SameTag = FALSE' 'Hold = TRUE' 'Second = TRUE'
 	run violation BumpABA "old (before A29), same tag: KKept" KKept 'Variant = "old"' 'SameTag = TRUE' 'Hold = FALSE' 'Second = FALSE'
 	run violation BumpABA "tag, reachable: NeverAgain" NeverAgain 'Variant = "tag"' 'SameTag = TRUE' 'Hold = FALSE' 'Second = FALSE'
-	# Experiment E21 (not adopted): the count as one CAS of both words.
-	for same in FALSE TRUE; do
-		run ok BumpABA "cas2 (E21), same tag $same, hold, second" "KKept KExact K2Kept" 'Variant = "cas2"' "SameTag = $same" 'Hold = TRUE' 'Second = TRUE'
+	# As committed: the count as one CAS of both words (first tried as E21),
+	# or, without a 16-byte CAS, under a hold of word1 with word0 compared.
+	for v in cas2 held; do
+		for same in FALSE TRUE; do
+			run ok BumpABA "$v, same tag $same, hold, second" "KKept KExact K2Kept" "Variant = \"$v\"" "SameTag = $same" 'Hold = TRUE' 'Second = TRUE'
+		done
 	done
 }
 

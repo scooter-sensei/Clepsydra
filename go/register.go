@@ -2,7 +2,6 @@ package temporalfilter
 
 import (
 	"math/bits"
-	"runtime"
 	"sync/atomic"
 
 	"github.com/scooter-sensei/clepsydra/go/internal/cpu"
@@ -216,40 +215,59 @@ func hot(w1 uint64) bool {
 
 // bump counts one event at now in the register of the slot at word index i,
 // which must still hold the caller's key: word0's fingerprint and displaced
-// bit fpd, word1's tag tg. It reports false if the slot has been handed to
+// bit fpd, word1's tag tg. It moves word0's last touch to now if now is
+// later, in the same step. It reports false if the slot has been handed to
 // another key since the caller found it. word0 is checked after word1 is
 // read: a hand-over makes word1 busy before it changes word0, so an old
 // value that passes both checks belonged to the caller's key when word0 was
-// read. The CAS that counts comes after, and compares word1 alone: a slot
-// handed meanwhile to a key with the same tag can hold a register
+// read. The count is a swap of both words from the two values read: by one
+// 16-byte CAS, or else under a hold of word1 with word0 compared under it.
+// A slot handed meanwhile to a key with the same tag can hold a register
 // bit-identical to the one read (two keys' first events in one unit), and
-// the CAS then counts there. word0, read again after it, and word1 tell
-// (strayed): bump then reports false, and the caller counts the event for
-// its key afresh (the other key reads one high). Before, the event was the
-// key's no more (claims A29). A key whose register would overflow is
-// promoted to a hot entry instead (hot.go); a promoted key's events go to
-// its entry and word1 stays as it is.
+// a swap that compared word1 alone would count there. Before, it did, and
+// word0 read again after it told only roughly: the other key read one high,
+// and a second hand-over within the touch left one key a count high or low
+// (claims A29). With the last touch's move in the same swap, a touch at a
+// later tick still writes once (two 8-byte CASes before). A register that
+// can't count the event (full in every bucket) leaves word1 as it is, and the
+// swap still compares it. A key whose register
+// would overflow is promoted to a hot entry instead (hot.go), published by
+// the same swap; a promoted key's events go to its entry, which checks its
+// owner's identity, and word1 stays as it is.
 //
-// A count that overflows while the slot has no saturated bit writes the bit
-// in its own step, from both words read: one 16-byte CAS, or a hold of word1
-// (swapHeld), also when the register can't count it (full in every bucket) and
-// word1 stays as it is: set by a CAS of word0 alone, the bit could go beside
-// the hot entry of a promotion that had copied the register without it, and
-// nothing told of the event. A move or an eviction takes a slot only by CASes from
-// the two words it copied, so no copy holds the spilled register without the
-// bit, and the step can't count in another key's register (no strayed).
+// A count that overflows writes the saturated bit by the same swap, also
+// when the register can't count it (full in every bucket) and word1 stays as
+// it is: set by a CAS of word0 alone, the bit could go beside the hot entry
+// of a promotion that had copied the register without it, and nothing told
+// of the event. A move or an eviction takes a slot only by CASes from the two
+// words it copied, so no copy holds the spilled register without the bit.
 // Before, touch set the bit after the count, on whatever the slot held by
 // then: a move or an eviction between the two took the key's words without
 // it, and a window that missed the spill read Saturated false, Upper below
 // the truth.
 //
 // The register's epoch is read against word0's last touch as loaded here,
-// after word1 (ref, returned), not the caller's: a realign since the
-// caller's read moved both, and a pair loaded across one fails the CAS.
-// now's unit is at most ref's (a later unit goes through realign). nu is
-// now's unit, last and lu the caller's last touch and its unit: ref is
-// usually one of the two.
-func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int64) (w1, ref uint64, overflow, ok bool) {
+// after word1 (ref, returned as the last touch the swap leaves), not the
+// caller's: a realign since the caller's read moved both, and a pair loaded
+// across one fails the swap. now's unit is at most ref's (a later unit goes
+// through realign). nu is now's unit, last and lu the caller's last touch
+// and its unit: ref is usually one of the two.
+//
+// The drip log's push goes in by the same swap (next0, which also restarts
+// or kills the log if the event is an earlier unit behind the last touch the
+// count lands beside), so no copy holds the one without the other. Before,
+// touch pushed by a CAS of word0 and counted after it: a touch between the
+// two could take the slot to a later unit, and the log was then cut or
+// cleared in one more step. Only a hot key's push goes in before its count,
+// which is in the entry; and a history that miss installs with the push can
+// lose its entry before the count (W4e). pushed says that this touch's push
+// is in, across bump's attempts and touch's: it is pushed again only into a
+// history from before it (W4c). Such a push may meet its count at a later
+// unit: the log is then cut (W15) or cleared (W4b) with the count, or, where
+// the entry or unpoint counts, cleared after it (dripLate). pt tallies the
+// pushes (lab/sw W13).
+func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int64, pushed *bool, pt *pushTally) (w1, ref uint64, overflow, ok bool) {
+	stamped := nu > lu // this attempt's stamp stored word0, the push with it
 	for {
 		old := atomic.LoadUint64(&f.words[i+1])
 		w0 := atomic.LoadUint64(&f.words[i])
@@ -257,7 +275,25 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 			return 0, 0, false, false
 		}
 		ref = w0 & tsMask
+		n0 := w0 // word0 after the touch
+		held := dripOn && *pushed && now <= ref && (stamped || w16Off != "w4c")
+		if !held {
+			n0 = f.next0(w0, now)
+		}
+		if w16On && *pushed && now <= ref && !stamped && f.next0(w0, now) != w0 { // lab/sw W16: W4c's gate held where next0 would change word0
+			w16Count(w16W4c)
+		}
 		if isHot(old) {
+			if n0 != w0 && !atomic.CompareAndSwapUint64(&f.words[i], w0, n0) { // the last touch and the push first: the count goes to the entry
+				continue
+			}
+			if w16On && !regrowOn && !held && now < ref && f.unitOf(ref) > nu && dripOf(w0)&dripV != 0 { // lab/sw W16: next0's kill of a valid log stored
+				w16Count(w16Kill)
+			}
+			if pushOn && !stamped { // lab/sw W13
+				pt.table(held, n0 == w0, ref, now, *pushed)
+			}
+			*pushed, w0, ref = true, n0, n0&tsMask
 			id := f.slotID(uint64(i/wordsPerLine), w0, old)
 			if testHookHotAdding != nil {
 				testHookHotAdding(i)
@@ -266,6 +302,7 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 				if now < ref {
 					f.hotLower(old, id, now)
 				}
+				f.dripLate(i, fpd, ref, now, nu)
 				return old, ref, false, true
 			}
 			if atomic.LoadUint64(&f.words[i+1]) != old {
@@ -277,6 +314,7 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 				testHookUnpointing(i)
 			}
 			if nw, ref, ok := f.unpoint(i, w0, old, fpd, tg, now, nu, id); ok {
+				f.dripLate(i, fpd, ref, now, nu)
 				return nw, ref, false, true
 			}
 			continue // a word changed, or the entry is the key's again: look again
@@ -284,56 +322,86 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
 		refU := lu
 		switch ref {
 		case last:
-		case now: // the caller's own CAS
+		case now:
 			refU = nu
 		default:
 			refU = f.unitOf(ref)
 		}
 		nw, over := f.nextRegU(old, tg, ref, now, refU, nu, false)
+		var ver uint64 // the entry of a promotion, locked until word1 points to it
 		if over {
-			if pw, ok := f.promote(i, w0, old, tg, ref, now); ok {
-				return pw, ref, false, true
+			if pw, x := f.hotEntryFor(i, w0, old, tg, ref, now); pw != 0 {
+				nw, over, ver = pw, false, x
 			}
+		}
+		if held && refU > nu {
+			// The event is in the log at its own tick, pushed by an earlier
+			// attempt, and counts here at a later unit: the log goes in cut
+			// (W15), or saying nothing (W4b). A push made here does as much
+			// itself (next0).
+			guard := w16Bump
+			switch {
+			case !regrowOn:
+				guard = w16Forget
+			case ver != 0:
+				guard = w16Promote
+			}
+			c0 := w0 &^ dripWord
+			if regrowOn {
+				c0 = dripCut(w0)
+			}
+			if w16On && c0 != w0 { // lab/sw W16
+				w16Count(guard)
+			}
+			if w16Off == "" || w16Off != w16Names[guard] {
+				n0 = c0
+			}
+		}
+		if over {
+			n0 |= satBit // with the count it marks
 		}
 		if testHookBumping != nil {
 			testHookBumping(i)
 		}
-		// Word0's part of the count goes in with it: the saturated bit if it
-		// overflowed, and, counted at a later unit than the event's, which
-		// the drip log holds at its own tick, the log cut to the bare marker
-		// (W15). So no copy of the slot carries the count without them.
-		if w16On && regrowOn && refU > nu && dripOf(w0) > 1 { // lab/sw W16: the cut would go in with the count
-			w16Count(w16Bump)
+		swapped := nw == old && n0 == w0 || f.swap2(i, w0, old, n0, nw, tg) // (nothing to write)
+		if ver != 0 {
+			f.hotEnd(nw, ver, !swapped) // given back if never published
 		}
-		n0 := w0
-		if regrowOn && w16Off != "bump" && refU > nu {
-			n0 = dripCut(w0)
-		}
-		if over {
-			n0 |= satBit
-		}
-		if n0 != w0 {
-			if !f.swap2(i, w0, old, n0, nw, tg) {
-				continue
+		if swapped {
+			if ver != 0 {
+				f.promoted.Add(1)
 			}
+			if w16On && !regrowOn && !held && refU > nu && dripOf(w0)&dripV != 0 { // lab/sw W16: next0's kill of a valid log stored
+				w16Count(w16Kill)
+			}
+			if pushOn { // lab/sw W13: the gate held, next0 changed nothing, or the swap stored the push
+				pt.table(held, n0&^satBit == w0&^satBit, ref, now, *pushed)
+			}
+			*pushed = true
 			if nw != old && testHookBumped != nil {
 				testHookBumped(i)
 			}
-			// No strayed recheck: word0 was compared with the count.
-			return nw, ref, over, true
+			return nw, n0 & tsMask, over, true
 		}
-		if nw == old {
-			return nw, ref, over, true
+	}
+}
+
+// dripLate makes the drip log say nothing after a count at a later unit than
+// its event's (ref, the last touch it was counted beside, is in a later unit
+// than now, in nu) that word0's push could not go in with: a hot entry's, or
+// unpoint's. Under tfregrow the entry counts an event at its own unit, and
+// unpoint cuts the log with its register (W15).
+func (f *Filter) dripLate(i int, fpd, ref, now uint64, nu int64) {
+	if !dripOn || regrowOn || ref <= now || f.unitOf(ref) <= nu {
+		return
+	}
+	if w16On { // lab/sw W16: dripForget's first look would clear a valid log
+		if x := atomic.LoadUint64(&f.words[i]); x>>47 == fpd && dripOf(x)&dripV != 0 {
+			w16Count(w16Forget)
 		}
-		if atomic.CompareAndSwapUint64(&f.words[i+1], old, nw) {
-			if testHookBumped != nil {
-				testHookBumped(i)
-			}
-			if atomic.LoadUint64(&f.words[i])>>47 != fpd && f.strayed(i, tg) {
-				return 0, 0, false, false // the count went to another key: count afresh
-			}
-			return nw, ref, over, true
-		}
+	}
+	if w16Off != "forget" {
+		f.dripForget(i, fpd) // (W4b)
 	}
 }
 
@@ -352,9 +420,8 @@ func (f *Filter) swap2(i int, w0, old, n0, nw, tg uint64) bool {
 // meanwhile looks again), then word0 is compared and replaced, then nw is
 // published. A CAS from old can take a slot handed to another key of tag tg
 // whose register is old bit for bit: word0 then differs, and old goes back
-// as it was. Under the hold word0 can still change (a touch's CAS of the
-// last touch, clearSat): a swap that fails on it is looked at again by the
-// caller.
+// as it was. Under the hold only clearSat changes word0 (its bit): a swap
+// that fails on it is looked at again by the caller.
 func (f *Filter) swapHeld(i int, w0, old, n0, nw, tg uint64) bool {
 	m := f.moveOf(tg)
 	m.begun.Add(1)
@@ -362,7 +429,7 @@ func (f *Filter) swapHeld(i int, w0, old, n0, nw, tg uint64) bool {
 		m.done.Add(1)
 		return false
 	}
-	if !atomic.CompareAndSwapUint64(&f.words[i], w0, n0) {
+	if !atomic.CompareAndSwapUint64(&f.words[i], w0, n0) { // n0 == w0 compares
 		atomic.StoreUint64(&f.words[i+1], old)
 		m.done.Add(1)
 		return false
@@ -438,12 +505,11 @@ func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64, id uint6
 // or one that says nothing, is left as it is. False: word0 is another
 // key's, and the caller puts word1 back. The loop ends: while word1 is busy
 // no new touch finds the slot (find matches word1's tag) and bump refuses
-// it, so the only writers of word0 meanwhile are the touches that read the
-// slot before the hold, each once and none into another unit (a push, whose
-// count then fails on the busy word1 and whose next lookup waits the hold
-// out, after which W4c's gate keeps it from pushing again; or bump's cut
-// where the count changes nothing), and clearSat clearing the saturated bit,
-// once. Each failed CAS is one of those writes.
+// it, and a count, a stamp or clearSat compares word1 with word0, so the only
+// writers of word0 meanwhile are the touches that read a hot entry's pointer
+// here before the hold, each once and none into another unit (bump's push,
+// which goes in before the entry counts). Each failed CAS is one of those
+// writes.
 func (f *Filter) cutWord0(i int, fpd uint64) bool {
 	for {
 		w0 := atomic.LoadUint64(&f.words[i])
@@ -456,30 +522,6 @@ func (f *Filter) cutWord0(i int, fpd uint64) bool {
 		if atomic.CompareAndSwapUint64(&f.words[i], w0, dripCut(w0)) {
 			return true
 		}
-	}
-}
-
-// strayed reports whether bump's count, a CAS of slot i's word1 (word index)
-// from a register of the key with tag tg, may have gone to another key: the
-// caller has read word0 after the CAS, and it is no longer the key's. Either
-// the slot changed hands before the CAS, to a key whose register was
-// bit-identical to the one read, so of tag tg, and the count went to that
-// key; or it changed hands after, and the count went with the key's history
-// (to the stash, or the key's new slot), and the slot now holds a key of
-// another tag (but one time in 4096). word1 tells them apart once any hold
-// of the slot is over: a holder may put back the register it took (realign,
-// the sweep, an install that lost word0), so strayed waits out a busy word1
-// (holds never wait on touches) and decides on the load it waited on. A
-// later hand-over to a key of tag tg reads as the first case, and the event
-// is counted twice (the key reads one high); a same-tag key handed on to a
-// key of another tag within the touch's window, as the second (one low).
-func (f *Filter) strayed(i int, tg uint64) bool {
-	for {
-		w1 := atomic.LoadUint64(&f.words[i+1])
-		if w1>>tagShift != tagBusy {
-			return w1 != 0 && w1>>tagShift == tg // 0: a free slot (0 is also a tag)
-		}
-		runtime.Gosched()
 	}
 }
 

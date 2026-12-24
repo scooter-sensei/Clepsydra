@@ -207,9 +207,9 @@ func (f *Filter) addSketch(r *Result, h, window, now uint64) {
 //
 // A register is read at the unit of the slot's last touch (word0), so the
 // two must change unit together where a touch or a read can see the pair
-// (claims D29). A touch inside the last touch's unit moves word0 lock-free
-// and counts with bump, which reads the register against word0 as it is
-// then. A touch that starts a unit moves word0 and the register together
+// (claims D29). A touch inside the last touch's unit counts with bump, which
+// moves word0 and the register by one swap and reads the register against
+// word0 as it is then. A touch that starts a unit moves word0 and the register together
 // (realign): by one 16-byte CAS of both words, or else under word1 busy.
 // Before, the register kept 4 bits of its unit and only a jump of 8 units or
 // more went through realign (a touch that moved word0 first, the register
@@ -237,7 +237,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 	}
 	fp, tg := fingerprint(h), tag(h)
 	var held *paddedMutex // ConstantTime: h's stripe, while held
-	pushed := false       // this touch's event is in its slot's drip log (W4c; or in the history miss placed: W4e)
+	pushed := false       // this touch's event is in its key's drip log and maybe not counted yet (W4c, bump; or in the history miss placed: W4e)
 	var pt pushTally      // lab/sw W13: this touch's stores of its push (tfpush; empty without)
 	for first := true; ; first = false {
 		if held != nil { // released between attempts: a claim that fails on another stripe's TryLock must not hold its own while it retries
@@ -378,9 +378,6 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 			}
 			ref = now
 		} else {
-			if w16On && !regrowOn && !pushed && nu < lu && dripOf(w0)&dripV != 0 { // lab/sw W16: W4c's gate lets next0's kill of a valid log be stored
-				w16Count(w16Kill)
-			}
 			if nu > lu { // a hot key into a new unit: word0 moves only while word1 still points to the entry
 				if testHookStamping != nil {
 					testHookStamping()
@@ -392,46 +389,18 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
 				if pushOn { // lab/sw W13
 					pt.store(pushStamp, false, last, now, pushed)
 				}
-			} else if w16Off == "w4c" { // lab/sw W16: W4c's gate taken out; the tally follows what is stored
-				n0 := f.next0(w0, now)
-				if w16On && pushed && now <= last && n0 != w0 { // lab/sw W16: counted at the attempt, before its CAS
-					w16Count(w16W4c)
+				pushed = true
+				if testHookStamped != nil {
+					testHookStamped()
 				}
-				if n0 != w0 && !atomic.CompareAndSwapUint64(&f.words[i], w0, n0) {
-					continue
-				}
-				if pushOn {
-					pt.table(false, n0 == w0, last, now, pushed)
-				}
-			} else if n0 := f.next0(w0, now); !(pushed && now <= last) && n0 != w0 && !atomic.CompareAndSwapUint64(&f.words[i], w0, n0) {
-				continue // (a touch that pushed its event and starts over pushes it again only into a history from before it: W4c)
-			} else if w16On && pushed && now <= last && n0 != w0 { // lab/sw W16: the gate held where next0 would change word0
-				w16Count(w16W4c)
-				if pushOn {
-					pt.table(true, false, last, now, pushed)
-				}
-			} else if pushOn { // lab/sw W13: the gate held, next0 changed nothing, or the CAS stored the push
-				pt.table(pushed && now <= last, n0 == w0, last, now, pushed)
 			}
-			pushed = true
-			if nu > lu && testHookStamped != nil {
-				testHookStamped()
-			}
-			w1, ref, over, ok = f.bump(i, fpd, tg, now, nu, last, lu)
+			w1, ref, over, ok = f.bump(i, fpd, tg, now, nu, last, lu, &pushed, &pt) // and the last touch, in the same unit
 		}
 		if !ok {
 			if tpCount {
 				tpInc(tpBumpFailed)
 			}
 			continue // the slot was handed to another key, or moved on, meanwhile; look again
-		}
-		if w16On && dripOn && !regrowOn && ref > now && f.unitOf(ref) > nu { // lab/sw W16: dripForget's first look would clear a valid log
-			if x := atomic.LoadUint64(&f.words[i]); x>>47 == fpd && dripOf(x)&dripV != 0 {
-				w16Count(w16Forget)
-			}
-		}
-		if dripOn && !regrowOn && w16Off != "forget" && ref > now && f.unitOf(ref) > nu {
-			f.dripForget(i, fpd) // counted at a later unit than its own (W4b)
 		}
 		sat := over || w0&satBit != 0 // an overflowing count wrote the bit with its register
 		if !over && sat {
@@ -518,8 +487,8 @@ func (f *Filter) stamp(i int, w0, p, tg, now uint64) bool {
 // published; while word1 is busy, a lookup that misses the slot looks
 // again: the hold counts as a move of the key's stripe. A count that
 // overflows sets the saturated bit before word1 is published, while no
-// hand-off can take the slot (by an OR: a touch's CAS of the last touch may
-// move word0 meanwhile). ok is false if the slot changed meanwhile.
+// hand-off can take the slot (by an OR). ok is false if the slot changed
+// meanwhile.
 func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64) (w1 uint64, over, ok bool) {
 	checkTick(now)
 	if old>>tagShift != tg || isHot(old) && age(now, w0&tsMask) <= f.horizon {
@@ -564,7 +533,7 @@ func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64)
 // A33): word1 never goes busy, so no lookup looks again and no move is
 // counted, and a touch whose two loads straddle the CAS fails its own CAS
 // from what it read. The CAS compares word0 too: a slot handed meanwhile to
-// a key of old's tag can hold old bit for bit (promote). A promotion takes
+// a key of old's tag can hold old bit for bit (bump). A promotion takes
 // its entry first and publishes it by the same CAS, and closes it again if
 // the CAS fails. A count that overflows writes the saturated bit in the same
 // CAS.

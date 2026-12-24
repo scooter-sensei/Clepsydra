@@ -232,12 +232,13 @@ type Filter struct {
 // after the decay sweep's first write to an expired slot, before its last;
 // testHookInstalling after an install takes slot i's word1 busy, before
 // its word0; testHookBumping after bump checks slot i's words, before its
-// count's CAS; testHookBumped after that CAS succeeds, before bump reads
-// word0 again; testHookOpenSeen after an insert reads slot i's word0 free
-// or expired, before its word1; testHookSweepSeen after the decay sweep
-// reads slot i's word0, before its word1; testHookSweepRead after it reads
-// word1, before its hold; testHookHotAdding after bump checks slot i's
-// words and finds a hot pointer, before it adds to the entry;
+// count's swap (or the hold that makes it); testHookBumped after that swap
+// succeeds, before bump returns; testHookOpenSeen after an insert reads
+// slot i's word0 free or expired, before its word1; testHookSweepSeen after
+// the decay sweep reads slot i's word0, before its word1; testHookSweepRead
+// after it reads word1, before its hold; testHookHotAdding after bump
+// checks slot i's words and finds a hot pointer, before it adds to the
+// entry;
 // testHookStamping after a hot key's touch into a later unit reads word0
 // and the pointer, before its stamp; testHookSlotRead after slotWords (or a try of slotWordsSnap) loads
 // slot i's word0, before its word1; testHookHotDropping after a slot's

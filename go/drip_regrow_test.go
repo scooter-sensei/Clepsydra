@@ -184,6 +184,11 @@ const (
 	// Then A's gap of 4: four ones, D's zero at bit 4, D's three ones, L0's
 	// zero at bit 8, two ones of the cut code.
 	rgLogA = dripV | 0x6ef
+	// A's gap of 7 from L0, while D's count has not landed: seven ones and a
+	// zero on the fresh log, or on the bare marker. D's push goes in with its
+	// count (claims A50), so nothing of it is there yet.
+	rgRaceA     = dripV | 0x77f
+	rgRaceGrowA = 0x17f
 	// The bare marker after D's gap of 3 (0x17, the marker at bit 4) and A's
 	// of 4: the marker at bit 9 = q(A) - q(L0) + 2, D's zero at bit 4.
 	rgGrowA = 0x2ef
@@ -233,16 +238,9 @@ func rgAnswers(f *Filter, h uint64) []Result {
 	return out
 }
 
-// rgAnswersCase logs a race's answers check. Without gap every answer must
-// equal the sequential order's. With gap (tfdrip, where W4e's library leaves
-// the raced log valid and holding D's event, beside the sequential order's
-// dead log) it checks the worked answer at A's tick and 100 ms. The raced
-// log places D's event at quantum 557, before the window, and spreads D's
-// count, in unit 35's bucket 0, below the log's bound (quantum 553's start),
-// so at the bucket's start, before the window too: A's event alone, Count 1.
-// The dead log leaves the register: bucket 0 (A and D, no onset), cut at
-// 87,600: 1 + (87,700-87,600)/(87,700-87,500) = 1.5, Count 2.
-func rgAnswersCase(t *testing.T, raced, seq []Result, gap bool) {
+// rgAnswersCase logs a race's answers check: every answer must equal the
+// sequential order's.
+func rgAnswersCase(t *testing.T, raced, seq []Result) {
 	t.Helper()
 	diff, first := 0, -1
 	for x := range raced {
@@ -257,12 +255,6 @@ func rgAnswersCase(t *testing.T, raced, seq []Result, gap bool) {
 	if first >= 0 && first < len(seq) {
 		where = fmt.Sprintf("; first at %d, %d ms: raced %+v, sequential %+v",
 			rgAts[first/len(rgWindows)], rgWindows[first%len(rgWindows)], raced[first], seq[first])
-	}
-	if gap {
-		w15Case(t, "answers", raced[0].Count == 1 && seq[0].Count == 2,
-			"the gap at %d, %d ms: raced Count %d want 1, sequential %d want 2; %d of %d answers differ%s",
-			rgAts[0], rgWindows[0], raced[0].Count, seq[0].Count, diff, len(raced), where)
-		return
 	}
 	w15Case(t, "answers", diff == 0 && len(raced) == len(seq), "%d of %d answers differ%s", diff, len(raced), where)
 }
@@ -353,16 +345,15 @@ func TestDripRegrowSight(t *testing.T) {
 		regrowOn, last, kc.Count, wantK, rc.Count, wantR, kc, rc)
 }
 
-// TestDripRegrowRace: the race W4b's dripForget mends, with the cut now made
-// with the count. K, a register key, is touched by D in its last touch's
+// TestDripRegrowRace: the race W4b's dripForget mended, with the push and the
+// cut now made with the count. K, a register key, is touched by D in its last touch's
 // unit; in D's count (testHookBumping, on its first call) a touch A in the
-// next unit realigns K, so that D's event stays in the field (the zero of
-// A's code) and D's count, failing on A's word1, is retried with ref at A's
-// tick and lands at A's unit. The raced slot's words and answers must equal
+// next unit realigns K, with nothing of D's event in word0, and D's count,
+// failing on A's words, is retried with ref at A's tick and lands at A's
+// unit, its push with it. The raced slot's words and answers must equal
 // the sequential order's (A, then D an earlier unit behind), as
 // TestSlotUnitRaces requires, and the log must be the bare marker under
-// tfregrow (the cut came with the count), nothing under tfdrip (W4e's kill,
-// dripForget's in the race, next0's in the sequential order). Run on
+// tfregrow, nothing under tfdrip (next0's, in the count's own swap). Run on
 // newMinuteFilter's plain paths (under ConstantTime D would hold its stripe
 // and A's touch inside the hook would wait for it), under realignModes (A's
 // realign, and the cut, by CAS2 and by the hold). Variants:
@@ -372,11 +363,8 @@ func TestDripRegrowSight(t *testing.T) {
 //     and the log is still regrowing (tfregrow; tfdrip has none);
 //   - promote: inside the hook A and 30 more touches at A's tick fill bucket
 //     0 (31 events), so that D's retried count overflows and promotes K
-//     (promote's cut, both builds). The 30 gap-0 pushes shift D's event out
-//     of the field, but the log stays valid (dripV|0), and must still be cut.
-//
-// Without bump's cut the valid and regrowing logs keep D's event beside its
-// count at unit 35; without promote's the promoted log stays dripV|0.
+//     (both builds). The log is valid (dripV|0) before D's count, and must
+//     be cut with it.
 func TestDripRegrowRace(t *testing.T) {
 	for _, v := range []string{"valid", "regrowing", "promote"} {
 		t.Run(v, func(t *testing.T) {
@@ -460,12 +448,12 @@ func dripRegrowRace(t *testing.T, variant string) {
 	f.TouchAt(k, 0, rgD) // D
 	testHookBumping = nil
 
-	wantA := uint64(rgLogA)
+	wantA := uint64(rgRaceA)
 	if late {
-		wantA = rgGrowA
+		wantA = rgRaceGrowA
 	}
 	w15Case(t, "inhook", aCalls == 1 && aW0&tsMask == rgA && dripOf(aW0) == wantA,
-		"after A's touch: hook calls %d want 1, last touch %d want %d, log %#x want %#x (D's zero at bit 4; the field's top bit %d)",
+		"after A's touch: hook calls %d want 1, last touch %d want %d, log %#x want %#x (nothing of D's; the field's top bit %d)",
 		aCalls, aW0&tsMask, rgA, dripOf(aW0), wantA, bits.Len64(dripOf(aW0)&dripMask)-1)
 	w0, w1 := rgWords(f, i)
 	if fill {
@@ -474,8 +462,8 @@ func dripRegrowRace(t *testing.T, variant string) {
 			fW0&tsMask == rgA && dripOf(fW0) == dripV && fPromoted == 0,
 			"after A and 30 more: hook calls %d want 31, word1 %#x (bucket 0 %d want %d, hot %t), log %#x want %#x (valid, field 0), last touch %d, promoted %d want 0",
 			fCalls, fW1, b0, satPerUnit, isHot(fW1), dripOf(fW0), dripV, fW0&tsMask, fPromoted)
-		w15Case(t, "promoted", calls.Load() == 31 && f.Promoted() == 1 && isHot(w1) && w1>>tagShift == tag(k),
-			"after D: hook calls %d want 31 (the retried count promotes before the hook), promoted %d want 1, word1 %#x hot %t",
+		w15Case(t, "promoted", calls.Load() == 32 && f.Promoted() == 1 && isHot(w1) && w1>>tagShift == tag(k),
+			"after D: hook calls %d want 32 (the retried count, which promotes, the last), promoted %d want 1, word1 %#x hot %t",
 			calls.Load(), f.Promoted(), w1, isHot(w1))
 	} else {
 		w15Case(t, "retried", calls.Load() == 2 && retryLast.Load() == rgA,
@@ -484,13 +472,13 @@ func dripRegrowRace(t *testing.T, variant string) {
 	fs := slotsOf(f, k)
 	w15Case(t, "words", len(fs) == 1 && fs[0] == i && w0 == sw0 && w1 == sw1,
 		"K in %v, raced %#x %#x, sequential %#x %#x", fs, w0, w1, sw0, sw1)
-	wantLog := uint64(0) // W4e: dripForget makes the raced log say nothing, as next0 does the sequential one
+	wantLog := uint64(0) // says nothing: next0 at D's retried count, as in the sequential order
 	if regrowOn {
 		wantLog = 1 // the bare marker: the cut came with D's count
 	}
 	w15Case(t, "log", dripOf(w0) == wantLog && w0&tsMask == rgA,
 		"regrow=%t log %#x want %#x, last touch %d want %d", regrowOn, dripOf(w0), wantLog, w0&tsMask, rgA)
-	rgAnswersCase(t, rgAnswers(f, k), seq, false)
+	rgAnswersCase(t, rgAnswers(f, k), seq)
 }
 
 // TestDripRegrowMoved: the first gap's sight. The valid race above, and in
@@ -499,14 +487,11 @@ func dripRegrowRace(t *testing.T, variant string) {
 // code (claimAt's relocate). The layout is TestCountThenMoveCountsOnce's:
 // N's two lines full and K's other line empty, K first in N's first line,
 // so that relocate picks it (testHookPicked); the filler keys live at A's
-// tick. N, the slot's new occupant, is of another tag, so that bump's check
-// after a CAS of word1 (strayed) does not count D again. The key's words at
-// its new slot and its answers must equal the sequential order's (A, D an
-// earlier unit behind, the same insert). Under tfdrip it asserts the gap as
-// W4e's library has it: dripForget finds N's word0 and returns, and the copy
-// keeps D's event, valid, beside the sequential order's dead log. Under
-// tfregrow the count and the cut go in by one atomic step, so the copy
-// carries both; without bump's cut it carries the count with D's event.
+// tick. The key's words at its new slot and its answers must equal the
+// sequential order's (A, D an earlier unit behind, the same insert): the
+// count, the push and what it does to the log go in by one swap, so the copy
+// carries all of it. Before, under tfdrip, dripForget came after the count,
+// found N's word0 and returned, and the copy kept D's event, valid.
 func TestDripRegrowMoved(t *testing.T) { realignModes(t, dripRegrowMoved) }
 
 // rgMovedLayout: TestCountThenMoveCountsOnce's layout at the races' ticks.
@@ -604,9 +589,9 @@ func dripRegrowMoved(t *testing.T) {
 	f.TouchAt(k, 0, rgD) // D
 	testHookPicked, testHookBumping, testHookBumped = nil, nil, nil
 
-	w15Case(t, "inhook", aCalls == 1 && aW0&tsMask == rgA && dripOf(aW0) == rgLogA,
-		"after A's touch: hook calls %d want 1, last touch %d want %d, log %#x want %#x (D's zero at bit 4)",
-		aCalls, aW0&tsMask, rgA, dripOf(aW0), rgLogA)
+	w15Case(t, "inhook", aCalls == 1 && aW0&tsMask == rgA && dripOf(aW0) == rgRaceA,
+		"after A's touch: hook calls %d want 1, last touch %d want %d, log %#x want %#x (nothing of D's)",
+		aCalls, aW0&tsMask, rgA, dripOf(aW0), rgRaceA)
 	w15Case(t, "retried", bumping.Load() == 2 && retryLast.Load() == rgA,
 		"hook calls %d want 2, last touch at the retry %d want A's %d", bumping.Load(), retryLast.Load(), rgA)
 	w15Case(t, "picked", picks.Load() == 1 && firstPick.Load() == int64(i),
@@ -622,19 +607,16 @@ func dripRegrowMoved(t *testing.T) {
 		w0, w1 = rgWords(f, kj)
 	}
 	logs := dripOf(w0) == dripOf(sw0)
-	if !regrowOn {
-		logs = dripOf(w0) == rgLogA && dripOf(sw0) == 0 // the gap: the copy keeps D's event, valid, beside a dead log
-	}
 	w15Case(t, "words", kj >= 0 && kj == sj && w0&^dripWord == sw0&^dripWord && w1 == sw1 && logs,
 		"regrow=%t K at %d, sequential at %d; raced %#x %#x (log %#x), sequential %#x %#x (log %#x)",
 		regrowOn, kj, sj, w0, w1, dripOf(w0), sw0, sw1, dripOf(sw0))
-	wantLog := uint64(rgLogA) // W4e: the copy keeps D's event
+	wantLog := uint64(0) // the copy carries the log that says nothing with the count
 	if regrowOn {
-		wantLog = 1 // the copy carries the cut with the count
+		wantLog = 1 // or the bare marker
 	}
 	w15Case(t, "log", kj >= 0 && dripOf(w0) == wantLog && w0&tsMask == rgA,
 		"regrow=%t the copy's log %#x want %#x, last touch %d want %d", regrowOn, dripOf(w0), wantLog, w0&tsMask, rgA)
-	rgAnswersCase(t, rgAnswers(f, k), seq, !regrowOn)
+	rgAnswersCase(t, rgAnswers(f, k), seq)
 }
 
 // TestDripRegrowRecall: the second gap's sight. K, a register key, and a
@@ -642,21 +624,19 @@ func dripRegrowMoved(t *testing.T) {
 // first call) a touch A, 4 quanta after T, moves K into the next unit, and
 // an insert of N, of another tag, evicts K to the stash with the tree's own
 // eviction (TestCountAcrossSameTagHandOver's layout: two lines, 8 slots).
-// T's count then fails, T looks again, and miss recalls K through its W4d
-// branch (pushed, T's tick behind the recalled last touch), counts T at A's
-// unit and installs K, evicting the lightest key, N with one event. The
-// other keys carry 4 events, so that in the sequential order (A, T an
-// earlier unit behind, N's insert) the eviction takes K (3 events), not a
-// tie broken by age. K's state as f.read gives it (the table in the race,
-// the stash in the sequential order) must be equal field by field (last
+// T's count then fails, T looks again, and miss recalls K, counts T at A's
+// unit with its one push and installs K, evicting the lightest key, N with
+// one event. The other keys carry 4 events, so that in the sequential order
+// (A, T an earlier unit behind, N's insert) the eviction takes K (3 events),
+// not a tie broken by age. K's state as f.read gives it (the table in the
+// race, the stash in the sequential order) must be equal field by field (last
 // touch, the log's 12 bits, word1, the saturated bit; the raw words could
-// differ in the displaced bit and the slot), and its answers equal. Under
-// tfdrip it asserts the gap: the installed log keeps T's event at its own
-// quantum. Under tfregrow the W4d branch's cut and next0's restart leave the
-// same field, so the path's preconditions are checked too: T's push in
-// word0 inside the hook, K evicted by N's insert, testHookVictim's two
-// calls, N evicted by T's install and Restored rising by one. Without
-// miss's cut the installed log keeps T's event. Plain mode.
+// differ in the displaced bit and the slot), and its answers equal. The
+// path's preconditions are checked too: nothing of T's in word0 inside the
+// hook, K evicted by N's insert, testHookVictim's two calls, N evicted by T's
+// install and Restored rising by one. Before, T's push went in ahead of its
+// count, and under tfdrip the installed log kept T's event at its own
+// quantum. Plain mode.
 func TestDripRegrowRecall(t *testing.T) {
 	// The sequential order, before any hook is armed.
 	ref, k, n, rok, _ := rgRecallLayout(t)
@@ -685,7 +665,7 @@ func TestDripRegrowRecall(t *testing.T) {
 		if j != i || bumping.Add(1) != 1 {
 			return
 		}
-		hw0 = atomic.LoadUint64(&f.words[i]) // T's push
+		hw0 = atomic.LoadUint64(&f.words[i]) // T's push isn't in yet
 		f.TouchAt(k, 0, rgA)                 // A: realigns K into unit 35
 		e0 := f.Evictions()
 		f.TouchAt(n, 0, rgA) // N's insert evicts K, the lightest (2 events)
@@ -699,13 +679,13 @@ func TestDripRegrowRecall(t *testing.T) {
 	f.TouchAt(k, 0, rgD) // T
 	testHookVictim, testHookBumping = nil, nil
 
-	w15Case(t, "pushed", bumping.Load() == 1 && hw0&tsMask == rgD && dripOf(hw0) == rgLogD,
-		"hook calls %d want 1; in it word0's last touch %d want T's %d, log %#x want %#x (T's push)",
-		bumping.Load(), hw0&tsMask, rgD, dripOf(hw0), rgLogD)
+	w15Case(t, "unpushed", bumping.Load() == 1 && hw0&tsMask == rgL0 && dripOf(hw0) == dripV|dripMask,
+		"hook calls %d want 1; in it word0's last touch %d want L0's %d, log %#x want %#x (nothing of T's)",
+		bumping.Load(), hw0&tsMask, rgL0, dripOf(hw0), dripV|dripMask)
 	w15Case(t, "evicted", evN == 1 && vicN == 1 && len(hk) == 0 && len(hn) == 1 &&
-		hsrc == srcStash && hs0&tsMask == rgA && dripOf(hs0) == rgLogA,
-		"N's insert: evictions +%d want +1, victims %d want 1, K in %v want none, N in %v; K read from %d want the stash (%d), last touch %d want %d, log %#x want %#x (A's push, T's zero at bit 4)",
-		evN, vicN, hk, hn, hsrc, srcStash, hs0&tsMask, rgA, dripOf(hs0), rgLogA)
+		hsrc == srcStash && hs0&tsMask == rgA && dripOf(hs0) == rgRaceA,
+		"N's insert: evictions +%d want +1, victims %d want 1, K in %v want none, N in %v; K read from %d want the stash (%d), last touch %d want %d, log %#x want %#x (A's push alone)",
+		evN, vicN, hk, hn, hsrc, srcStash, hs0&tsMask, rgA, dripOf(hs0), rgRaceA)
 	w15Case(t, "victim", victims.Load() == 2, "testHookVictim calls %d want 2 (N's insert, T's install)", victims.Load())
 	fk, fn := slotsOf(f, k), slotsOf(f, n)
 	w15Case(t, "restored", f.Evictions()-evHook == 1 && f.Restored()-r0 == 1 && len(fk) == 1 && len(fn) == 0,
@@ -713,20 +693,17 @@ func TestDripRegrowRecall(t *testing.T) {
 		f.Evictions()-evHook, f.Restored()-r0, fk, fn)
 	rw0, rw1, rsrc := f.read(k, rgA, -1)
 	logs := dripOf(rw0) == dripOf(sw0)
-	if !regrowOn {
-		logs = dripOf(rw0) == rgLogA && dripOf(sw0) == 0 // the gap: the installed log keeps T's event at its quantum
-	}
 	w15Case(t, "state", rsrc == srcTable && ssrc == srcStash && rw0&tsMask == sw0&tsMask && rw0&satBit == sw0&satBit &&
 		rw1 == sw1 && logs,
 		"regrow=%t raced from %d (table %d): last touch %d, log %#x, word1 %#x, saturated %t; sequential from %d (stash %d): %d, %#x, %#x, %t",
 		regrowOn, rsrc, srcTable, rw0&tsMask, dripOf(rw0), rw1, rw0&satBit != 0, ssrc, srcStash, sw0&tsMask, dripOf(sw0), sw1, sw0&satBit != 0)
-	wantLog := uint64(rgLogA) // W4e: the installed log keeps T's event
+	wantLog := uint64(0) // next0's, in miss: T's one push
 	if regrowOn {
-		wantLog = 1 // the W4d branch's cut
+		wantLog = 1
 	}
 	w15Case(t, "log", dripOf(rw0) == wantLog && rw0&tsMask == rgA,
 		"regrow=%t log %#x want %#x, last touch %d want %d", regrowOn, dripOf(rw0), wantLog, rw0&tsMask, rgA)
-	rgAnswersCase(t, rgAnswers(f, k), seq, !regrowOn)
+	rgAnswersCase(t, rgAnswers(f, k), seq)
 }
 
 // rgRecallLayout: TestCountAcrossSameTagHandOver's layout at the races'

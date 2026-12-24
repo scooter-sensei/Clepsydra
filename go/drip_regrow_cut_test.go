@@ -221,7 +221,7 @@ func TestDripRegrowHoldLoop(t *testing.T) {
 // TestDripRegrowRead: the reader's snapshot, read by its sight.
 // TestDripRegrowRace's valid variant, with D's touch in a goroutine of its
 // own, parked inside its testHookBumping after A's touch: A has realigned K
-// into unit 35 (the log rgLogA, D's zero at bit 4) and D's retried count is
+// into unit 35 (the log rgRaceA, nothing of D's) and D's retried count is
 // still to come. One goroutine cannot place a reader's first load there, and
 // a reader driven before A would load word0 in the earlier unit and meet the
 // realign check, not the snapshot. The test goroutine then reads K through
@@ -237,8 +237,7 @@ func TestDripRegrowHoldLoop(t *testing.T) {
 // as TestDripRegrowRace's in-hook check has it); handshake (the reader's
 // first hook call let D go and D's touch returned inside it); retried (D's
 // count retried at A's tick). Outcomes:
-//   - straddle: at the hook word0 holds a valid log with a zero at bit g =
-//     q(A) - q(D) = 4 and g ones below it (D's event), and at rest the bare
+//   - straddle: at the hook word0 holds A's valid log, and at rest the bare
 //     marker (the field 1, valid clear), both at A's tick;
 //   - pairing: the two words read returned equal the slot's at rest.
 //
@@ -308,9 +307,9 @@ func dripRegrowRead(t *testing.T) {
 		w15Case(t, "parked", false, "D's touch did not reach its count's hook within 5 s (hook calls %d)", bumping.Load())
 		t.FailNow()
 	}
-	w15Case(t, "parked", aCalls == 1 && aW0&tsMask == rgA && dripOf(aW0) == rgLogA && aW1>>tagShift == tag(k) && !isHot(aW1),
+	w15Case(t, "parked", aCalls == 1 && aW0&tsMask == rgA && dripOf(aW0) == rgRaceA && aW1>>tagShift == tag(k) && !isHot(aW1),
 		"after A's touch, D in its count: hook calls %d want 1, last touch %d want %d, log %#x want %#x, word1 %#x (K's tag %t, hot %t)",
-		aCalls, aW0&tsMask, rgA, dripOf(aW0), rgLogA, aW1, aW1>>tagShift == tag(k), isHot(aW1))
+		aCalls, aW0&tsMask, rgA, dripOf(aW0), rgRaceA, aW1, aW1>>tagShift == tag(k), isHot(aW1))
 
 	// The reader: the hook acts on its first call only.
 	var calls atomic.Int32
@@ -342,15 +341,12 @@ func dripRegrowRead(t *testing.T) {
 
 	fs := slotsOf(f, k)
 	w0, w1 := rgWords(f, i)
-	g := rgQuantum(rgA) - rgQuantum(rgD) // 561 - 557 = 4: D's code in A's log
 	h0 := hw0.Load()
-	d := dripOf(h0)
-	low := uint64(1)<<g - 1
-	atHook := d&dripV != 0 && g >= 1 && g <= 10 && d>>g&1 == 0 && d&low == low && h0&tsMask == rgA
+	atHook := dripOf(h0) == rgRaceA && h0&tsMask == rgA
 	atRest := dripOf(w0) == 1 && w0&tsMask == rgA
 	w15Case(t, "straddle", atHook && atRest,
-		"at the hook log %#x (valid %t, bit %d is %d, the %d bits below it %#x want %#x), last touch %d; at rest log %#x want 1 (the bare marker), last touch %d; want A's tick %d; hookcalls %d (reported, not judged)",
-		d, d&dripV != 0, g, d>>g&1, g, d&low, low, h0&tsMask, dripOf(w0), w0&tsMask, rgA, hc)
+		"at the hook log %#x want %#x (A's), last touch %d; at rest log %#x want 1 (the bare marker), last touch %d; want A's tick %d; hookcalls %d (reported, not judged)",
+		dripOf(h0), rgRaceA, h0&tsMask, dripOf(w0), w0&tsMask, rgA, hc)
 	w15Case(t, "pairing", src == srcTable && len(fs) == 1 && fs[0] == i && rw0 == w0 && rw1 == w1,
 		"read from %d want the table (%d): %#x %#x (log %#x); K in %v, at rest %#x %#x (log %#x); hookcalls %d (reported, not judged)",
 		src, srcTable, rw0, rw1, dripOf(rw0), fs, w0, w1, dripOf(w0), hc)

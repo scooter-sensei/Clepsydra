@@ -85,17 +85,29 @@ func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
 	w := f.words[i : i+2 : i+2] // one bounds check for the three loads
 	w0 = atomic.LoadUint64(&w[0])
 	if testHookSlotRead != nil {
-		testHookSlotRead(i)
+		hookSlotRead(i)
 	}
 	w1 = atomic.LoadUint64(&w[1])
 	if w0>>47 != fpd || w1>>tagShift != tg {
 		return w0, w1, false
 	}
-	if a := atomic.LoadUint64(&w[0]); a != w0 && (a>>47 != fpd || f.unitOf(a&tsMask) != f.unitOf(w0&tsMask)) {
-		return w0, w1, false
+	if a := atomic.LoadUint64(&w[0]); a != w0 {
+		return w0, w1, f.sameKeyUnit(a, w0)
 	}
 	return w0, w1, true
 }
+
+// sameKeyUnit reports whether word0 a, loaded after w0, is still of w0's key
+// and unit. Not inlined, as hookSlotRead: neither is on a hit's usual path,
+// and slotWords is.
+//
+//go:noinline
+func (f *Filter) sameKeyUnit(a, w0 uint64) bool {
+	return a>>47 == w0>>47 && f.unitOf(a&tsMask) == f.unitOf(w0&tsMask)
+}
+
+//go:noinline
+func hookSlotRead(i int) { testHookSlotRead(i) }
 
 // clearSat clears the saturated bit of the slot at word index i if it still
 // holds fpd (fingerprint and displaced bit: word0>>47, as bump checks), and

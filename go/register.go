@@ -252,7 +252,62 @@ func hot(w1 uint64) bool {
 // across one fails the swap. now's unit is at most ref's (a later unit goes
 // through realign). nu is now's unit, last and lu the caller's last touch
 // and its unit: ref is usually one of the two.
+//
+// bump itself makes only the usual count, with bumpSlow's answer: in the unit
+// of the last touch the caller read, which is still the slot's, into a
+// register whose newest bucket has room or, by bumpFull, one that has none
+// while no hot entry is to be had. bumpSlow has every case, and starts over
+// if a swap fails. Apart, the code that a hit runs is short enough to stay
+// mostly in the processor's op cache wherever the linker puts it; in one
+// function with the rest, some layouts decoded it again on every hit
+// (claims S88).
 func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int64) (w1, ref uint64, overflow, ok bool) {
+	old := atomic.LoadUint64(&f.words[i+1])
+	w0 := atomic.LoadUint64(&f.words[i])
+	if old>>tagShift == tg && w0>>47 == fpd && w0&tsMask == last && now >= last && nu == lu &&
+		!isHot(old) && testHookBumping == nil && testHookBumped == nil {
+		if old&satPerUnit == satPerUnit {
+			if w1, ok = f.bumpFull(i, w0, old, tg, now, nu); ok {
+				return w1, now, true, true
+			}
+		} else if f.swap2(i, w0, old, w0&^tsMask|now, old+1, tg) {
+			return old + 1, now, false, true
+		}
+	}
+	return f.bumpSlow(i, fpd, tg, now, nu, last, lu)
+}
+
+// bumpFull is bump's count, at now in unit nu, in a register whose newest
+// bucket is full, of a key that can't be promoted: hot entries are off, or an
+// allocation found none in this unit already (hotEntryFor). The event goes to
+// the next bucket with room, or nowhere, and the saturated bit with it. ok is
+// false, and nothing is written, if a promotion may be had or the swap fails.
+//
+//go:noinline
+func (f *Filter) bumpFull(i int, w0, old, tg, now uint64, nu int64) (w1 uint64, ok bool) {
+	if f.hotN != 0 {
+		if t := f.hot.Load(); t == nil || t.full.Load() != nu {
+			return 0, false
+		}
+	}
+	w1 = old
+	if free := ^old & regMask; free != 0 {
+		w1 += 1 << bucketBase[bits.TrailingZeros64(free)]
+	}
+	n0 := w0&^tsMask | now | satBit
+	if (w1 != old || n0 != w0) && !f.swap2(i, w0, old, n0, w1, tg) {
+		return 0, false
+	}
+	if f.hotN != 0 {
+		f.hotRefused.Add(1)
+	}
+	return w1, true
+}
+
+// bumpSlow is bump for every case.
+//
+//go:noinline
+func (f *Filter) bumpSlow(i int, fpd, tg, now uint64, nu int64, last uint64, lu int64) (w1, ref uint64, overflow, ok bool) {
 	for {
 		old := atomic.LoadUint64(&f.words[i+1])
 		w0 := atomic.LoadUint64(&f.words[i])

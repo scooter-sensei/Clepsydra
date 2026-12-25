@@ -523,6 +523,16 @@ fn TestTickRange() {
     if !r.seen || r.count != 2 {
         errorf!(t, "touches at MaxTick-10 units and MaxTick (after a recovered panic) read {r:?}");
     }
+    let f = new_test(1000, MINUTE);
+    for _ in 0..60 {
+        // hot: its later units move word0 alone
+        f.touch_at(h, W, MAX_TICK - 10 * f.unit);
+    }
+    if !panics(|| {
+        f.touch_at(h, W, MAX_TICK + 1);
+    }) {
+        errorf!(t, "a hot key's touch past MaxTick in a later unit did not panic");
+    }
     for now in [MAX_TICK, MAX_TICK + 1] {
         let f = Filter::with(Config { capacity: 1000, horizon: MINUTE, resolution: ms(1), ..Config::default() }, |c| {
             c.clock = Clock::User(Arc::new(move || now));

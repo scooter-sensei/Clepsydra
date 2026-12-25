@@ -368,6 +368,7 @@ impl Core {
                 if nu > lu {
                     // a hot key into a new unit: word0 moves only while word1 still points to the entry
                     hooks::STAMPING.run(());
+                    check_tick(now);
                     if !self.stamp(i, w0, old, tg, now) {
                         continue;
                     }

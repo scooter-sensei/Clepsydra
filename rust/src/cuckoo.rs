@@ -130,7 +130,7 @@ impl Core {
         if ci == -1 {
             return Result { count: -1, ..Result::default() };
         }
-        if hot_restore && !self.hot_add(w1, self.stash_id(h, fp, tg), now, -1) {
+        if hot_restore && !self.hot_add(w1, self.stash_id(h, fp, tg), now, -1, 0) {
             // The entry was reclaimed since hotGone: look again. The key's
             // slot (or wait) now points to another key's entry; the next look
             // finds that and counts this touch afresh (bump's reset, or
@@ -191,9 +191,6 @@ impl Core {
                     hooks::OPEN_SEEN.run(base + s);
                     let o1 = ld(self.w(base + s + 1));
                     if self.put_over(put, base + s, w0, o1, mine[li], w1) {
-                        if w0 != 0 {
-                            self.slot_drop(self.slot_id(line, w0, o1), o1); // the expired occupant's
-                        }
                         return base + s;
                     }
                     return -1;
@@ -332,7 +329,8 @@ impl Core {
     /// the slot and put the key in a second one (claims A27). w0 and w1 are
     /// two reads: a key installed between them has w1, and the hold, counted
     /// on w0's stripe (or on none, over a word0 of 0), hid it from its own
-    /// touches and reads (claims A28).
+    /// touches and reads (claims A28). The occupant's hot entry is closed
+    /// before the move ends, while a first touch of it still waits (hotDrop).
     pub(crate) fn put_over(&self, put: PutFunc<'_>, i: isize, w0: u64, w1: u64, mine0: u64, mine1: u64) -> bool {
         if w1 == 0 || (w1 >> TAG_SHIFT) == TAG_BUSY {
             // free (word1 is 0 only once word0 is), or held: no hold to count
@@ -341,6 +339,9 @@ impl Core {
         let m = self.move_of(w1 >> TAG_SHIFT); // whoever holds w1 when the install takes it
         inc(&m.begun);
         let ok = self.put_new(put, i, w0, w1, mine0, mine1);
+        if ok && w0 != 0 {
+            self.hot_drop(self.slot_id((i as u64) / WORDS_PER_LINE, w0, w1), w1);
+        }
         inc(&m.done);
         ok
     }
@@ -493,9 +494,6 @@ impl Core {
             }
             let d1 = ld(self.w(base + s + 1));
             if self.put_over(None, base + s, d0, d1, moved, BUSY) {
-                if d0 != 0 {
-                    self.slot_drop(self.slot_id(a, d0, d1), d1); // the expired occupant's
-                }
                 hooks::COPIED.run(());
                 return replace(base + s);
             }

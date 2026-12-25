@@ -1057,7 +1057,7 @@ fn cfuzz_case(seed: u64) -> FuzzResult {
         }
     };
     if mode == 0 {
-        f.tweak(|c| c.ct = true);
+        f.tweak(|c| (c.ct, c.bg) = (true, false)); // as New: no Background with it (TF_BG)
         res.ct = 1;
     }
     let workers = 2 + rng.int_n(2 * procs() as i64 - 1) as u64;
@@ -1141,6 +1141,21 @@ fn cfuzz_case(seed: u64) -> FuzzResult {
         }
     }
     (res.evictions, res.folded, res.promoted, res.waited) = (f.evictions(), f.folded(), f.promoted(), f.waited());
+    let t0 = Instant::now();
+    while f.placing.load(SeqCst) {
+        std::thread::sleep(std::time::Duration::from_micros(100)); // Background: the placer is moving keys
+        if t0.elapsed().as_secs() >= 10 {
+            if res.fail.is_empty() {
+                res.fail = format!("the placer still runs after 10 s, {} keys waiting; {desc}", f.waiting());
+            }
+            return res;
+        }
+    }
+    if let Some(bad) = hot_refs(&f) {
+        if res.fail.is_empty() {
+            res.fail = format!("{bad}; {desc}");
+        }
+    }
     let occ = f.occupancy(newest.load(SeqCst));
     if occ > f.slots() {
         res.failed("occupancy", || format!("occupancy {occ} > {} slots", f.slots()));

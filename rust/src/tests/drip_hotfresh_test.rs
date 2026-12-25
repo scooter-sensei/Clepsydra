@@ -355,8 +355,9 @@ fn hf_run(t: &T, leg: &HfLeg, w0_in: u64) {
             promote_l();
             let (s0, s1, src) = f.read(k, HF_TK, -1);
             before = format!("src {src}, last touch {}, hot {}, entry gone {}", s0 & TS_MASK, is_hot(s1), f.hot_gone(id, s1));
-            if f.promoted() != 2 || src != SRC_STASH || !is_hot(s1) || !f.hot_gone(id, s1) {
-                fatalf!(t, "{lid}: path not taken: K is not in the stash at tK with its entry gone (promoted {}; {before})", f.promoted());
+            if f.promoted() != 2 || src != 0 {
+                // the reclaim cleared K's way with its entry (hotForget, claims A53)
+                fatalf!(t, "{lid}: path not taken: K's history is still held at tK, its entry reclaimed (promoted {}; {before})", f.promoted());
             }
         }
         "victim" => {
@@ -462,9 +463,9 @@ fn hf_run(t: &T, leg: &HfLeg, w0_in: u64) {
     } else if leg.placer && leg.fill == "lines" && !was_placed {
         fatalf!(t, "{lid}: path not taken: the placer did not place K");
     } else if waits {
-        // the look again recalls the waiting history (from the room: testHookTaken)
-        if leg.mode == "bg" && taken.load(SeqCst) == 0 {
-            fatalf!(t, "{lid}: path not taken: K's look again did not take K out of the wait room");
+        // the reclaim cleared the waiting way, so the look again finds no history (from the room: testHookTaken)
+        if leg.mode == "bg" && taken.load(SeqCst) != 0 {
+            fatalf!(t, "{lid}: path not taken: K's look again took K's history out of the wait room, its entry reclaimed");
         }
     } else if !leg.reclaim.is_empty() && leg.reclaim != "before" && !retried {
         fatalf!(t, "{lid}: path not taken: K's touch did not look again through bump's hot add on its slot");

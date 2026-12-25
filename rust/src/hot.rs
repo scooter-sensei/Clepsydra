@@ -12,11 +12,31 @@
 //!
 //! The table is allocated on the first promotion (Config.Hot entries). An
 //! entry belongs to the identity (stashID) it records and is given up when
-//! its newest event is past the horizon (then no live slot or stash entry can
-//! refer to it), or when its key's rate falls (demote). With every entry in
-//! use a key isn't promoted: it saturates as without hot entries, and
-//! HotRefused counts it. Writers lock an entry (its version is odd while
-//! held); readers read it as a seqlock.
+//! the slot that points to it is, when its newest event is past the horizon
+//! (reclaim) or when its key's rate falls (demote). With every entry in use a
+//! key isn't promoted: it saturates as without hot entries, and HotRefused
+//! counts it. Writers lock an entry (its version is odd while held); readers
+//! read it as a seqlock.
+//!
+//! A hot entry is named by its index and its key's identity, so a reference
+//! left over from before the entry was reclaimed and given to the same key
+//! again would name the key's new one. There is none: a key's entry has one
+//! reference, in its slot, in a way of the stash or the wait room, or with
+//! the thread that moves the key between them, and it is gone before the
+//! entry can be the key's again. Whoever discards a history closes its entry
+//! (hotDrop), a slot's before the key can be found gone; a reclaim clears its
+//! owner's ways (hotForget), and a way is written only while the entry is the
+//! key's (hotGone, under the set's lock); the key's own reset closes it before
+//! the key can be promoted (hotHold); and a promotion's entry stays locked
+//! until word1 points to it (hotAlloc). A stalled touch can still hold an old
+//! pointer: its event is the key's, and so is the entry it adds to. No clock
+//! decides any of it: callers' clocks can be any distance apart.
+//!
+//! Locks are taken in this order: a claim stripe, a stash or wait-room set,
+//! an entry, the free list (HotTable::mu). reclaim alone locks entries under
+//! the free list's lock, and whoever holds an entry waits for nothing. No
+//! thread holds two entries: a hot pointer is reset only past the horizon,
+//! and the register it leaves, one event, is never promoted by the same step.
 
 use std::sync::Mutex;
 use std::sync::atomic::Ordering::SeqCst;
@@ -25,8 +45,10 @@ use std::thread::yield_now;
 
 use crate::cpu;
 use crate::filter::Core;
+use crate::hooks;
 use crate::register::{BUCKET_BITS, BUCKET_BITS0, N_BUCKETS, REG_MASK, Register, UNITS_PER_HORIZON, bucket_start, pack, unpack};
 use crate::slots::*;
+use crate::stash::{STASH_WAYS, StashEntry};
 
 /// the index sits above bucket 0's empty bits
 pub(crate) const HOT_IDX_SHIFT: u32 = BUCKET_BITS0;
@@ -197,9 +219,10 @@ impl HotTable {
     /// bucket that covers it. If slot (a word0 index; -1: none) is the slot
     /// whose word1 points here (old), a touch that starts a new unit with
     /// every bucket at most half the register's width hands the counts back
-    /// to the slot as a register and frees the entry (demote).
+    /// to the slot as a register and frees the entry (demote), if the slot is
+    /// still the key's (fpd).
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
-    pub(crate) fn add(&self, f: &Core, idx: u64, id: u64, n: u64, u: i64, now: u64, slot: isize, old: u64) -> bool {
+    pub(crate) fn add(&self, f: &Core, idx: u64, id: u64, n: u64, u: i64, now: u64, slot: isize, old: u64, fpd: u64) -> bool {
         let e = &self.e[idx as usize];
         loop {
             // the usual case, a touch in the entry's own unit: one CAS
@@ -243,7 +266,7 @@ impl HotTable {
         if slot >= 0 && v.e == u && demotable(&v, u) {
             let r: Register = v.c;
             let nw = (old & !((1u64 << TAG_SHIFT) - 1)) | (v.on << ONSET_SHIFT) | pack(&r);
-            if f.demote_slot(slot, old, nw, u) {
+            if f.demote_slot(slot, old, nw, u, fpd) {
                 e.id.store(0, SeqCst);
                 e.unlock(ver);
                 self.put_free(idx);
@@ -265,9 +288,11 @@ impl HotTable {
     }
 
     /// reclaim takes an entry whose newest event is past the horizon at unit
-    /// u, so no live slot or stash entry can refer to it (caller holds
-    /// t.mu: g).
-    pub(crate) fn reclaim(&self, g: &mut HotFree, u: i64) -> u64 {
+    /// u, and returns it and whose it was (caller holds t.mu: g). A slot, or a
+    /// way of the stash or the wait room, can still point to it: it is no
+    /// key's now, so nothing they do reaches it, and hotForget clears the
+    /// ways before it is given out again.
+    pub(crate) fn reclaim(&self, g: &mut HotFree, u: i64) -> (u64, u64) {
         let dead = u - UNITS_PER_HORIZON as i64 - 2;
         let n = (self.e.len() - 1) as u64;
         for _ in 0..n.min(256) {
@@ -277,17 +302,18 @@ impl HotTable {
                 continue; // free ones are on the free list
             }
             let ver = e.lock();
-            let ok = e.id.load(SeqCst) != 0 && e.epoch.load(SeqCst) < dead;
+            let was = e.id.load(SeqCst);
+            let ok = was != 0 && e.epoch.load(SeqCst) < dead;
             if ok {
                 e.id.store(0, SeqCst);
             }
             e.unlock(ver);
             if ok {
                 self.in_use.fetch_add(-1, SeqCst);
-                return g.hand;
+                return (g.hand, was);
             }
         }
-        0
+        (0, 0)
     }
 }
 
@@ -350,11 +376,14 @@ impl Core {
     /// read under it. A register must never sit beside a last touch of
     /// another unit, and a touch of the hot key into a later unit moves word0
     /// while word1 points here (touch's stamp, which compares word1 or holds
-    /// it in turn). A demotion that loses the race is left for a later unit.
-    pub(crate) fn demote_slot(&self, i: isize, p: u64, nw: u64, u: i64) -> bool {
+    /// it in turn). And only while word0 is still the key's (fpd): a key of
+    /// its tag that took the slot can have p there too, left from before the
+    /// entry was the key's. A demotion that loses the race is left for a later
+    /// unit.
+    pub(crate) fn demote_slot(&self, i: isize, p: u64, nw: u64, u: i64, fpd: u64) -> bool {
         if cpu::has_cas2() {
             let w0 = ld(self.w(i));
-            return self.unit_of(w0 & TS_MASK) == u && cpu::cas2(&self.words[i as usize..i as usize + 2], w0, p, w0, nw);
+            return (w0 >> 47) == fpd && self.unit_of(w0 & TS_MASK) == u && cpu::cas2(&self.words[i as usize..i as usize + 2], w0, p, w0, nw);
         }
         let m = self.move_of(p >> TAG_SHIFT);
         inc(&m.begun);
@@ -362,7 +391,8 @@ impl Core {
         if !cas(self.w(i + 1), p, BUSY) {
             return false;
         }
-        if self.unit_of(ld(self.w(i)) & TS_MASK) != u {
+        let w0 = ld(self.w(i));
+        if (w0 >> 47) != fpd || self.unit_of(w0 & TS_MASK) != u {
             st(self.w(i + 1), p);
             return false;
         }
@@ -370,26 +400,32 @@ impl Core {
         true
     }
 
-    /// hotAlloc takes a free entry for id, holding v, or returns 0 if none
-    /// is free.
-    pub(crate) fn hot_alloc(&self, id: u64, v: &mut View, now: u64) -> u64 {
+    /// hotAlloc takes a free entry for id, holding v, and returns it locked,
+    /// with its version, or 0 if none is free. The caller unlocks it once a
+    /// slot's word1 points to it, or gives it back (hotEnd): a touch still
+    /// holding a pointer from an earlier use of the entry by the same key
+    /// waits, and adds to it only if it is the key's. Before, the add could
+    /// land first, and went with the entry when the promotion failed.
+    ///
+    /// Returns (idx, ver).
+    pub(crate) fn hot_alloc(&self, id: u64, v: &mut View, now: u64) -> (u64, u64) {
         let t = self.hot_table();
         let u = self.unit_of(now);
         if t.full.load(SeqCst) == u {
             // found none in this unit already: don't search again
             inc(&self.hot_refused);
-            return 0;
+            return (0, 0);
         }
-        let idx;
+        let (idx, was);
         {
             let mut g = t.guard();
             if let Some(x) = g.free.pop() {
-                idx = u64::from(x);
+                (idx, was) = (u64::from(x), 0);
             } else if g.next < t.e.len() as u64 {
-                idx = g.next;
+                (idx, was) = (g.next, 0);
                 g.next += 1;
             } else {
-                idx = t.reclaim(&mut g, u);
+                (idx, was) = t.reclaim(&mut g, u);
             }
             if idx == 0 {
                 t.full.store(u, SeqCst);
@@ -397,15 +433,17 @@ impl Core {
         }
         if idx == 0 {
             inc(&self.hot_refused);
-            return 0;
+            return (0, 0);
+        }
+        if was != 0 {
+            self.hot_forget(was, idx);
         }
         let e = &t.e[idx as usize];
         let ver = e.lock();
         e.id.store(id, SeqCst);
         e.store(v);
-        e.unlock(ver);
         t.in_use.fetch_add(1, SeqCst);
-        idx
+        (idx, ver)
     }
 
     /// hotClose gives up entry idx if it belongs to id and returns its last
@@ -435,7 +473,7 @@ impl Core {
     /// returns the slot's new word1, or ok false if no entry is free, word1
     /// changed meanwhile, or the slot is another key's (claims A29).
     pub(crate) fn promote(&self, i: isize, w0: u64, old: u64, tg: u64, last: u64, now: u64) -> (u64, bool) {
-        let (w1, idx, id) = self.hot_entry_for(i, w0, old, tg, last, now);
+        let (w1, ver) = self.hot_entry_for(i, w0, old, tg, last, now);
         if w1 == 0 {
             return (0, false);
         }
@@ -447,49 +485,52 @@ impl Core {
         inc(&m.begun);
         let _done = Defer(|| inc(&m.done));
         if !cas(self.w(i + 1), old, BUSY) {
-            self.hot_close(idx, id); // never published
+            self.hot_end(w1, ver, true); // never published
             return (0, false);
         }
         if (ld(self.w(i)) >> 47) != (w0 >> 47) {
             st(self.w(i + 1), old);
-            self.hot_close(idx, id);
+            self.hot_end(w1, ver, true);
             return (0, false);
         }
         if crate::drip::REGROW_ON && self.unit_of(now) < self.unit_of(last) && !self.cut_word0(i, w0 >> 47) {
             // The entry counts the event at the last touch's unit, not its own:
             // the log is cut before the pointer is published (W15).
             st(self.w(i + 1), old);
-            self.hot_close(idx, id);
+            self.hot_end(w1, ver, true);
             return (0, false);
         }
         st(self.w(i + 1), w1);
+        self.hot_end(w1, ver, false);
         inc(&self.promoted);
         (w1, true)
     }
 
     /// promoteHeld is promote for a touch that holds slot i's word1 busy
-    /// (realign), which publishes w1 itself.
-    pub(crate) fn promote_held(&self, i: isize, w0: u64, old: u64, tg: u64, last: u64, now: u64) -> (u64, bool) {
-        let (w1, _, _) = self.hot_entry_for(i, w0, old, tg, last, now);
-        if w1 == 0 {
-            return (0, false);
+    /// (realign), which publishes w1 itself and then unlocks its entry
+    /// (hotEnd).
+    ///
+    /// Returns (w1, ver).
+    pub(crate) fn promote_held(&self, i: isize, w0: u64, old: u64, tg: u64, last: u64, now: u64) -> (u64, u64) {
+        let (w1, ver) = self.hot_entry_for(i, w0, old, tg, last, now);
+        if w1 != 0 {
+            inc(&self.promoted);
         }
-        inc(&self.promoted);
-        (w1, true)
+        (w1, ver)
     }
 
     /// hotEntryFor takes a free hot entry for the key in slot i (word0 w0,
     /// its register old, last touched at last) holding old's counts and one
-    /// event at now: word1 pointing to it (0 if none is free), its index and
-    /// identity.
-    pub(crate) fn hot_entry_for(&self, i: isize, w0: u64, old: u64, tg: u64, last: u64, now: u64) -> (u64, u64, u64) {
+    /// event at now: word1 pointing to it (0 if none is free), and its
+    /// version, locked (hotAlloc).
+    pub(crate) fn hot_entry_for(&self, i: isize, w0: u64, old: u64, tg: u64, last: u64, now: u64) -> (u64, u64) {
         if self.hot_n == 0 {
-            return (0, 0, 0);
+            return (0, 0);
         }
         if let Some(t) = self.hot.get() {
             if t.full.load(SeqCst) == self.unit_of(now) {
                 inc(&self.hot_refused); // every entry was in use a moment ago: don't search again this unit
-                return (0, 0, 0);
+                return (0, 0);
             }
         }
         let id = self.slot_id((i as u64) / WORDS_PER_LINE, w0, old);
@@ -509,11 +550,12 @@ impl Core {
             v.on = 0; // an event from an earlier unit, counted at v.e
         }
         v.c[0] += 1;
-        let idx = self.hot_alloc(id, &mut v, now);
+        let (idx, ver) = self.hot_alloc(id, &mut v, now);
         if idx == 0 {
-            return (0, 0, 0);
+            return (0, 0);
         }
-        ((tg << TAG_SHIFT) | (idx << HOT_IDX_SHIFT), idx, id)
+        hooks::HOT_TAKEN.run(i);
+        ((tg << TAG_SHIFT) | (idx << HOT_IDX_SHIFT), ver)
     }
 
     /// viewOf returns the register state that word1 holds or points to, for
@@ -552,34 +594,120 @@ impl Core {
         !ok
     }
 
-    /// slotDrop gives up the hot entry, if any, of a slot's history that the
-    /// slot itself discards past the horizon (a touch's reset, the sweep, an
-    /// insert over the expired occupant): id is the history's identity, w1
-    /// the slot's word1 as taken. A slot is its key's only live reference to
-    /// the entry, so nothing else counts in it any more; left held, it stayed
-    /// in HotInUse until a reclaim, and a lagging touch's add that came after
-    /// landed in it, where nothing pointed, instead of failing and looking
-    /// again. The stash's and the wait room's expired ways don't close
-    /// theirs: such a way can share its entry with the key's live slot, once
-    /// the entry was reclaimed and given to the same key again.
+    /// hotDrop gives up the hot entry, if any, of a history that is discarded:
+    /// by its slot past the horizon (a touch's reset, the sweep, an insert over
+    /// the expired occupant), or by its way in the stash or the wait room. id
+    /// is the history's identity, w1 the word1 it had. Left held, the entry
+    /// stayed in HotInUse until a reclaim, and a lagging touch's add that came
+    /// after landed in it, where nothing pointed, instead of failing and
+    /// looking again. For a slot, the caller still counts a move of the key's
+    /// stripe, or holds the slot's word1: a first touch of the key waits for
+    /// the close. Closed after that, the entry could already be the key's again
+    /// (reclaimed, and the key promoted in another slot): the close took the
+    /// key's new history with it, all it had counted since its return. For a
+    /// way, the caller holds the set's lock: a reclaim, which clears the way
+    /// before it gives the entry out, waits.
     #[inline]
-    pub(crate) fn slot_drop(&self, id: u64, w1: u64) {
+    pub(crate) fn hot_drop(&self, id: u64, w1: u64) {
         if is_hot(w1) {
+            hooks::HOT_DROPPING.run(());
             self.hot_close(hot_idx(w1), id);
+        }
+    }
+
+    /// hotHold locks the entry w1 points to, whosever it is, across a swap of
+    /// the slot's words that takes w1 away, and returns its version (0: no
+    /// entry) and whether it is id's; hotEnd then closes the entry (gone: it
+    /// was id's, and the swap was made) or lets it be. The key's touches that
+    /// follow the swap can't have the entry again before it is closed, and an
+    /// entry that wasn't id's can't become so before the swap (hotAlloc waits).
+    pub(crate) fn hot_hold(&self, w1: u64, id: u64) -> (u64, bool) {
+        match self.hot.get() {
+            Some(t) if is_hot(w1) => {
+                let e = &t.e[hot_idx(w1) as usize];
+                let ver = e.lock();
+                (ver, e.id.load(SeqCst) == id)
+            }
+            _ => (0, false),
+        }
+    }
+
+    /// hotEnd ends hotHold's hold of w1's entry, or hotAlloc's.
+    pub(crate) fn hot_end(&self, w1: u64, ver: u64, gone: bool) {
+        let Some(t) = self.hot.get().filter(|_| ver != 0) else {
+            return;
+        };
+        let idx = hot_idx(w1);
+        let e = &t.e[idx as usize];
+        if gone {
+            e.id.store(0, SeqCst);
+        }
+        e.unlock(ver);
+        if gone {
+            t.put_free(idx);
+        }
+    }
+
+    /// hotForget clears the ways of the stash and the wait room that point to
+    /// entry idx, which was id's and has just been reclaimed: before the entry
+    /// is given out, and with neither it nor the table's lock held (a spill
+    /// closes entries under a set's lock). Left there, a way that a fast
+    /// caller's clock had expired was still live to a slow one's: once the
+    /// entry was the same key's again, in a slot, dropping the way closed it. A
+    /// way being placed in the table (word1 busy) can't be read: placeRoomKey
+    /// checks it when it puts word1 back.
+    pub(crate) fn hot_forget(&self, id: u64, idx: u64) {
+        for p in [self.stash.get(), self.room.get()].into_iter().flatten() {
+            let (base, mu) = p.set(id);
+            let _g = mu.lock();
+            for k in base..base + STASH_WAYS as usize {
+                let e = p.get(k);
+                if e.id == id && is_hot(e.w1) && hot_idx(e.w1) == idx {
+                    self.stash_write(p, k, StashEntry::default());
+                }
+            }
+        }
+    }
+
+    /// hotSettle clears the stash ways of a snapshot just read that point to
+    /// an entry that isn't theirs, or that the key's slot uses: a version
+    /// before hotForget could write them.
+    pub(crate) fn hot_settle(&self) {
+        let Some(p) = self.stash.get() else {
+            return;
+        };
+        for k in 0..p.e.len() {
+            let e = p.get(k);
+            if e.id == 0 || !is_hot(e.w1) {
+                continue;
+            }
+            let (fp, tg, pl) = ((e.id >> TAG_BITS) & ((1 << 16) - 1), e.id & ((1 << TAG_BITS) - 1), e.id >> 28);
+            let mut j = -1;
+            if pl < self.lines {
+                j = self.find(pl, fp << 1, tg);
+                if j < 0 {
+                    j = self.find(self.alt(pl, fp), (fp << 1) | 1, tg);
+                }
+            } else {
+                self.hot_drop(e.id, e.w1); // not a filter's snapshot: no key has the identity
+            }
+            if self.hot_gone(e.id, e.w1) || (j >= 0 && ld(self.w(j + 1)) == e.w1) {
+                self.stash_write(p, k, StashEntry::default());
+            }
         }
     }
 
     /// hotAdd counts one event at now into the entry word1 points to. slot,
     /// if not -1, is the slot (a word0 index; its word1 holds w1) the touch
-    /// found the key by: the entry may then be handed back to it as a
-    /// register (demote).
+    /// found the key by, under fpd in word0 (word0>>47): the entry may then be
+    /// handed back to it as a register (demote).
     #[inline]
-    pub(crate) fn hot_add(&self, w1: u64, id: u64, now: u64, slot: isize) -> bool {
+    pub(crate) fn hot_add(&self, w1: u64, id: u64, now: u64, slot: isize, fpd: u64) -> bool {
         if slot < 0 {
             crate::hooks::RESTORE_ADD.run(());
         }
         match self.hot.get() {
-            Some(t) => t.add(self, hot_idx(w1), id, 1, self.unit_of(now), now, slot, w1),
+            Some(t) => t.add(self, hot_idx(w1), id, 1, self.unit_of(now), now, slot, w1, fpd),
             None => false,
         }
     }

@@ -475,6 +475,8 @@ impl Core {
         if s.err.is_none() {
             if let Some(why) = f.snap_sane() {
                 s.fail(why);
+            } else {
+                f.hot_settle();
             }
         }
         if s.err.is_none() && f.own_clock {

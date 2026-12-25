@@ -10,6 +10,7 @@ use crate::cpu::mul_hi;
 use crate::cuckoo::{CLAIM_FULL, NO_STRIPE};
 use crate::filter::Core;
 use crate::hooks;
+use crate::hot::is_hot;
 use crate::slots::*;
 
 // Where a key's history was found.
@@ -211,6 +212,7 @@ impl Core {
                 if age(now, e.w0 & TS_MASK) > self.horizon {
                     if take {
                         // a fresh insert follows: the placer mustn't install this one too
+                        self.hot_drop(id, e.w1);
                         self.stash_write(p, k, StashEntry::default());
                     }
                     break;
@@ -279,7 +281,8 @@ impl Core {
             inc(&m.begun);
             let ok = self.install(i, w0, w1, (c0 & !DEFER_MARK) | (mine0 & DISP_BIT), c1);
             let g = mu.lock();
-            if ok {
+            if ok || self.hot_gone(id, c1) {
+                // or its hot entry was reclaimed meanwhile (hotForget can't read a busy word1)
                 self.stash_write(p, c, StashEntry::default());
             } else {
                 p.put_w1(c, c1);
@@ -357,7 +360,11 @@ impl Core {
         self.stash_put_as(id, w0, w1, now, false);
     }
 
-    /// stashPutAs is stashPut; wait marks the entry as waiting for a slot.
+    /// stashPutAs is stashPut; wait marks the entry as waiting for a slot. A
+    /// hot history whose entry was reclaimed since the caller read it isn't
+    /// kept: a way points only to its own key's entry (hot.rs). A history
+    /// dropped here for a newer one of its key, or past the horizon, gives its
+    /// entry up (hotDrop).
     pub(crate) fn stash_put_as(&self, id: u64, mut w0: u64, w1: u64, now: u64, wait: bool) {
         if self.stash_n == 0 {
             self.spill(id, w0, w1, now);
@@ -370,6 +377,11 @@ impl Core {
         let p = self.alloc_stash();
         let (base, mu) = p.set(id);
         let g = mu.lock();
+        if self.hot_gone(id, w1) {
+            // reclaimed since the caller read it: nothing of it is left to keep
+            drop(g);
+            return;
+        }
         let (mut way, mut least, mut full) = (usize::MAX, u64::MAX, true); // full: every way holds another live history
         for i in 0..STASH_WAYS as usize {
             let e = p.get(base + i);
@@ -380,6 +392,9 @@ impl Core {
                 if (e.w0 & TS_MASK) > (w0 & TS_MASK)
                     || ((e.w0 & TS_MASK) == (w0 & TS_MASK) && self.mass(e.id, e.w1, e.w0 & TS_MASK, now) >= self.mass(id, w1, w0 & TS_MASK, now))
                 {
+                    if w1 != e.w1 {
+                        self.hot_drop(id, w1);
+                    }
                     drop(g);
                     return;
                 }
@@ -412,6 +427,11 @@ impl Core {
         }
         if out.id != 0 {
             self.spill(out.id, out.w0 & !DEFER_MARK, out.w1, now);
+        } else {
+            let e = p.get(base + way);
+            if e.w1 != w1 {
+                self.hot_drop(e.id, e.w1);
+            }
         }
         self.stash_write(p, base + way, StashEntry { id, w0, w1 });
         if !wait {
@@ -439,16 +459,24 @@ impl Core {
     /// the table (word1 busy, placeRoomKey) is never taken, expired or not:
     /// the placer, which released the set's lock to install it, removes it or
     /// puts its word1 back afterwards, and would remove or overwrite the
-    /// newcomer instead (claims A24).
+    /// newcomer instead (claims A24). A hot history whose entry was reclaimed
+    /// meanwhile isn't kept: the caller's add to the entry then fails, and it
+    /// looks again.
     pub(crate) fn stash_wait(&self, id: u64, w0: u64, w1: u64, now: u64) -> bool {
         let Some(p) = self.wait_table() else {
             return false;
         };
         let (base, mu) = p.set(id);
         let _g = mu.lock();
+        if self.hot_gone(id, w1) {
+            return true;
+        }
         for k in base..base + STASH_WAYS as usize {
             let e = p.get(k);
             if (e.w1 >> TAG_SHIFT) != TAG_BUSY && (e.id == 0 || e.id == id || age(now, e.w0 & TS_MASK) > self.horizon) {
+                if e.w1 != w1 {
+                    self.hot_drop(e.id, e.w1);
+                }
                 self.stash_write(p, k, StashEntry { id, w0: (w0 & !DISP_BIT) | DEFER_MARK, w1 });
                 return true;
             }
@@ -489,7 +517,9 @@ impl Core {
         self.table_get(self.stash.get(), id, now, take)
     }
 
-    /// tableGet is stashGet in table p (None: not allocated, so empty).
+    /// tableGet is stashGet in table p (None: not allocated, so empty). A hot
+    /// history that take finds expired goes: the key comes back afresh, and a
+    /// touch still adding to the old entry must look again (hotDrop).
     pub(crate) fn table_get(&self, p: Option<&StashTable>, id: u64, now: u64, take: bool) -> (u64, u64, bool) {
         let Some(p) = p else {
             return (0, 0, false);
@@ -502,6 +532,10 @@ impl Core {
                 continue;
             }
             if age(now, e.w0 & TS_MASK) > self.horizon {
+                if take && is_hot(e.w1) {
+                    self.hot_drop(id, e.w1);
+                    self.stash_write(p, k, StashEntry::default());
+                }
                 return (0, 0, false);
             }
             if take {

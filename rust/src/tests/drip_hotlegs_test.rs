@@ -50,13 +50,14 @@ struct HotLeg {
 ///     call path; L's promotion runs from testHookInstalling;
 ///   - ConstantTime, K's lines full: K's history waits in the stash with the
 ///     touch's push; L's promotion runs from testHookRestoreAdd, after the
-///     wait and before hotAdd; the look again recalls the waiting history,
-///     finds its entry gone and starts K afresh (claims A25);
+///     wait and before hotAdd, and clears the waiting history with its entry
+///     (hotForget, claims A53); the look again starts K afresh;
 ///   - Background, K's lines full, the placer running: K waits in the wait
 ///     room; from testHookRestoreAdd the test waits for the placer to place
 ///     K, then runs L's promotion; the look again finds K in the table;
 ///   - Background, K's lines full, no placer: as above with nothing placing
-///     K; the look again takes K out of the wait room and starts it afresh.
+///     K; the reclaim clears K's way of the wait room, and the look again
+///     starts it afresh.
 ///
 /// Each reclaim leg has a control with no reclaim. K's log after the touch
 /// is classed against W4e's history with the touch's one push ("once"), with
@@ -309,9 +310,9 @@ fn drip_hot_leg(t: &T, leg: &HotLeg) {
     } else if leg.placer && leg.fill == "lines" && !was_placed {
         fatalf!(t, "{}: the placer did not place K", leg.name);
     } else if !leg.reclaim.is_empty() && ((leg.mode == "ct" && leg.fill == "lines") || (leg.mode == "bg" && leg.fill == "lines" && !leg.placer)) {
-        // the look again recalls the waiting history (from the room: testHookTaken)
-        if leg.mode == "bg" && taken.load(SeqCst) == 0 {
-            fatalf!(t, "{}: K's look again did not take K out of the wait room", leg.name);
+        // the reclaim cleared the waiting way (hotForget, claims A53), so the look again finds no history (from the room: testHookTaken)
+        if leg.mode == "bg" && taken.load(SeqCst) != 0 {
+            fatalf!(t, "{}: K's look again took K's history out of the wait room, its entry reclaimed", leg.name);
         }
     } else if !leg.reclaim.is_empty() && !retried {
         fatalf!(t, "{}: K's touch did not look again through bump's hot add on its slot", leg.name);

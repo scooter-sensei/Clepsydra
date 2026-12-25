@@ -254,7 +254,7 @@ func TestSnapshotV2(t *testing.T) {
 	if _, err := g.ReadFrom(bytes.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}
-	const v2Hash, v2N = 0x164ff3f1b71acfa5, 30000 // 0df8d1d's v2Answers of snapHalf()
+	const v2Hash, v2N = uint64(0x164ff3f1b71acfa5), 30000 // 0df8d1d's v2Answers of snapHalf()
 	if h, n := v2Answers(g); h != v2Hash || n != v2N {
 		t.Errorf("restored from version 2: answers %d, hash %#x; version 2's own: %d, %#x", n, h, v2N, v2Hash)
 	}

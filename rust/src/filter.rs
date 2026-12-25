@@ -265,8 +265,6 @@ pub struct Core {
     pub(crate) cursor: Pad<AtomicU64>, // ContinuousDecay progress, in lines
     pub(crate) coarse: Pad<AtomicU64>, // cached tick for CoarseClock
     pub(crate) stop: AtomicBool,
-    pub(crate) evictions: AtomicU64,
-    pub(crate) relocations: AtomicU64,
     pub(crate) pressure: Pad<AtomicU32>,                        // EWMA of relocation-search failure, 0..pressureOne
     pub(crate) claim_mu: [PaddedMutex; 1 << CLAIM_STRIPE_BITS], // serializes first touches per key
     // moves counts, per stripe of word1 tags (moveOf), moves of a key's entry
@@ -285,9 +283,6 @@ pub struct Core {
     // it, misses skip the stash.
     pub(crate) stash_until: Pad<AtomicU64>,
     pub(crate) lost_at: AtomicU64, // tick of the latest dropped history, 0 if none
-    pub(crate) lost: AtomicU64,
-    pub(crate) restored: AtomicU64,
-    pub(crate) folded: AtomicU64,
     pub(crate) stash_mu: Arc<[PaddedMutex; STASH_STRIPES]>,
     pub(crate) sk: OnceLock<Sketch>,    // count-min overflow (cms), unset until the first spill
     pub(crate) gh: OnceLock<Ghost>,     // ghost overflow, unset until the first spill
@@ -425,8 +420,6 @@ impl Core {
             cursor: Pad::default(),
             coarse: Pad::default(),
             stop: AtomicBool::new(false),
-            evictions: AtomicU64::new(0),
-            relocations: AtomicU64::new(0),
             pressure: Pad::default(),
             claim_mu: std::array::from_fn(|_| PaddedMutex::new()),
             moves: std::array::from_fn(|_| MoveCount::default()),
@@ -436,9 +429,6 @@ impl Core {
             stash_n,
             stash_until: Pad::default(),
             lost_at: AtomicU64::new(0),
-            lost: AtomicU64::new(0),
-            restored: AtomicU64::new(0),
-            folded: AtomicU64::new(0),
             stash_mu: Arc::new(std::array::from_fn(|_| PaddedMutex::new())),
             sk: OnceLock::new(),
             gh: OnceLock::new(),
@@ -644,5 +634,57 @@ impl Core {
             n += 8 * self.line_bits.get().map_or(0, |b| b.len()); // the full-line bits, once made
         }
         n as i64
+    }
+}
+
+impl Core {
+    /// Evictions, relocations, restored, lost and folded, each summed over its
+    /// places (PaddedMutex, MoveCount).
+    pub(crate) fn evictions_sum(&self) -> u64 {
+        self.moves.iter().map(|m| m.evictions.load(SeqCst)).sum()
+    }
+
+    pub(crate) fn relocations_sum(&self) -> u64 {
+        self.moves.iter().map(|m| m.relocations.load(SeqCst)).sum()
+    }
+
+    pub(crate) fn restored_sum(&self) -> u64 {
+        self.claim_mu.iter().map(|m| m.restored.load(SeqCst)).sum()
+    }
+
+    fn spill_sum(&self, get: impl Fn(&SpillCounts) -> u64) -> u64 {
+        let stripes: u64 = self.stash_mu.iter().zip(self.room_mu.iter()).map(|(a, b)| get(&a.spill) + get(&b.spill)).sum();
+        stripes + self.moves.iter().map(|m| get(&m.spill)).sum::<u64>()
+    }
+
+    pub(crate) fn lost_sum(&self) -> u64 {
+        self.spill_sum(|c| c.lost.load(SeqCst))
+    }
+
+    pub(crate) fn folded_sum(&self) -> u64 {
+        self.spill_sum(|c| c.folded.load(SeqCst))
+    }
+
+    /// setCounts puts restored counts (read_from) in the first of each count's
+    /// places and clears the others.
+    pub(crate) fn set_counts(&self, evictions: u64, relocations: u64, lost: u64, restored: u64, folded: u64) {
+        for m in &self.moves {
+            m.evictions.store(0, SeqCst);
+            m.relocations.store(0, SeqCst);
+            m.spill.folded.store(0, SeqCst);
+            m.spill.lost.store(0, SeqCst);
+        }
+        for m in &self.claim_mu {
+            m.restored.store(0, SeqCst);
+        }
+        for m in self.stash_mu.iter().chain(self.room_mu.iter()) {
+            m.spill.folded.store(0, SeqCst);
+            m.spill.lost.store(0, SeqCst);
+        }
+        self.moves[0].evictions.store(evictions, SeqCst);
+        self.moves[0].relocations.store(relocations, SeqCst);
+        self.moves[0].spill.lost.store(lost, SeqCst);
+        self.moves[0].spill.folded.store(folded, SeqCst);
+        self.claim_mu[0].restored.store(restored, SeqCst);
     }
 }

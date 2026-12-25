@@ -276,7 +276,7 @@ impl Core {
     /// past the horizon (as a restore treats it: hotGone), or its history was
     /// already spilled or is back in a slot, so nothing of it is left here,
     /// with the overflow table or without.
-    pub(crate) fn spill(&self, id: u64, w0: u64, w1: u64, now: u64) {
+    pub(crate) fn spill(&self, id: u64, w0: u64, w1: u64, now: u64, sc: &SpillCounts) {
         let last = w0 & TS_MASK;
         if age(now, last) > self.horizon {
             self.hot_drop(id, w1);
@@ -297,7 +297,7 @@ impl Core {
             return; // no events in the horizon yet: the touch that moved word0 counts afresh
         }
         if self.sk_w == 0 {
-            self.dropped(now.max(last)); // its events may be in a window until a horizon after its newest one
+            self.dropped(now.max(last), sc); // its events may be in a window until a horizon after its newest one
             return;
         }
         if self.spill_min > 1 && m < self.spill_min {
@@ -306,12 +306,12 @@ impl Core {
         }
         let sat = ((w0 & SAT_BIT) != 0 && hot(w1)) || (v.hot && v.sat != SAT_NONE);
         if !self.cms {
-            inc(&self.folded);
+            inc(&sc.folded);
             self.ghost_table().add(id, m, last, sat, now);
             return;
         }
         let sk = self.overflow();
-        inc(&self.folded);
+        inc(&sc.folded);
         let e = v.e;
         let mut top = ((e + 1) as u64).wrapping_mul(self.unit);
         for j in 0..N_BUCKETS {

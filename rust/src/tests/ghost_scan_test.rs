@@ -172,10 +172,6 @@ fn TestScanMatchesLoop() {
             until = now.wrapping_sub(1 + rng.uint64_n(HORIZON));
         }
         let has_floor = rng.int_n(4) > 0;
-        let mut floored = 0u64; // floors counted, as this tree counts them
-        if has_floor {
-            floored = 1 + rng.uint64_n(5);
-        }
         let window = 1 + rng.uint64_n(HORIZON);
         for j in 0..nw {
             st(&lp.words[j], ld(&scan.words[j]));
@@ -183,7 +179,7 @@ fn TestScanMatchesLoop() {
         for g in [&scan, &lp] {
             st(&g.epoch, ep);
             st(&g.until, until);
-            st(&g.floored, floored);
+            g.has_floor.store(has_floor, SeqCst);
         }
         let (rs, oks) = scan.estimate(id, window, now);
         let (rl, okl) = lp.estimate(id, window, now);

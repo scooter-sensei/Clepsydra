@@ -187,14 +187,14 @@ impl Core {
         s.end();
         for x in [
             self.cursor.load(SeqCst),
-            self.evictions.load(SeqCst),
-            self.relocations.load(SeqCst),
+            self.evictions_sum(),
+            self.relocations_sum(),
             u64::from(self.pressure.load(SeqCst)),
             self.stash_until.load(SeqCst),
             self.lost_at.load(SeqCst),
-            self.lost.load(SeqCst),
-            self.restored.load(SeqCst),
-            self.folded.load(SeqCst),
+            self.lost_sum(),
+            self.restored_sum(),
+            self.folded_sum(),
             self.shed.load(SeqCst),
             self.waited.load(SeqCst),
             self.promoted.load(SeqCst),
@@ -221,7 +221,7 @@ impl Core {
         s.end();
         if let Some(t) = self.hot.get() {
             s.u(1);
-            for e in &t.e {
+            for e in t.e.iter() {
                 s.u(e.ver.load(SeqCst));
                 s.u(e.id.load(SeqCst));
                 s.u(e.epoch.load(SeqCst) as u64);
@@ -362,14 +362,12 @@ impl Core {
         }
         s.end();
         f.cursor.store(s.u(), SeqCst);
-        f.evictions.store(s.u(), SeqCst);
-        f.relocations.store(s.u(), SeqCst);
+        let (evictions, relocations) = (s.u(), s.u());
         f.pressure.store(s.u() as u32, SeqCst);
         f.stash_until.store(s.u(), SeqCst);
         f.lost_at.store(s.u(), SeqCst);
-        f.lost.store(s.u(), SeqCst);
-        f.restored.store(s.u(), SeqCst);
-        f.folded.store(s.u(), SeqCst);
+        let (lost, restored, folded) = (s.u(), s.u(), s.u());
+        f.set_counts(evictions, relocations, lost, restored, folded);
         f.shed.store(s.u(), SeqCst);
         f.waited.store(s.u(), SeqCst);
         f.promoted.store(s.u(), SeqCst);
@@ -400,7 +398,7 @@ impl Core {
                 return;
             }
             let t = f.hot_table();
-            for e in &t.e {
+            for e in t.e.iter() {
                 e.ver.store(s.u(), SeqCst);
                 e.id.store(s.u(), SeqCst);
                 e.epoch.store(s.u() as i64, SeqCst);
@@ -440,6 +438,7 @@ impl Core {
             g.until.store(s.u(), SeqCst);
             g.sat.store(s.u() == 1, SeqCst);
             g.floored.store(s.u(), SeqCst);
+            g.has_floor.store(g.floored.load(SeqCst) > 0, SeqCst);
         }
         s.end();
         if v >= 3 && s.u() == 1 {
@@ -539,7 +538,7 @@ impl Core {
             if g.next == 0 || g.next > hn {
                 return Some("the next hot entry out of range");
             }
-            for e in &t.e {
+            for e in t.e.iter() {
                 if (e.ver.load(SeqCst) & 1) != 0 {
                     return Some("a hot entry held");
                 }
@@ -566,7 +565,7 @@ impl Core {
             p.at.store(0, SeqCst);
         }
         if let Some(t) = self.hot.get() {
-            for e in &t.e {
+            for e in t.e.iter() {
                 e.ver.store(0, SeqCst);
                 e.id.store(0, SeqCst);
                 e.epoch.store(0, SeqCst);

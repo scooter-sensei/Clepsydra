@@ -1,7 +1,6 @@
 //! resize.go: Resizable.
 
 use std::fmt;
-use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use crate::cuckoo::CLAIM_FULL;
@@ -164,9 +163,9 @@ impl Resizable {
     #[must_use]
     pub fn evictions(&self) -> u64 {
         let z = self.guard();
-        let mut n = z.cur.evictions.load(SeqCst);
+        let mut n = z.cur.evictions_sum();
         if let Some(old) = &z.old {
-            n += old.evictions.load(SeqCst);
+            n += old.evictions_sum();
         }
         n
     }
@@ -202,7 +201,7 @@ impl Resizing {
         {
             let _mu = f.claim_mu[(h >> (64 - CLAIM_STRIPE_BITS)) as usize].lock();
             for _ in 0..8 {
-                if f.claim(h, fp, w1, now, w0 & (TS_MASK | DRIP_WORD), w0 & SAT_BIT, CLAIM_FULL) >= 0 {
+                if f.claim(h, fp, w1, now, w0 & (TS_MASK | DRIP_WORD), w0 & SAT_BIT, CLAIM_FULL, None) >= 0 {
                     // the drip log with it (W4b)
                     ok = true;
                     break;

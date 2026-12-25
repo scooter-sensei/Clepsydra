@@ -1,5 +1,6 @@
 //! hot_test.go, hotdrop_test.go, hotspill_test.go.
 
+use super::helpers::spill_at;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64};
 use std::sync::{Arc, Mutex};
@@ -692,12 +693,12 @@ fn TestSpillOfForeignHotEntryIsNotLost() {
     if !is_hot(foreign) {
         fatalf!(t, "not a hot pointer");
     }
-    f.spill(id, w0, foreign, NOW);
+    spill_at(&f, id, w0, foreign, NOW);
     if f.lost() != 0 || f.lost_recently(NOW) {
         fatalf!(t, "a drop whose hot entry is another's: Lost {}, lost recently {}; want 0, false", f.lost(), f.lost_recently(NOW));
     }
     let (own, _) = f.next_reg(0, tg, NOW, NOW, true);
-    f.spill(id, w0, own, NOW);
+    spill_at(&f, id, w0, own, NOW);
     if f.lost() != 1 || !f.lost_recently(NOW) {
         fatalf!(t, "a drop of a history with one event: Lost {}, lost recently {}; want 1, true", f.lost(), f.lost_recently(NOW));
     }
@@ -1023,7 +1024,7 @@ fn TestReclaimedEntryIsNotStashed() {
         }
     });
     let (vw0, vw1) = (ld(f.w(i)), ld(f.w(i + 1)));
-    let got = f.evict(P, (fingerprint(n) << 48) | T0, (tag(n) << TAG_SHIFT) | 1, T0, n >> (64 - CLAIM_STRIPE_BITS), None, i, vw0, vw1);
+    let got = f.evict(P, (fingerprint(n) << 48) | T0, (tag(n) << TAG_SHIFT) | 1, T0, n >> (64 - CLAIM_STRIPE_BITS), None, i, vw0, vw1, None);
     drop(hook);
     if got != i || !fired.load(SeqCst) {
         fatalf!(t, "N did not evict K");

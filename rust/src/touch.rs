@@ -265,7 +265,7 @@ impl Core {
                 i = li;
                 let (s0, s1, src) = self.recall(h, fp, tg, now, true);
                 if i < 0 {
-                    let mut r = self.miss(h, fp, tg, window, now, want_count, s0, s1, src, pushed);
+                    let mut r = self.miss(h, fp, tg, window, now, want_count, s0, s1, src, pushed, None);
                     if r.count < 0 {
                         pushed = pushed || r.count == MISS_PLACED; // the history went in with this touch's push (W4e)
                         continue;
@@ -311,8 +311,9 @@ impl Core {
                         drop(mu);
                         continue;
                     }
-                    let mut r = self.miss(h, fp, tg, window, now, want_count, s0, s1, src, pushed);
-                    drop(mu);
+                    let mut own = Some(mu);
+                    let mut r = self.miss(h, fp, tg, window, now, want_count, s0, s1, src, pushed, Some(&mut own));
+                    drop(own); // unless an eviction released it once h was in (M5)
                     if r.count < 0 {
                         pushed = pushed || r.count == MISS_PLACED; // the history went in with this touch's push (W4e)
                         continue;

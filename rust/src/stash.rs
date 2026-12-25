@@ -30,7 +30,7 @@ pub(crate) const BG_LINGER: i32 = 20;
 // compares, so the stash adds no false positives beyond the table's own).
 // Evictions are rare and slow already, so it uses plain striped locks.
 
-pub(crate) const STASH_STRIPES: usize = 64;
+pub(crate) const STASH_STRIPES: usize = 1024;
 pub(crate) const STASH_WAYS: u64 = 4;
 
 /// deferMark, the displaced bit of a stash entry's word0 (otherwise clear),
@@ -57,13 +57,15 @@ pub(crate) struct StashCell {
 }
 
 const _: () = assert!(size_of::<StashCell>() == 24);
+// SAFETY: three AtomicU64; all zero is the empty entry.
+unsafe impl Zeroable for StashCell {}
 
 /// stashTable: sets of stashWays entries, and a bit per set that holds a key
 /// waiting for a slot, set and cleared under the set's lock. The eviction
 /// stash is one (its waiting keys are ConstantTime's); the wait room is
 /// another (Background's, outside ConstantTime).
 pub(crate) struct StashTable {
-    pub(crate) e: Box<[StashCell]>,
+    pub(crate) e: Table<StashCell>,
     pub(crate) wait: Box<[AtomicU64]>,
     pub(crate) n: u64,                                // sets
     pub(crate) mu: Arc<[PaddedMutex; STASH_STRIPES]>, // the filter's, which exist before the table
@@ -72,9 +74,8 @@ pub(crate) struct StashTable {
 
 impl StashTable {
     pub(crate) fn new(sets: u64, mu: &Arc<[PaddedMutex; STASH_STRIPES]>) -> StashTable {
-        // Written as it is made: its pages are faulted now (prefault).
         StashTable {
-            e: (0..sets * STASH_WAYS).map(|_| StashCell::default()).collect(),
+            e: Table::new((sets * STASH_WAYS) as usize),
             wait: (0..sets.div_ceil(64)).map(|_| AtomicU64::new(0)).collect(),
             n: sets,
             mu: mu.clone(),
@@ -291,7 +292,7 @@ impl Core {
             inc(&m.done);
             ok
         };
-        self.claim_at([pl, self.alt(pl, fp)], [e.w0 & !DEFER_MARK, e.w0 | DISP_BIT], e.w1, e.w0 & TS_MASK, NO_STRIPE, CLAIM_FULL, Some(&put));
+        self.claim_at([pl, self.alt(pl, fp)], [e.w0 & !DEFER_MARK, e.w0 | DISP_BIT], e.w1, e.w0 & TS_MASK, NO_STRIPE, CLAIM_FULL, Some(&put), None);
     }
 
     /// bgKick (Background) starts the placer thread unless it is running.
@@ -367,7 +368,8 @@ impl Core {
     /// entry up (hotDrop).
     pub(crate) fn stash_put_as(&self, id: u64, mut w0: u64, w1: u64, now: u64, wait: bool) {
         if self.stash_n == 0 {
-            self.spill(id, w0, w1, now);
+            // no stash lock: counted on the key's move count, which its evictor wrote
+            self.spill(id, w0, w1, now, &self.move_of(id & ((1 << TAG_BITS) - 1)).spill);
             return;
         }
         w0 &= !DISP_BIT;
@@ -375,6 +377,7 @@ impl Core {
             w0 |= DEFER_MARK;
         }
         let p = self.alloc_stash();
+        hooks::STASH_ARRIVE.run((std::ptr::from_ref(self) as usize, id));
         let (base, mu) = p.set(id);
         let g = mu.lock();
         if self.hot_gone(id, w1) {
@@ -413,7 +416,7 @@ impl Core {
         let mut out = StashEntry::default(); // the history that leaves the stash, if any
         if full {
             if least > self.mass(id, w1, w0 & TS_MASK, now) {
-                self.spill(id, w0, w1, now);
+                self.spill(id, w0, w1, now, &mu.spill);
                 drop(g);
                 return;
             }
@@ -426,7 +429,7 @@ impl Core {
             out = p.get(base + way);
         }
         if out.id != 0 {
-            self.spill(out.id, out.w0 & !DEFER_MARK, out.w1, now);
+            self.spill(out.id, out.w0 & !DEFER_MARK, out.w1, now, &mu.spill);
         } else {
             let e = p.get(base + way);
             if e.w1 != w1 {
@@ -436,7 +439,12 @@ impl Core {
         self.stash_write(p, base + way, StashEntry { id, w0, w1 });
         if !wait {
             // a waiting key moves no gate: see stashWait
-            self.raise_stash_until((w0 & TS_MASK) + self.horizon);
+            // To the next multiple of an eighth of a horizon past the entry's:
+            // one CAS a slice of the clock rather than one a put, and the gate
+            // open at most that much longer (a stash read of nothing live
+            // answers as before).
+            let q = self.horizon / 8 + 1;
+            self.raise_stash_until(((w0 & TS_MASK) + self.horizon) / q * q + q);
         }
         drop(g);
     }
@@ -466,6 +474,7 @@ impl Core {
         let Some(p) = self.wait_table() else {
             return false;
         };
+        hooks::STASH_ARRIVE.run((std::ptr::from_ref(self) as usize, id));
         let (base, mu) = p.set(id);
         let _g = mu.lock();
         if self.hot_gone(id, w1) {
@@ -525,6 +534,12 @@ impl Core {
             return (0, 0, false);
         };
         let (base, mu) = p.set(id);
+        // Outside ConstantTime a set with no live entry of id (nearly every
+        // first touch's under a flood) answers without its lock (stash_live);
+        // ConstantTime reads under it, its loads the same whatever the key.
+        if !self.ct && !self.stash_live(p, base, id, now, take) {
+            return (0, 0, false);
+        }
         let _g = mu.lock();
         for k in base..base + STASH_WAYS as usize {
             let e = p.get(k);
@@ -546,9 +561,28 @@ impl Core {
         (0, 0, false)
     }
 
-    /// dropped records that a live key's history was lost at now.
-    pub(crate) fn dropped(&self, now: u64) {
-        inc(&self.lost);
+    /// stashLive: the set at base may hold a live entry of id at now, by a
+    /// pass over its ways without its lock (a load of each way's identity, and
+    /// of its last touch where the identity is id's). A false answer held at
+    /// some moment of the pass, so table_get answers absent on it without the
+    /// lock: no writer moves an entry between ways, a spill sends a history to
+    /// the overflow table before its way is overwritten, and outside
+    /// ConstantTime an entry of id arrives only under id's claim stripe, which
+    /// every recall holds (go/verify/tla/StashScan.tla,
+    /// TestStashArrivalsHoldStripe). A true answer is checked again under the
+    /// lock. With take, an expired hot history of id answers true as well: the
+    /// lock's pass gives up its entry, which answering here would leave held,
+    /// for a lagging touch to add to where nothing points.
+    pub(crate) fn stash_live(&self, p: &StashTable, base: usize, id: u64, now: u64, take: bool) -> bool {
+        p.e[base..base + STASH_WAYS as usize]
+            .iter()
+            .any(|c| ld(&c.id) == id && (age(now, ld(&c.w0) & TS_MASK) <= self.horizon || take && is_hot(ld(&c.w1))))
+    }
+
+    /// dropped records that a live key's history was lost at now, counted in
+    /// sc.
+    pub(crate) fn dropped(&self, now: u64, sc: &SpillCounts) {
+        inc(&sc.lost);
         loop {
             let la = self.lost_at.load(SeqCst);
             if la >= now || cas(&self.lost_at, la, now) {

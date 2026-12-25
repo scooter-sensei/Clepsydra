@@ -81,6 +81,8 @@ pub(crate) struct HotEntry {
 }
 
 const _: () = assert!(size_of::<HotEntry>() == 64);
+// SAFETY: atomics only, 64 bytes aligned to 64; all zero is Default's value.
+unsafe impl Zeroable for HotEntry {}
 
 /// isHot reports whether word1 points at a hot entry instead of holding a
 /// register.
@@ -103,7 +105,7 @@ pub(crate) struct HotFree {
 }
 
 pub(crate) struct HotTable {
-    pub(crate) e: Box<[HotEntry]>, // index 0 unused
+    pub(crate) e: Table<HotEntry>, // index 0 unused
     pub(crate) mu: Mutex<HotFree>,
     pub(crate) full: AtomicI64, // unit in which an allocation last found no entry
     pub(crate) in_use: AtomicI64,
@@ -178,15 +180,13 @@ impl HotEntry {
 impl HotTable {
     /// A table of n entries (index 0 unused), none handed out.
     pub(crate) fn new(n: u64) -> HotTable {
-        let t = HotTable {
-            e: (0..n + 1).map(|_| HotEntry::default()).collect(),
+        HotTable {
+            e: Table::new((n + 1) as usize),
             mu: Mutex::new(HotFree { free: Vec::new(), next: 1, hand: 0 }),
             full: AtomicI64::new(SAT_NONE),
             in_use: AtomicI64::new(0),
             demoted: AtomicU64::new(0),
-        };
-        // Written as it is made: its pages are faulted now (prefault).
-        t
+        }
     }
 
     #[inline]
@@ -555,10 +555,14 @@ impl Core {
     /// that way is gone, though its last touch is within a horizon of a
     /// lagging caller's clock. Restored as is, the touch restoring it went
     /// nowhere, and the slot pointed at another key's entry (claims A25).
+    #[inline]
     pub(crate) fn hot_gone(&self, id: u64, w1: u64) -> bool {
-        if !is_hot(w1) {
-            return false;
-        }
+        is_hot(w1) && self.hot_entry_gone(id, w1)
+    }
+
+    /// hotEntryGone is hot_gone for a word1 that points to a hot entry.
+    #[inline(never)]
+    fn hot_entry_gone(&self, id: u64, w1: u64) -> bool {
         let (_, ok) = self.view_of(id, w1, 0);
         !ok
     }

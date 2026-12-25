@@ -668,3 +668,9 @@ pub(crate) fn churn(load: f64, seed: u64, capacity: i64, h_ticks: u64, hash: imp
         }
     }
 }
+
+/// spill as a caller that holds no stash lock calls it: the counts go to the
+/// move count of the key's stripe.
+pub(crate) fn spill_at(f: &Filter, id: u64, w0: u64, w1: u64, now: u64) {
+    f.spill(id, w0, w1, now, &f.move_of(id & ((1 << crate::slots::TAG_BITS) - 1)).spill);
+}

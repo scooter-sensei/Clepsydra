@@ -66,12 +66,24 @@ pub(crate) struct Ghost {
     pub(crate) sub: i64,     // floors per bucket, picked by fingerprint: 1..3
     pub(crate) slice_len: u64,
     pub(crate) horizon: u64,
-    pub(crate) scan: bool, // read with cpu::gh_scan (set by ghost_table: x86-64, not ConstantTime, not a race build)
-    pub(crate) mu: Mutex<()>,
-    pub(crate) epoch: AtomicU64,   // newest slice + 1 seen by an add (0: none)
-    pub(crate) until: AtomicU64,   // tick before which an entry may be live
-    pub(crate) sat: AtomicBool,    // some entry saturated (count is a floor)
-    pub(crate) floored: AtomicU64, // histories that left to a bucket's floor
+    pub(crate) scan: bool,       // read with cpu::gh_scan (set by ghost_table: x86-64, not ConstantTime, not a race build)
+    pub(crate) epoch: AtomicU64, // newest slice + 1 seen by an add (0: none)
+    pub(crate) until: AtomicU64, // tick before which an entry may be live
+    // Every read loads the fields above; the ones below are written by adds,
+    // so they keep off the readers' line.
+    pub(crate) mu: Pad<Mutex<()>>,
+    pub(crate) sat: AtomicBool,         // some entry saturated (count is a floor); stored once
+    pub(crate) has_floor: AtomicBool,   // some history left to a floor; set before its floor is written, read by estimate
+    pub(crate) floored: Pad<AtomicU64>, // histories that left to a bucket's floor
+}
+
+/// slView is one call's decode of the four 2-bit slice codes against its
+/// epoch: each code's slice (real) and whether its events can be within the
+/// window (live).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SlView {
+    pub(crate) real: [u64; 4],
+    pub(crate) live: [bool; 4],
 }
 
 #[inline(always)]
@@ -103,11 +115,12 @@ impl Ghost {
             slice_len: (horizon + 1) / 2,
             horizon,
             scan: false,
-            mu: Mutex::new(()),
+            mu: Pad(Mutex::new(())),
             epoch: AtomicU64::new(0),
             until: AtomicU64::new(0),
             sat: AtomicBool::new(false),
-            floored: AtomicU64::new(0),
+            has_floor: AtomicBool::new(false),
+            floored: Pad(AtomicU64::new(0)),
         }
     }
 
@@ -146,9 +159,9 @@ impl Ghost {
     /// the loop reads the buckets again. If none can, only the floors are
     /// decoded, as the loop decodes them, so the answer is the loop's for the
     /// same words: with no floor, none; else the floors' Upper, re-checked
-    /// against the epoch first and counted only if floored, loaded after
-    /// them, is above 0 (as the loop's has_floor: raise_floor counts a floor
-    /// before it writes it).
+    /// against the epoch first and counted only if has_floor, loaded after
+    /// them, is set (as the loop's: raise_floor sets it before it writes a
+    /// floor).
     pub(crate) fn scan_estimate(&self, bases: [usize; 2], nb: usize, fp: u64, window: u64, now: u64) -> (Result, bool) {
         loop {
             let ep = self.epoch.load(SeqCst);
@@ -172,7 +185,7 @@ impl Ghost {
             if self.epoch.load(SeqCst) != ep {
                 continue;
             }
-            if self.floored.load(SeqCst) == 0 {
+            if !self.has_floor.load(SeqCst) {
                 return (Result::default(), false);
             }
             let mut r = Result::default();
@@ -215,7 +228,28 @@ impl Ghost {
     /// that covers fingerprint fp.
     #[inline(always)]
     pub(crate) fn floor_shift(&self, fp: u64) -> u32 {
-        (fp % self.sub as u64) as u32 * GH_SUB_BITS
+        // A match on the floor count, so each remainder is by a constant (a
+        // multiply) rather than a division.
+        match self.sub {
+            3 => (fp % 3) as u32 * GH_SUB_BITS,
+            2 => (fp & 1) as u32 * GH_SUB_BITS,
+            _ => 0,
+        }
+    }
+
+    /// view decodes the four slice codes against epoch ep for window and now:
+    /// an entry e decodes as real[e&3] and live[e&3], as real(e, ep) and live
+    /// do.
+    #[inline]
+    pub(crate) fn view(&self, ep: u64, window: u64, now: u64) -> SlView {
+        let mut v = SlView::default();
+        let cur = ep.wrapping_sub(1);
+        for c in 0..4u64 {
+            let r = cur.wrapping_sub(cur.wrapping_sub(c) & 3);
+            v.real[c as usize] = r;
+            v.live[c as usize] = self.live(r, window, now);
+        }
+        v
     }
 
     /// floorOf is the live floor covering fp in the bucket at base, at epoch
@@ -229,7 +263,7 @@ impl Ghost {
     }
 
     /// add records a dropped history: n events, the newest at tick last.
-    pub(crate) fn add(&self, id: u64, mut n: u64, last: u64, mut sat: bool, now: u64) {
+    pub(crate) fn add(&self, id: u64, mut n: u64, last: u64, sat: bool, now: u64) {
         if n == 0 || age(now, last) > self.horizon {
             return;
         }
@@ -243,8 +277,10 @@ impl Ghost {
             self.advance(ns);
         }
         if sat || n >= GH_CNT_MAX {
-            (n, sat) = (GH_CNT_MAX, true);
-            self.sat.store(sat, SeqCst);
+            n = GH_CNT_MAX;
+            if !self.sat.load(SeqCst) {
+                self.sat.store(true, SeqCst);
+            }
         }
         let u = sl * self.slice_len + self.slice_len - 1 + self.horizon;
         if self.until.load(SeqCst) < u {
@@ -267,6 +303,7 @@ impl Ghost {
                 // older than the live slices (a caller far behind the others)
                 return;
             }
+            let v = self.view(ep, self.horizon, now);
             hooks::GHOST_ADDING.run(());
             // One pass over both buckets: a matching entry to merge into,
             // else the less loaded bucket's free or dead entry, else the
@@ -295,7 +332,7 @@ impl Ghost {
                     }
                     while sh < GH_PER_WORD as u32 * GH_ENTRY_BITS {
                         let e = (old >> sh) & GH_ENTRY_MASK;
-                        if e == 0 || !self.live(self.real(e, ep), self.horizon, now) {
+                        if e == 0 || !v.live[(e & 3) as usize] {
                             if free[bi] < 0 {
                                 free[bi] = k;
                             }
@@ -304,7 +341,7 @@ impl Ghost {
                         }
                         live[bi] += 1;
                         if gh_fp(e) == fp {
-                            let esl = self.real(e, ep).max(sl);
+                            let esl = v.real[(e & 3) as usize].max(sl);
                             let ne = gh_entry(fp, GH_CNT_MAX.min(gh_cnt(e) + n), esl);
                             if self.epoch.load(SeqCst) == ep && cas(w, old, (old & !(GH_ENTRY_MASK << sh)) | (ne << sh)) {
                                 return;
@@ -312,8 +349,8 @@ impl Ghost {
                             continue 'outer;
                         }
                         let c = gh_cnt(e);
-                        if c < vc || (c == vc && self.real(e, ep) < vsl) {
-                            (victim, vb, vc, vsl) = (k, bi, c, self.real(e, ep));
+                        if c < vc || (c == vc && v.real[(e & 3) as usize] < vsl) {
+                            (victim, vb, vc, vsl) = (k, bi, c, v.real[(e & 3) as usize]);
                         }
                         (k, sh) = (k + 1, sh + GH_ENTRY_BITS);
                     }
@@ -331,7 +368,7 @@ impl Ghost {
                 let w = &self.words[wi];
                 let old = ld(w);
                 let e = (old >> sh) & GH_ENTRY_MASK;
-                if e != 0 && self.live(self.real(e, ep), self.horizon, now) {
+                if e != 0 && v.live[(e & 3) as usize] {
                     continue; // taken meanwhile
                 }
                 if self.epoch.load(SeqCst) == ep && cas(w, old, (old & !(GH_ENTRY_MASK << sh)) | (gh_entry(fp, n, sl) << sh)) {
@@ -363,7 +400,7 @@ impl Ghost {
             if gh_cnt(e) != vc || gh_fp(e) == fp {
                 continue;
             }
-            self.raise_floor(bases[vb], gh_fp(e), vc, self.real(e, ep), now, counted);
+            self.raise_floor(bases[vb], gh_fp(e), vc, v.real[(e & 3) as usize], now, counted);
             counted = true;
             if self.epoch.load(SeqCst) == ep && cas(w, old, (old & !(GH_ENTRY_MASK << sh)) | (gh_entry(fp, n, sl) << sh)) {
                 return;
@@ -379,6 +416,9 @@ impl Ghost {
     /// word 0, which holds the floors too, does whenever the raise writes
     /// (TestGhostFlooredOnce).
     pub(crate) fn raise_floor(&self, base: usize, fp: u64, n: u64, sl: u64, now: u64, counted: bool) {
+        if !self.has_floor.load(SeqCst) {
+            self.has_floor.store(true, SeqCst);
+        }
         if !counted {
             inc(&self.floored); // before the floor is written: see estimate
         }
@@ -504,12 +544,12 @@ impl Ghost {
                 break;
             }
         }
-        // raiseFloor counts a floor before it writes it, and floored is
-        // loaded after the words: a load that holds a floor sees floored > 0.
+        // raise_floor sets has_floor before it writes a floor, and has_floor
+        // is loaded after the words: a load that holds a floor sees it set.
         // Entries 1 and 2 share word 0 with the floors; words 1-7 hold three
         // each (TestGhostScanLayout).
         let mut r = Result::default();
-        let has_floor = self.floored.load(SeqCst) > 0;
+        let has_floor = self.has_floor.load(SeqCst);
         // An entry of the key's: its count in Count and Upper.
         let own = |r: &mut Result, e: u64| {
             if e != 0 && gh_fp(e) == fp && self.live(self.real(e, ep), window, now) {

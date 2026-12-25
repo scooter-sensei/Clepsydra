@@ -83,6 +83,16 @@ impl<A: 'static> Hook<A> {
 pub(crate) static COPIED: Hook = Hook::new();
 pub(crate) static VICTIM: Hook = Hook::new();
 pub(crate) static TAKEN: Hook = Hook::new();
+/// EARLY_RELEASED runs in evict once it has released the caller's own stripe,
+/// before the victim's history goes to the stash (M5).
+pub(crate) static EARLY_RELEASED: Hook = Hook::new();
+/// STASH_ARRIVE runs as a history of the identity arrives in the stash or the
+/// wait room (stash_put_as, stash_wait): the tests' check that every arrival
+/// outside ConstantTime holds its claim stripe, as stash_live needs. It passes
+/// the address of the filter's Core, the hook's *Filter in Go: arrivals also
+/// come from other filters' Background placers, and each is judged against
+/// its own filter's stripes.
+pub(crate) static STASH_ARRIVE: Hook<(usize, u64)> = Hook::new();
 pub(crate) static STAMPED: Hook = Hook::new();
 pub(crate) static STAMPING: Hook = Hook::new();
 pub(crate) static PLACING: Hook = Hook::new();

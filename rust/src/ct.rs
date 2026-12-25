@@ -223,7 +223,7 @@ impl Core {
                 let al = self.alt(pl, fp);
                 if self.find(pl, fp << 1, tg) >= 0 || self.find(al, (fp << 1) | 1, tg) >= 0 {
                     self.stash_put(id, w0, w1, now); // the table holds the key: no longer waiting
-                } else if self.claim_at([pl, al], [w0 & !DISP_BIT, w0 | DISP_BIT], w1, now, stripe, CLAIM_FULL, None) < 0 {
+                } else if self.claim_at([pl, al], [w0 & !DISP_BIT, w0 | DISP_BIT], w1, now, stripe, CLAIM_FULL, None, None) < 0 {
                     self.stash_put_as(id, w0, w1, now, true);
                 }
             }

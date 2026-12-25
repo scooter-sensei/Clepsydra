@@ -1,6 +1,7 @@
 //! slots.go: slot words, lookups, fingerprint, tag, line arithmetic.
 
 use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error};
+use std::marker::PhantomData;
 use std::ops::Deref;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
@@ -84,25 +85,42 @@ impl<F: FnMut()> Drop for Defer<F> {
 /// is held (a tick past MaxTick panics before any lock; a lazily allocated
 /// table sized past what an allocation holds can panic under one, README's
 /// porting rule 8) leaves no poison behind: Go's mutexes have none.
+///
+/// Its spare bytes hold the counts of what happens under it: restored on a
+/// claim stripe (a first touch that brought its key's history back), the
+/// spill counts on a stash or wait-room stripe. Counted there, an eviction
+/// writes no line that other cores read for anything else.
 #[repr(align(64))]
 #[derive(Default)]
-pub(crate) struct PaddedMutex(Mutex<()>);
+pub(crate) struct PaddedMutex {
+    mu: Mutex<()>,
+    pub(crate) restored: AtomicU64,
+    pub(crate) spill: SpillCounts,
+}
+
+/// spillCounts: histories that left the table for the overflow table (folded)
+/// or for good (lost), counted on a line the spilling path already writes.
+#[derive(Default)]
+pub(crate) struct SpillCounts {
+    pub(crate) folded: AtomicU64,
+    pub(crate) lost: AtomicU64,
+}
 
 impl PaddedMutex {
     pub(crate) const fn new() -> Self {
-        PaddedMutex(Mutex::new(()))
+        PaddedMutex { mu: Mutex::new(()), restored: AtomicU64::new(0), spill: SpillCounts { folded: AtomicU64::new(0), lost: AtomicU64::new(0) } }
     }
 
     /// `mu.Lock()`; dropping the guard is `mu.Unlock()`.
     #[inline]
     pub(crate) fn lock(&self) -> MutexGuard<'_, ()> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.mu.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// `mu.TryLock()`.
     #[inline]
     pub(crate) fn try_lock(&self) -> Option<MutexGuard<'_, ()>> {
-        match self.0.try_lock() {
+        match self.mu.try_lock() {
             Ok(g) => Some(g),
             Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
             Err(TryLockError::WouldBlock) => None,
@@ -131,11 +149,60 @@ impl<T> Deref for Pad<T> {
 /// and backs off, so no eviction takes the source of an entry being moved,
 /// which would fail the move's hand-off: the move's work would be lost, not
 /// the key's history (relocate).
+///
+/// A stripe's move count is a cache line of its own, which also holds the
+/// counts of that stripe's keys evicted and relocated, and of their spills
+/// when no stash lock is held (a filter without a stash): the lines evict and
+/// relocate write anyway.
+#[repr(align(64))]
 #[derive(Default)]
 pub(crate) struct MoveCount {
     pub(crate) begun: AtomicU64,
     pub(crate) done: AtomicU64,
     pub(crate) evicting: AtomicI64,
+    pub(crate) evictions: AtomicU64,   // evictions() sums them
+    pub(crate) relocations: AtomicU64, // relocations() sums them
+    pub(crate) spill: SpillCounts,
+}
+
+const _: () = assert!(size_of::<MoveCount>() == 64 && size_of::<PaddedMutex>() == 64);
+
+pub(crate) const HUGE_PAGE: usize = 2 << 20; // bytes: a transparent huge page with 4 KB base pages
+pub(crate) const HUGE_MIN: usize = 1 << 20; // bytes: smaller tables stay on base pages
+
+/// advise_huge asks the kernel (Linux) to back the whole huge pages inside
+/// [p, p+len) with huge pages (MADV_HUGEPAGE, which the kernel's transparent
+/// huge page documentation asks of an application's critical regions), so a
+/// lookup's TLB miss walks one level less where THP is "madvise" or "always".
+/// Memory the allocator zeroed or reuses is already resident in base pages,
+/// which the advice alone would not move: the range is first given back
+/// (MADV_DONTNEED; private anonymous pages read back as zeros), so the next
+/// writes fault huge pages in. Where an advice fails, nothing changes.
+///
+/// # Safety
+/// [p, p+len) is owned by the caller, all zero, and not yet shared.
+pub(crate) unsafe fn advise_huge(p: *mut u8, len: usize) {
+    #[cfg(target_os = "linux")]
+    {
+        const MADV_DONTNEED: i32 = 4;
+        const MADV_HUGEPAGE: i32 = 14;
+        unsafe extern "C" {
+            fn madvise(addr: *mut u8, len: usize, advice: i32) -> i32;
+        }
+        let from = (p as usize).next_multiple_of(HUGE_PAGE) - p as usize;
+        let to = ((p as usize + len) / HUGE_PAGE * HUGE_PAGE).saturating_sub(p as usize);
+        if from < to {
+            // SAFETY: a page-aligned range inside the caller's allocation,
+            // whose bytes are zero and stay so.
+            let (at, n) = (unsafe { p.add(from) }, to - from);
+            // SAFETY: as above; both advices only read the range's mapping.
+            unsafe { madvise(at, n, MADV_DONTNEED) };
+            // SAFETY: as above.
+            unsafe { madvise(at, n, MADV_HUGEPAGE) };
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (p, len);
 }
 
 /// alignedWords: a 64-byte aligned, zeroed array of words. The pages come
@@ -153,10 +220,14 @@ unsafe impl Send for AlignedWords {}
 unsafe impl Sync for AlignedWords {}
 
 impl AlignedWords {
-    /// The allocation of n words: 64-byte aligned (a line each 8 words).
+    /// The allocation of n words: 64-byte aligned (a line each 8 words). A
+    /// table of HUGE_MIN bytes and over (on Linux) starts on a huge page's boundary and
+    /// ends on one, so that the whole allocation can be advised (advise_huge).
     fn layout(n: usize) -> Layout {
-        assert!(n > 0 && n <= isize::MAX as usize / 8, "a table of {n} words");
-        Layout::from_size_align(n * 8, 64).expect("a size checked above, at a power-of-two alignment")
+        assert!(n > 0 && n <= (isize::MAX as usize - HUGE_PAGE) / 8, "a table of {n} words");
+        let (size, align) =
+            if cfg!(target_os = "linux") && n * 8 >= HUGE_MIN { ((n * 8).next_multiple_of(HUGE_PAGE), HUGE_PAGE) } else { (n * 8, 64) };
+        Layout::from_size_align(size, align).expect("a size checked above, at a power-of-two alignment")
     }
 
     /// n zeroed words, or `None` if the allocator has no memory for them
@@ -164,7 +235,10 @@ impl AlignedWords {
     pub(crate) fn try_new(n: usize) -> Option<Self> {
         // SAFETY: the layout's size is not zero (n > 0).
         let p = unsafe { alloc_zeroed(Self::layout(n)) };
-        Some(AlignedWords { p: NonNull::new(p.cast::<AtomicU64>())?, n })
+        let p = NonNull::new(p.cast::<AtomicU64>())?;
+        // SAFETY: the allocation's own bytes, all zero and not yet shared.
+        unsafe { advise_huge(p.as_ptr().cast::<u8>(), Self::layout(n).size()) };
+        Some(AlignedWords { p, n })
     }
 
     /// n zeroed words; without memory for them the process aborts, as on
@@ -200,6 +274,42 @@ impl Deref for AlignedWords {
         // written) words, alive as long as self; AtomicU64 has u64's layout
         // and all-zero is a valid value.
         unsafe { std::slice::from_raw_parts(self.p.as_ptr(), self.n) }
+    }
+}
+
+/// Zeroable types: all-zero bytes are their empty value, and they are made
+/// of 8-byte-aligned words of atomics.
+///
+/// # Safety
+/// The implementor's size is a multiple of 8, its alignment at most 64, and
+/// all-zero bytes are a valid value of it.
+pub(crate) unsafe trait Zeroable {}
+
+/// hugeWords' tables of entries (the stash, the hot entries): n zeroed T in
+/// AlignedWords, so a big one gets huge pages, its pages faulted as it is made
+/// (prefault).
+pub(crate) struct Table<T: Zeroable> {
+    w: AlignedWords,
+    n: usize,
+    t: PhantomData<T>,
+}
+
+impl<T: Zeroable> Table<T> {
+    pub(crate) fn new(n: usize) -> Self {
+        let words = n.checked_mul(size_of::<T>() / 8).expect("a table's size in words");
+        let w = AlignedWords::new(words.max(1));
+        w.prefault();
+        Table { w, n, t: PhantomData }
+    }
+}
+
+impl<T: Zeroable> Deref for Table<T> {
+    type Target = [T];
+    #[inline(always)]
+    fn deref(&self) -> &[T] {
+        // SAFETY: the words hold n values of T (new), zeroed or since written
+        // only through this slice; Zeroable's alignment and validity.
+        unsafe { std::slice::from_raw_parts(self.w.p.as_ptr().cast::<T>(), self.n) }
     }
 }
 

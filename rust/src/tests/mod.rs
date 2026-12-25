@@ -56,6 +56,7 @@ mod regrowdigest_test;
 mod resize_test;
 mod restore_test;
 mod roomrace_test;
+mod s02_test;
 mod secexp_test;
 mod siphash_test;
 mod smoke_test;

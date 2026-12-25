@@ -388,14 +388,14 @@ impl Filter {
     /// were full.
     #[must_use]
     pub fn evictions(&self) -> u64 {
-        self.c.evictions.load(SeqCst)
+        self.c.evictions_sum()
     }
 
     /// Relocations counts entries moved to their alternate line to make
     /// room.
     #[must_use]
     pub fn relocations(&self) -> u64 {
-        self.c.relocations.load(SeqCst)
+        self.c.relocations_sum()
     }
 
     /// Lost counts live histories dropped because the stash was full and
@@ -403,14 +403,14 @@ impl Filter {
     /// reset a key's count. With the overflow table (the default) it stays 0.
     #[must_use]
     pub fn lost(&self) -> u64 {
-        self.c.lost.load(SeqCst)
+        self.c.lost_sum()
     }
 
     /// Folded counts histories the stash pushed into the overflow table.
     /// Their keys' answers are approximate (Degraded) until they age out.
     #[must_use]
     pub fn folded(&self) -> u64 {
-        self.c.folded.load(SeqCst)
+        self.c.folded_sum()
     }
 
     /// Shed counts dropped histories lighter than `Config::spill_min`,
@@ -442,7 +442,7 @@ impl Filter {
     /// stash.
     #[must_use]
     pub fn restored(&self) -> u64 {
-        self.c.restored.load(SeqCst)
+        self.c.restored_sum()
     }
 
     /// Promoted counts keys whose register moved to a hot entry.

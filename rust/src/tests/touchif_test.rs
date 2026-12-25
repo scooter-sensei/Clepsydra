@@ -1,5 +1,6 @@
 //! touchif_test.go.
 
+use super::helpers::spill_at;
 use std::sync::atomic::AtomicI64;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::mpsc;
@@ -227,7 +228,7 @@ fn TestTouchIfUnderLostHistory() {
     let h = mix64(1);
     let (fp, tg) = (fingerprint(h), tag(h));
     let (w1, _) = f.next_reg(0, tg, 1000, 1000, true);
-    f.spill(f.stash_id(h, fp, tg), (fp << 48) | 1000, w1, 1000);
+    spill_at(&f, f.stash_id(h, fp, tg), (fp << 48) | 1000, w1, 1000);
     let (r, ok) = f.touch_if_under_at(h, 1000, 5, 1500);
     if ok || !r.degraded || r.seen {
         errorf!(t, "an unseen key read Degraded after a lost history: {}, admitted {ok}; want refused", show(&r));

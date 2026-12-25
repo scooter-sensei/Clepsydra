@@ -95,7 +95,7 @@ impl Core {
                 }
                 let mut placed = false;
                 for _ in 0..8 {
-                    if f.claim(h, fp, nw1, now, stamp, sat, CLAIM_FULL) >= 0 {
+                    if f.claim(h, fp, nw1, now, stamp, sat, CLAIM_FULL, None) >= 0 {
                         placed = true;
                         break;
                     }

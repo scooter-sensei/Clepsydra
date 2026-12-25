@@ -1,6 +1,7 @@
 //! regress_test.go, lost_test.go, dup_test.go, disp_test.go: regression
 //! tests for fixed bugs.
 
+use super::helpers::spill_at;
 use std::sync::Barrier;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::SeqCst;
@@ -76,7 +77,7 @@ fn TestLostAtNewestEvent() {
     let h = mix64(1);
     let (fp, tg) = (fingerprint(h), tag(h));
     let (w1, _) = f.next_reg(0, tg, 1000, 1000, true);
-    f.spill(f.stash_id(h, fp, tg), (fp << 48) | 1000, w1, 990); // dropped by a clock 10 ticks behind its last touch
+    spill_at(&f, f.stash_id(h, fp, tg), (fp << 48) | 1000, w1, 990); // dropped by a clock 10 ticks behind its last touch
     if f.lost() != 1 {
         fatalf!(t, "Lost() {}, want 1", f.lost());
     }

@@ -523,6 +523,19 @@ impl Core {
         }
     }
 
+    /// massFloor is a lower bound on mass(id, w1, last, now) for any id: a cold
+    /// register's newest bucket, which counts whenever its last touch is within
+    /// the horizon (its unit is then at or past the oldest one mass keeps), and
+    /// 0 for a hot word1 or an expired last touch. It decodes no unit, so
+    /// claim_at's victim scan skips mass for a candidate this alone shows
+    /// heavier than the lightest so far.
+    pub(crate) fn mass_floor(&self, w1: u64, last: u64, now: u64) -> u64 {
+        if is_hot(w1) || age(now, last) > self.horizon {
+            return 0;
+        }
+        w1 & ((1 << BUCKET_BITS0) - 1)
+    }
+
     /// mass is the event count of the key with identity id (register or hot
     /// entry in w1, lastTouch last) in buckets that still reach inside the
     /// horizon (for eviction scoring).

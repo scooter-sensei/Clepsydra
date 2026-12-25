@@ -1,7 +1,9 @@
 //! cuckoo.go: miss, claim, claimAt, eviction, install, relocation, abandon.
 
 use std::hint::black_box;
+use std::sync::MutexGuard;
 use std::sync::atomic::Ordering::SeqCst;
+use std::thread::yield_now;
 
 use crate::Result;
 use crate::drip::{DRIP_ON, DRIP_WORD, REGROW_ON, drip_cut, drip_fresh, drip_of};
@@ -35,6 +37,26 @@ pub(crate) const CLAIM_WAIT: isize = -2;
 /// not push it again (W4e). -1: look again, nothing was placed.
 pub(crate) const MISS_PLACED: i64 = -2;
 
+/// A first touch's hold of its own claim stripe, which evict may release early
+/// (M5) by taking the guard. None: nothing to release.
+pub(crate) type Own<'a, 'g> = Option<&'a mut Option<MutexGuard<'g, ()>>>;
+
+/// evictBusy is evict's answer when its victim's claim stripe is held by
+/// another core (its try_lock failed): claim_at then tries evict_tied.
+pub(crate) const EVICT_BUSY: isize = -3;
+
+/// victimCand is a candidate of claim_at's eviction scan: its slot's word
+/// index, its line (0: the new key's primary, 1: its alternate), its score
+/// and the words the scan read.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct VictimCand {
+    pub(crate) i: isize,
+    pub(crate) li: usize,
+    pub(crate) score: u64,
+    pub(crate) w0: u64,
+    pub(crate) w1: u64,
+}
+
 /// putFunc installs a new key's entry in slot i (word index) if the slot
 /// still holds w0/w1, as install does; a Background placement's put also
 /// takes the key out of the wait room as it goes in. `(i, w0, w1, mine0,
@@ -50,7 +72,20 @@ impl Core {
     /// holds h's claim stripe, so no other first touch of h runs meanwhile.
     /// (Go's pt, W13's tally of the touch's stores under tfpush, stays in Go.)
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
-    pub(crate) fn miss(&self, h: u64, fp: u64, tg: u64, window: u64, now: u64, want_count: bool, s0: u64, s1: u64, src: i32, pushed: bool) -> Result {
+    pub(crate) fn miss(
+        &self,
+        h: u64,
+        fp: u64,
+        tg: u64,
+        window: u64,
+        now: u64,
+        want_count: bool,
+        s0: u64,
+        s1: u64,
+        src: i32,
+        pushed: bool,
+        mut own: Own<'_, '_>,
+    ) -> Result {
         let mut r = Result::default();
         // Taken out of the wait room (srcRoom): its move ends once it is
         // placed, or as a panic out of the placement unwinds (a lazy table
@@ -101,7 +136,14 @@ impl Core {
         if self.ct || self.bg {
             mode = CLAIM_DEFER;
         }
-        let mut ci = self.claim(h, fp, w1, now, low, sat, mode);
+        // The stripe may go early only where the tail below needs nothing of
+        // it: not for a hot restore (hot_add, and the estimate's hot path,
+        // need the new entry to stay put, which the stripe ensures: an evictor
+        // try_locks it), nor in ConstantTime or Background.
+        if hot_restore || self.ct || self.bg {
+            own = None;
+        }
+        let mut ci = self.claim(h, fp, w1, now, low, sat, mode, own.as_deref_mut());
         if ci == CLAIM_WAIT {
             // No free slot: wait for one, in the stash (ConstantTime; pads
             // place it) or the wait room (Background; the placer thread
@@ -119,7 +161,7 @@ impl Core {
                 }
             } else {
                 // its set is full: search (and evict) now rather than drop a history
-                ci = self.claim(h, fp, w1, now, low, sat, CLAIM_FULL);
+                ci = self.claim(h, fp, w1, now, low, sat, CLAIM_FULL, own);
             }
         }
         if ci == -1 && (src == SRC_STASH || room) {
@@ -143,7 +185,7 @@ impl Core {
             self.hot_lower(w1, self.stash_id(h, fp, tg), now);
         }
         if src == SRC_STASH && r.restored {
-            inc(&self.restored);
+            inc(&self.claim_mu[(h >> (64 - CLAIM_STRIPE_BITS)) as usize].restored); // the stripe this first touch holds
         }
         if !want_count {
             return r;
@@ -167,7 +209,7 @@ impl Core {
     /// a slot (miss). The entry's last touch is stamp; now is the caller's
     /// clock (expiry, eviction scores).
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
-    pub(crate) fn claim(&self, h: u64, fp: u64, w1: u64, now: u64, stamp: u64, sat: u64, mode: i32) -> isize {
+    pub(crate) fn claim(&self, h: u64, fp: u64, w1: u64, now: u64, stamp: u64, sat: u64, mode: i32, own: Own<'_, '_>) -> isize {
         let p = self.primary(h);
         self.claim_at(
             [p, self.alt(p, fp)],
@@ -177,6 +219,7 @@ impl Core {
             h >> (64 - CLAIM_STRIPE_BITS),
             mode,
             None,
+            own,
         )
     }
 
@@ -184,7 +227,17 @@ impl Core {
     /// alternate), on claim stripe stripe, which the caller holds (noStripe:
     /// none). put installs the entry (None: install; see putNew).
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
-    pub(crate) fn claim_at(&self, lines: [u64; 2], mine: [u64; 2], w1: u64, now: u64, stripe: u64, mode: i32, put: PutFunc<'_>) -> isize {
+    pub(crate) fn claim_at(
+        &self,
+        lines: [u64; 2],
+        mine: [u64; 2],
+        w1: u64,
+        now: u64,
+        stripe: u64,
+        mode: i32,
+        put: PutFunc<'_>,
+        mut own: Own<'_, '_>,
+    ) -> isize {
         for (li, &line) in lines.iter().enumerate() {
             let base = (line * WORDS_PER_LINE) as isize;
             let mut s = 0;
@@ -230,6 +283,8 @@ impl Core {
         }
         self.pressure.store(p - (p >> 3) + (PRESSURE_ONE >> 3), SeqCst); // EWMA toward "searches fail"
         let (mut victim, mut vli, mut victim_score, mut victim_w0, mut victim_w1) = (-1isize, 0usize, u64::MAX, 0u64, 0u64);
+        let mut cand = [VictimCand::default(); 2 * SLOTS_PER_LINE as usize]; // the scanned candidates, in scan order (evict_tied)
+        let mut nc = 0;
         for (li, &line) in lines.iter().enumerate() {
             let base = (line * WORDS_PER_LINE) as isize;
             let mut s = 0;
@@ -246,7 +301,16 @@ impl Core {
                 if (vw1 >> TAG_SHIFT) == TAG_BUSY || mv.begun.load(SeqCst) != mv.done.load(SeqCst) {
                     continue;
                 }
-                let score = (self.mass(self.slot_id(line, w0, vw1), vw1, ts, now).min((1 << 16) - 1) << 48) | ts;
+                // A candidate whose newest bucket alone outweighs the lightest
+                // so far can't be the lightest: its mass isn't decoded
+                // (mass_floor).
+                let mut ms = self.mass_floor(vw1, ts, now);
+                if ms <= victim_score >> 48 {
+                    ms = self.mass(self.slot_id(line, w0, vw1), vw1, ts, now);
+                }
+                let score = (ms.min((1 << 16) - 1) << 48) | ts;
+                cand[nc] = VictimCand { i: base + s - 2, li, score, w0, w1: vw1 };
+                nc += 1;
                 if score < victim_score {
                     (victim, vli, victim_score, victim_w0, victim_w1) = (base + s - 2, li, score, w0, vw1);
                 }
@@ -256,7 +320,55 @@ impl Core {
             return -1; // every candidate is mid-move: look again
         }
         hooks::VICTIM.run(());
-        self.evict(lines[vli], mine[vli], w1, now, stripe, put, victim, victim_w0, victim_w1)
+        let r = self.evict(lines[vli], mine[vli], w1, now, stripe, put, victim, victim_w0, victim_w1, own.as_deref_mut());
+        if r != EVICT_BUSY {
+            return r;
+        }
+        if self.ct {
+            return -1; // ConstantTime's placement keeps its one attempt
+        }
+        let v = VictimCand { i: victim, li: vli, score: victim_score, w0: victim_w0, w1: victim_w1 };
+        self.evict_tied(lines, mine, w1, now, stripe, put, &cand[..nc], v, own)
+    }
+
+    /// evictTied is claim_at's eviction when the victim v's stripe is held by
+    /// another core (T1). Another candidate of the same weight (it differs from
+    /// v only in age, the tie-break) goes instead if its stripe is free, in
+    /// scan order; else v again, up to 4 more times, yielding between; else -1
+    /// and the first touch starts over, as before. A heavier candidate never
+    /// goes: under contention a free choice would lean evictions toward
+    /// heavier keys, which no single-thread check could see. With one thread
+    /// no try_lock fails, so this never runs.
+    #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
+    pub(crate) fn evict_tied(
+        &self,
+        lines: [u64; 2],
+        mine: [u64; 2],
+        w1: u64,
+        now: u64,
+        stripe: u64,
+        put: PutFunc<'_>,
+        cand: &[VictimCand],
+        v: VictimCand,
+        mut own: Own<'_, '_>,
+    ) -> isize {
+        for c in cand {
+            if c.i == v.i || c.score >> 48 != v.score >> 48 {
+                continue;
+            }
+            let r = self.evict(lines[c.li], mine[c.li], w1, now, stripe, put, c.i, c.w0, c.w1, own.as_deref_mut());
+            if r != EVICT_BUSY {
+                return r;
+            }
+        }
+        for _ in 0..4 {
+            yield_now();
+            let r = self.evict(lines[v.li], mine[v.li], w1, now, stripe, put, v.i, v.w0, v.w1, own.as_deref_mut());
+            if r != EVICT_BUSY {
+                return r;
+            }
+        }
+        -1
     }
 
     /// evict is claimAt's eviction of the slot at word index victim (in
@@ -274,6 +386,7 @@ impl Core {
         victim: isize,
         victim_w0: u64,
         victim_w1: u64,
+        own: Own<'_, '_>,
     ) -> isize {
         // The victim's history goes to the stash under the victim's own claim
         // stripe (its hash's top bits are its fp's), so a first touch of the
@@ -284,7 +397,7 @@ impl Core {
         if vs != stripe {
             match self.claim_mu[vs as usize].try_lock() {
                 Some(g) => _mu = g,
-                None => return -1,
+                None => return EVICT_BUSY,
             }
         }
         // A move of the victim's stripe that began after the scan may have
@@ -305,7 +418,20 @@ impl Core {
         if !self.put_new(put, victim, victim_w0, victim_w1, mine0, mine1) {
             return -1;
         }
-        inc(&self.evictions);
+        if let Some(own) = own {
+            if vs != stripe && own.is_some() {
+                // M5: the new key is in, so its own stripe guards nothing more
+                // here (another first touch of it finds it and counts; miss's
+                // tail needs none of it: see miss). Released now, another
+                // first touch on that stripe goes on while the victim's history
+                // goes to the stash under the victim's stripe, still held
+                // (go/verify/tla/EarlyRelease.tla). A victim on the toucher's
+                // own stripe keeps it held until stashed.
+                drop(own.take());
+                hooks::EARLY_RELEASED.run(());
+            }
+        }
+        inc(&m.evictions); // the victim's move count, written above
         if !self.ct {
             self.line_bits_for(); // the full-line bits come with the first eviction (linebits.rs)
         }
@@ -471,7 +597,7 @@ impl Core {
             if self.put_new(put, i, w0, w1, mine0, mine1) {
                 // deeper levels pass no put: install
                 st(self.w(d + 1), w1); // the source held w0/w1 until the hand-off: publish
-                inc(&self.relocations);
+                inc(&m.relocations); // the entry's move count, written by this move
                 return true;
             }
             if let Some(parent) = parent {

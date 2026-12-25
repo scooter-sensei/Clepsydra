@@ -303,6 +303,7 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 	// W10's checks: on this goroutine's own keys, unless it straggles or tags are amplified
 	cc, reach := amp == nil && !straggler, f.countReach(maxLag)
 	tr = &fuzzTruth{ev: map[uint64][]uint64{}, horizon: H, newest: newest.Load(), keep: reach + maxLag}
+	tr.latest = newest.Load
 	pools := []float64{0.25, 0.5, 1, 2, 4, 8}
 	pool, phaseLeft := uint64(share), 0
 	tick, acc := float64(H)/perH, 0.0
@@ -367,6 +368,11 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 		case f.skW == 0 && f.lostRecently(now):
 			res.lostLow++
 		default:
+			// as in missed: the clock may have moved on since it was read above
+			tr.newest = max(tr.newest, newest.Load())
+			if exact = tr.count(h, window, now); r.Upper >= exact {
+				return
+			}
 			res.failed("low", func() string {
 				return fmt.Sprintf("goroutine %d op %d %s: Upper %d < true %d (result %+v); key %x window %d now %d newest %d; events %v; %s",
 					g, res.ops, op, r.Upper, exact, r, h, window, now, tr.newest, tail(tr.ev[h], 12), f.whereIs(h, now))
@@ -537,4 +543,20 @@ func (f *Filter) readsHigh(h, window, now uint64, had int) string {
 		return ""
 	}
 	return ""
+}
+
+// An answer is not wrong about events that had expired by the newest clock when
+// the check counts them: another thread may have moved it past them since.
+func TestFuzzCheckRecountsAfterExcuses(t *testing.T) {
+	f := newTest(t, 1000, time.Minute)
+	const at = 1000
+	h := mix64(1)
+	tr := &fuzzTruth{ev: map[uint64][]uint64{h: {at}}, horizon: f.horizon, newest: at}
+	if tr.missed(f, "Contains", h, f.horizon, at, false) == "" {
+		t.Error("a key with an event in the window, answered unseen, goes unreported")
+	}
+	tr.latest = func() uint64 { return at + 2*f.horizon + 1 }
+	if bad := tr.missed(f, "Contains", h, f.horizon, at, false); bad != "" {
+		t.Error("reported though its events had expired by the newest clock: " + bad)
+	}
 }

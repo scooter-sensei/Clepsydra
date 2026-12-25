@@ -163,6 +163,7 @@ type fuzzTruth struct {
 	horizon uint64
 	newest  uint64
 	keep    uint64
+	latest  func() uint64 // the newest clock now, where other threads move it
 }
 
 // since is the number of h's events at lo or later, later than any clock
@@ -514,6 +515,16 @@ func (tr *fuzzTruth) missed(f *Filter, op string, h, window, now uint64, got boo
 	}
 	if n == 0 || f.floorLive(h, window, now) || f.skW == 0 && f.lostRecently(now) {
 		return ""
+	}
+	// A thread preempted between its answer and this check finds the clock moved
+	// on: the sweep has cleared the floor that covered the key, whose events have
+	// expired too. So the events are counted again, against the newest clock read
+	// after the excuses (case 857).
+	if tr.latest != nil {
+		tr.newest = max(tr.newest, tr.latest())
+		if n = tr.count(h, window, now); n == 0 {
+			return ""
+		}
 	}
 	return fmt.Sprintf("%s: not Seen with %d events; key %x window %d now %d newest %d; events %v; %s",
 		op, n, h, window, now, tr.newest, tail(tr.ev[h], 12), f.whereIs(h, now))

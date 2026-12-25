@@ -72,7 +72,8 @@ impl<A: 'static> Hook<A> {
 // SWEEP_READ after it reads word1, before its hold; HOT_ADDING after bump
 // checks slot i's words and finds a hot pointer, before it adds to the entry;
 // STAMPING after a hot key's touch into a later unit reads word0 and the
-// pointer, before its stamp.
+// pointer, before its stamp; SLOT_READ after slotWords loads slot i's word0,
+// before its word1.
 pub(crate) static COPIED: Hook = Hook::new();
 pub(crate) static VICTIM: Hook = Hook::new();
 pub(crate) static TAKEN: Hook = Hook::new();
@@ -83,16 +84,12 @@ pub(crate) static SWEEPING: Hook = Hook::new();
 pub(crate) static PICKED: Hook<isize> = Hook::new();
 pub(crate) static INSTALLING: Hook<isize> = Hook::new();
 pub(crate) static BUMPING: Hook<isize> = Hook::new();
-/// SLOT_WORDS runs with slot i's word index in each of slot_words_snap's
-/// attempts, between its loads of word0 and word1 (testHookSlotWords): the
-/// tests' place to land a write between the two. slot_words without the
-/// feature tfregrow holds no call of it.
-pub(crate) static SLOT_WORDS: Hook<isize> = Hook::new();
 pub(crate) static BUMPED: Hook<isize> = Hook::new();
 pub(crate) static OPEN_SEEN: Hook<isize> = Hook::new();
 pub(crate) static SWEEP_SEEN: Hook<isize> = Hook::new();
 pub(crate) static SWEEP_READ: Hook<isize> = Hook::new();
 pub(crate) static HOT_ADDING: Hook<isize> = Hook::new();
+pub(crate) static SLOT_READ: Hook<isize> = Hook::new();
 /// RESTORE_ADD runs in hot_add when it counts a hot restore's touch (slot
 /// -1: miss's add, after the history went in or waits with the touch's
 /// push), before the add (lab/sw W11).

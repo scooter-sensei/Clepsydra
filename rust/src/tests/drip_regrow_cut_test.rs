@@ -236,7 +236,7 @@ fn TestDripRegrowHoldLoop() {
 /// own, parked inside its BUMPING hook after A's touch: A has realigned K
 /// into unit 35 (the log RG_LOG_A, D's zero at bit 4) and D's retried count
 /// is still to come. The test thread then reads K through f.read (count_at's
-/// path); in the reader's first SLOT_WORDS call, between its loads of word0
+/// path); in the reader's first SLOT_READ call, between its loads of word0
 /// and word1, it loads word0 (what the reader loaded: D is parked), lets D go
 /// on and waits until D's touch has returned. D's count lands at A's unit
 /// with the log cut, by CAS2 or by the hold, and D never reads through
@@ -345,7 +345,7 @@ fn drip_regrow_read(t: &T, test: &str) {
     let d_returned = Arc::new(AtomicBool::new(false));
     let g_read = {
         let (f, calls, hw0, d_returned, resume, d_done) = (f.clone(), calls.clone(), hw0.clone(), d_returned.clone(), resume.clone(), d_done.clone());
-        set_hook(&hooks::SLOT_WORDS, move |j| {
+        set_hook(&hooks::SLOT_READ, move |j| {
             if j != i || calls.fetch_add(1, SeqCst) + 1 != 1 {
                 return;
             }
@@ -420,7 +420,7 @@ fn drip_regrow_read(t: &T, test: &str) {
 }
 
 /// TestDripRegrowReadBound: the snapshot's bound of 4 attempts. K, touched
-/// once, holds a valid log with the field 0x7ff. SLOT_WORDS, on each of its
+/// once, holds a valid log with the field 0x7ff. SLOT_READ, on each of its
 /// first four calls, records word0 (what the attempt loaded first: there is
 /// no other writer) and then pushes a gap-0 event into it by hand (next0 at
 /// the last touch, by a CAS), so that every attempt's re-read differs within
@@ -472,7 +472,7 @@ fn TestDripRegrowReadBound() {
     let st_ = Arc::new(Mutex::new((0usize, 0usize, [0u64; 4])));
     let g = {
         let (f, st_) = (f.clone(), st_.clone());
-        set_hook(&hooks::SLOT_WORDS, move |j| {
+        set_hook(&hooks::SLOT_READ, move |j| {
             if j != i {
                 return;
             }
@@ -642,7 +642,7 @@ fn TestSlotWordsSnapHandOver() {
     st(f.w(0), (FPD << 47) | last);
     st(f.w(1), (TG << TAG_SHIFT) | 1);
     let n = Arc::new(AtomicI32::new(0));
-    let h = set_hook(&hooks::SLOT_WORDS, {
+    let h = set_hook(&hooks::SLOT_READ, {
         let (f, n) = (f.clone(), n.clone());
         move |_| {
             if n.fetch_add(1, SeqCst) < 3 {

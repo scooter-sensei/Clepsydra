@@ -67,3 +67,21 @@ fn TestCTBeginOwnStart() {
         }
     }
 }
+
+/// With a key waiting, the call's own work starts after the placing, not at
+/// the call: the pad is spun out from there.
+#[test]
+fn TestCTBeginOwnStartAfterPlacing() {
+    let t = T::new("TestCTBeginOwnStartAfterPlacing");
+    let f = match Filter::new(Config { capacity: 1024, horizon: MINUTE, resolution: ms(1), constant_time: AUTO_PAD, ..Config::default() }) {
+        Ok(f) => f,
+        Err(e) => fatalf!(t, "{e}"),
+    };
+    for op in [OP_COUNT, OP_TOUCH] {
+        f.deferred.store(1, SeqCst); // as if one waited; there is none to find
+        let (t0, s, _) = f.ct_begin(op, 1);
+        if s <= t0 {
+            errorf!(t, "op {op}: own work starts at the call, before the placing");
+        }
+    }
+}

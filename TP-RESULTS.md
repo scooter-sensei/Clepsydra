@@ -501,3 +501,51 @@ Against the map (t12, 6 pairs a flood; a quick look, not a reading of the bar):
 
 The same look before the fixes read 0.9227. The 1.5% they cost does not account for the difference, and its cause
 is not known. The bar is not met.
+
+## S0-S2 in the Rust port (R2)
+
+`lab/tp-rust` at `5eb8ce9` adds S0-S2 (M8, M9, M4, M3, T1, M7, M2, M5) to the port of R1, with their guards. The Go
+reference is `lab/tp-r1ref` at `b2b003c`: R1's Go build with S0-S2 put on it.
+
+Two faults in the reference were found while porting from it, both fixed there:
+
+- The fast overflow scan read the `floored` counter. Since M3 the loop it replaces reads the `hasFloor` flag, so the
+  scan now reads the flag (`b2b003c`). `TestScanMatchesLoop` failed before and passes after.
+- Two tests failed only for their own setup: the scan test set the counter in place of the flag, and the stash race
+  test's words named hot entries that do not exist, which the filter drops (`c0b844d`, `b2b003c`).
+
+The reference's gates do not run its whole test package, so neither showed in them. The whole package is now run in
+each build: the default build passes, and the drip builds fail only the four listed drip-log tests.
+
+### Gates (R2)
+
+| gate | result |
+|---|---|
+| one-thread outputs, tallies and regrow digest against the Go reference's, three builds | equal |
+| sanity, three builds | pass but for the four listed drip-log tests in the drip builds |
+| ThreadSanitizer race legs, three builds | no data race; only the listed failures |
+| soak and concurrent fuzzers, the drip log's straggler, W7, fresh-start and restore races | pass |
+| speed against `c7309ca`, default build (`bench/ab.sh`) | no benchmark above 1.20 (0.90-1.07) |
+| 16 guards of S0-S2 broken one at a time | each turns its test red |
+
+`TestStashArrivalsHoldStripe` failed under `TF_BG=1` (2 to 5 of about 130,000 arrivals, 4 runs of 6). Its hook
+passed only the key, so an arrival from another filter's background placer was judged against the stripes of the
+filter under test; every such arrival held its own filter's stripe, and none of the tested filter's arrivals went
+unheld. The hook now passes the filter, as Go's does. The fixed test fails when eviction drops the victim's claim
+stripe (about 76,000 arrivals unheld), and the fast gates were run again on the fixed tree. The race and stress legs
+ran before the fix, which changes the hook's argument and the test only.
+
+### Speed (R2)
+
+`rs-r2` against `rs-r1f` (the same build without S0-S2) and against the exact map, on the Ryzen host, one reading
+each. Median, pairs at or above 1.00.
+
+| flood | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x | G |
+|---|---|---|---|---|---|---|---|
+| R2 / R1, t12, 12 pairs | 0.9960 (5) | 1.0434 (9) | 1.0728 (9) | 1.1673 (11) | 1.2266 (12) | 1.1903 (12) | 1.1129 |
+| R2 / map, t12, 6 pairs | 1.0539 (5) | 0.8687 (1) | 0.8620 (1) | 0.9767 (3) | 0.9672 (1) | 1.2067 (6) | 0.9825 |
+| R2 / R1, t1, 3 pairs | 0.9515 (0) | 0.9250 (0) | 0.9165 (0) | 0.9216 (0) | 0.9318 (0) | 0.9363 (0) | 0.9304 |
+
+S0-S2 are worth about 11% at twelve threads and cost about 7% at one. Against the map the build is a quick look, not
+a reading of the bar: four floods' medians are under 1.00, and every flood but light16x has pairs on both sides of
+1.00. The bar is not met. Raw lines: `lab/tp/readings/r2-r1f.txt`, `r2-map.txt`, `r2-r1f-t1.txt`.

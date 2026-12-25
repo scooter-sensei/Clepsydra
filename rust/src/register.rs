@@ -291,7 +291,7 @@ impl Core {
     /// Returns (w1, ref, overflow, ok).
     #[inline]
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
-    pub(crate) fn bump(&self, i: isize, fpd: u64, tg: u64, now: u64, nu: i64, last: u64, lu: i64, mut reset: bool) -> (u64, u64, bool, bool) {
+    pub(crate) fn bump(&self, i: isize, fpd: u64, tg: u64, now: u64, nu: i64, last: u64, lu: i64) -> (u64, u64, bool, bool) {
         loop {
             let old = ld(self.w(i + 1));
             let w0 = ld(self.w(i));
@@ -301,25 +301,21 @@ impl Core {
             let rf = w0 & TS_MASK;
             if is_hot(old) {
                 let id = self.slot_id((i as u64) / WORDS_PER_LINE, w0, old);
-                if !reset {
-                    hooks::HOT_ADDING.run(i);
-                    if self.hot_add(old, id, now, i, fpd) {
-                        return (old, rf, false, true);
-                    }
-                    if ld(self.w(i + 1)) != old {
-                        continue; // word1 changed (a demotion, or the slot changed hands): look again
-                    }
+                hooks::HOT_ADDING.run(i);
+                if self.hot_add(old, id, now, i, fpd) {
+                    return (old, rf, false, true);
                 }
-                // The entry aged out with the key's history (or the caller
-                // resets it): start afresh, at the unit word0 has when the
-                // register replaces the pointer.
+                if ld(self.w(i + 1)) != old {
+                    continue; // word1 changed (a demotion, or the slot changed hands): look again
+                }
+                // The entry aged out with the key's history: start afresh, at
+                // the unit word0 has when the register replaces the pointer.
                 hooks::UNPOINTING.run(i);
-                let (nw, rf, ok) = self.unpoint(i, w0, old, fpd, tg, now, nu, id, reset);
+                let (nw, rf, ok) = self.unpoint(i, w0, old, fpd, tg, now, nu, id);
                 if ok {
                     return (nw, rf, false, true);
                 }
-                reset = false; // a word changed, or the entry is the key's again: look again, and merge
-                continue;
+                continue; // a word changed, or the entry is the key's again: look again
             }
             let ref_u = if rf == last {
                 lu
@@ -328,7 +324,7 @@ impl Core {
             } else {
                 self.unit_of(rf)
             };
-            let (nw, over) = self.next_reg_u(old, tg, rf, now, ref_u, nu, reset);
+            let (nw, over) = self.next_reg_u(old, tg, rf, now, ref_u, nu, false);
             if over {
                 let (pw, ok) = self.promote(i, w0, old, tg, rf, now);
                 if ok {
@@ -350,7 +346,6 @@ impl Core {
             }
             if n0 != w0 {
                 if !self.swap2(i, w0, old, n0, nw, tg) {
-                    reset = false; // a concurrent touch already reset it; merge
                     continue;
                 }
                 if nw != old {
@@ -369,7 +364,6 @@ impl Core {
                 }
                 return (nw, rf, over, true);
             }
-            reset = false; // a concurrent touch already reset it; merge
         }
     }
 
@@ -418,18 +412,16 @@ impl Core {
     /// under its lock, held across the swap: since the caller found it
     /// another's, or free, it can be the key's again (identity id), and the
     /// slot's words what they were (the key, reset and promoted again within a
-    /// tick). Taken for the dead one, it was closed, or left behind, with all
-    /// it had counted. The key's entry is closed only when the caller resets
-    /// it (reset), with the swap, before a touch that finds the register can
-    /// promote it. ok is false if a word changed, or the entry is the key's
+    /// tick). Taken for the dead one, it was left behind, with all it had
+    /// counted. ok is false if a word changed, or the entry is the key's
     /// after all: look again.
     ///
     /// Returns (w1, ref, ok).
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
-    pub(crate) fn unpoint(&self, i: isize, w0: u64, old: u64, fpd: u64, tg: u64, now: u64, nu: i64, id: u64, reset: bool) -> (u64, u64, bool) {
+    pub(crate) fn unpoint(&self, i: isize, w0: u64, old: u64, fpd: u64, tg: u64, now: u64, nu: i64, id: u64) -> (u64, u64, bool) {
         if cpu::has_cas2() {
             let (ver, own) = self.hot_hold(old, id);
-            if own && !reset {
+            if own {
                 self.hot_end(old, ver, false);
                 return (0, 0, false);
             }
@@ -440,10 +432,7 @@ impl Core {
                 n0 = drip_cut(w0); // the register counts the event at a later unit: its log goes in cut (W15)
             }
             let ok = cpu::cas2(&self.words[i as usize..i as usize + 2], w0, old, n0, w1);
-            if ok && own {
-                hooks::HOT_DROPPING.run(());
-            }
-            self.hot_end(old, ver, ok && own);
+            self.hot_end(old, ver, false);
             return (w1, rf, ok);
         }
         let m = self.move_of(tg);
@@ -454,8 +443,7 @@ impl Core {
         }
         let a = ld(self.w(i));
         let (ver, own) = self.hot_hold(old, id);
-        if (a >> 47) != fpd || (own && (!reset || a != w0)) {
-            // a reset is decided on w0
+        if (a >> 47) != fpd || own {
             self.hot_end(old, ver, false);
             st(self.w(i + 1), old);
             return (0, 0, false);
@@ -463,15 +451,12 @@ impl Core {
         let rf = a & TS_MASK;
         let (w1, _) = self.next_reg_u(old, tg, rf, now, self.unit_of(rf), nu, true);
         if REGROW_ON && self.unit_of(rf) > nu && !self.cut_word0(i, fpd) {
-            // counted at a later unit: the log is cut before the register goes in, and before the entry is given up (W15)
+            // counted at a later unit: the log is cut before the register goes in (W15)
             self.hot_end(old, ver, false);
             st(self.w(i + 1), old);
             return (0, 0, false);
         }
-        if own {
-            hooks::HOT_DROPPING.run(());
-        }
-        self.hot_end(old, ver, own);
+        self.hot_end(old, ver, false);
         st(self.w(i + 1), w1);
         (w1, rf, true)
     }

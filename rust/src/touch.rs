@@ -381,7 +381,7 @@ impl Core {
                 if nu > lu {
                     hooks::STAMPED.run(());
                 }
-                (w1, rf, over, ok) = self.bump(i, fpd, tg, now, nu, last, lu, stale);
+                (w1, rf, over, ok) = self.bump(i, fpd, tg, now, nu, last, lu);
             }
             if !ok {
                 continue; // the slot was handed to another key, or moved on, meanwhile; look again

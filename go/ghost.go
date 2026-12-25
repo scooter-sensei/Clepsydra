@@ -67,7 +67,7 @@ type ghost struct {
 	sub      int    // floors per bucket, picked by fingerprint: 1..3
 	sliceLen uint64
 	horizon  uint64
-	scan     bool // read with cpu.GhScan (set by ghostTable: amd64, not ConstantTime, not a race build)
+	scan     bool          // read with cpu.GhScan (set by ghostTable: amd64, not ConstantTime, not a race build)
 	epoch    atomic.Uint64 // newest slice + 1 seen by an add (0: none)
 	until    atomic.Uint64 // tick before which an entry may be live
 	// Every read loads the fields above; the ones below are written by adds,

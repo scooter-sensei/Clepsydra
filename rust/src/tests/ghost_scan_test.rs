@@ -272,7 +272,7 @@ fn TestGhostScanAcrossEpoch() {
         let g = Arc::new(g);
         let (bases, _, fp) = g.slot(1);
         g.add(2, 1, 10_500, false, 10_500); // slice 2
-        g.raise_floor(bases[0], fp, 5, 2, 10_500);
+        g.raise_floor(bases[0], fp, 5, 2, 10_500, false);
         let (r, ok) = g.estimate(1, HORIZON, NOW);
         if !ok || r.upper != 5 {
             fatalf!(t, "choices {choices}: the floor reads {} before the epoch moves, want Upper 5", show(&r));
@@ -284,7 +284,7 @@ fn TestGhostScanAcrossEpoch() {
                 hooks::GHOST_SCANNING.clear();
                 ran.store(true, SeqCst);
                 g.add(3, 1, NOW - 50, false, NOW - 50);
-                g.raise_floor(bases[0], fp, 5, 4, NOW - 50);
+                g.raise_floor(bases[0], fp, 5, 4, NOW - 50, false);
             }
         });
         let (r, ok) = g.estimate(1, HORIZON, NOW);

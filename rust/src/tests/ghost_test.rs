@@ -1,9 +1,9 @@
 //! ghost_test.go.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize};
+use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant};
 
 use super::check::*;
@@ -175,10 +175,10 @@ fn TestGhostFloorAcrossEpoch() {
             hooks::GHOST_FLOOR.clear();
             fired.store(true, SeqCst);
             g.advance(11); // slice 11: the epoch moves on
-            g.raise_floor(0, 2, 20, 11, 55_000); // a history of 20 events leaves to the floor
+            g.raise_floor(0, 2, 20, 11, 55_000, false); // a history of 20 events leaves to the floor
         }
     });
-    g.raise_floor(0, 3, 4, 10, 54_999); // a history of 4 events, slice 10, the epoch loaded before the move
+    g.raise_floor(0, 3, 4, 10, 54_999, false); // a history of 4 events, slice 10, the epoch loaded before the move
     hooks::GHOST_FLOOR.clear();
     if !fired.load(SeqCst) {
         fatalf!(t, "the hook didn't run: the raise's window is gone");
@@ -399,6 +399,143 @@ fn ghost_floor_race(t: &T, name: &str, scan: bool) {
     logf!(t, "{name}: {rounds} rounds, {reads} reads until the add returned");
     if low > 0 {
         fatalf!(t, "{name}: {low} reads found the history in neither its entry nor the floor");
+    }
+}
+
+/// floored_histories returns n histories, each with every bucket of a table
+/// of choices buckets to choose from and a fingerprint of its own, so that
+/// none merges into another's entry.
+fn floored_histories(choices: usize, n: usize) -> Vec<u64> {
+    let g = Ghost::new((choices * GH_WORDS * 8) as u64, 60_000, choices as i64, GH_SUB_MAX);
+    let mut fps = HashSet::new();
+    let alone = |&id: &u64| {
+        let (_, nb, fp) = g.slot(id);
+        nb == choices && fps.insert(fp)
+    };
+    (1u64..).filter(alone).take(n).collect()
+}
+
+/// TestGhostFlooredOnce (floored_test.go): Floored counts a history that
+/// leaves for a floor once, whatever place it leaves and however many passes
+/// its add takes. The add loads the history's word, raises the bucket's
+/// floor, which is in the bucket's word 0, then swaps the word: a history in
+/// word 0 fails that swap (its word changed under it), and so does any
+/// history whose word another add changes meanwhile. The pass is then
+/// repeated, floor and all, and the history must not be counted again.
+///
+/// The history takes each place of its one or two buckets in turn, without
+/// and with another add to its word while the floor is raised.
+#[test]
+fn TestGhostFlooredOnce() {
+    let t = T::new("TestGhostFlooredOnce");
+    const HORIZON: u64 = 60_000;
+    const NOW: u64 = 1_000;
+    for choices in [1usize, 2] {
+        let places = choices * (GH_WORDS * GH_PER_WORD - 1);
+        let ids = floored_histories(choices, places + 2);
+        let (heavy, light) = (ids[places], ids[places + 1]);
+        for another in [false, true] {
+            let mut wrong = Vec::new();
+            for place in 0..places {
+                let g = Arc::new(Ghost::new((choices * GH_WORDS * 8) as u64, HORIZON, choices as i64, GH_SUB_MAX));
+                for (i, &id) in ids[..places].iter().enumerate() {
+                    g.add(id, if i == place { 5 } else { 20 }, NOW, false, NOW);
+                }
+                let fired = Arc::new(AtomicBool::new(false));
+                let hook = another.then(|| {
+                    // the word that holds id's entry
+                    let word = |id: u64| {
+                        let (bases, nb, fp) = g.slot(id);
+                        let mut words = bases[..nb].iter().flat_map(|&base| base..base + GH_WORDS);
+                        words.find(|&wi| {
+                            let lanes = usize::from(wi % GH_WORDS == 0)..GH_PER_WORD; // word 0's first lane holds the floors
+                            let w = g.words[wi].load(SeqCst);
+                            lanes.into_iter().any(|lane| gh_fp((w >> (lane as u32 * GH_ENTRY_BITS)) & GH_ENTRY_MASK) == fp)
+                        })
+                    };
+                    let mut others = ids[..places].iter().copied().filter(|&id| id != ids[place]);
+                    let beside = others.find(|&id| word(id) == word(ids[place])).unwrap();
+                    let (g, fired) = (g.clone(), fired.clone());
+                    set_hook(&hooks::GHOST_FLOOR, move |()| {
+                        hooks::GHOST_FLOOR.clear();
+                        fired.store(true, SeqCst);
+                        g.add(beside, 1, NOW, false, NOW); // merges into its entry
+                    })
+                });
+                g.add(heavy, 25, NOW, false, NOW);
+                drop(hook);
+                if fired.load(SeqCst) != another {
+                    fatalf!(t, "choices {choices}, place {place}: the hook didn't run: the add raised no floor");
+                }
+                let floored = g.floored.load(SeqCst);
+                if floored != 1 {
+                    wrong.push(place);
+                }
+                // The add pushed out this history, the lightest, and no other.
+                let (r, _) = g.estimate(ids[place], HORIZON, NOW);
+                if r.count != 0 || r.upper != 5 {
+                    fatalf!(t, "choices {choices}, place {place}: the history reads {} after the add, want a floor of 5 alone", show(&r));
+                }
+                // A newcomer lighter than every entry leaves itself.
+                g.add(light, 1, NOW, false, NOW);
+                let got = g.floored.load(SeqCst) - floored;
+                if got != 1 {
+                    fatalf!(t, "choices {choices}, place {place}: a newcomer that leaves counts {got} times, want once");
+                }
+            }
+            if !wrong.is_empty() {
+                errorf!(t, "choices {choices}, another add to the word {another}: a history isn't counted once from places {wrong:?} of {places}");
+            }
+        }
+    }
+}
+
+/// TestGhostFlooredRace (floored_test.go): the same for adds that race.
+/// Threads push histories through full buckets, so every add leaves one
+/// history out, its own or a lighter one: Floored must read the number of
+/// adds.
+#[test]
+fn TestGhostFlooredRace() {
+    let t = T::new("TestGhostFlooredRace");
+    const HORIZON: u64 = 60_000;
+    const NOW: u64 = 1_000;
+    const WORKERS: usize = 8;
+    const PER: usize = 100;
+    let rounds = if short() { 100 } else { 400 };
+    for choices in [1usize, 2] {
+        let places = choices * (GH_WORDS * GH_PER_WORD - 1);
+        let ids = floored_histories(choices, places + WORKERS * PER);
+        let (mut wrong, mut extra) = (0, 0i64);
+        for _ in 0..rounds {
+            let g = Ghost::new((choices * GH_WORDS * 8) as u64, HORIZON, choices as i64, GH_SUB_MAX);
+            for &id in &ids[..places] {
+                g.add(id, 1, NOW, false, NOW);
+            }
+            let start = Barrier::new(WORKERS);
+            std::thread::scope(|s| {
+                for mine in ids[places..].chunks(PER) {
+                    let (g, start) = (&g, &start);
+                    s.spawn(move || {
+                        start.wait();
+                        for (i, &id) in mine.iter().enumerate() {
+                            g.add(id, (2 + i * 28 / PER) as u64, NOW, false, NOW); // heavier and heavier, up to 29 events
+                        }
+                    });
+                }
+            });
+            let d = g.floored.load(SeqCst) as i64 - (WORKERS * PER) as i64;
+            if d != 0 {
+                wrong += 1;
+                extra += d;
+            }
+        }
+        if wrong > 0 {
+            errorf!(
+                t,
+                "choices {choices}: {wrong} of {rounds} rounds counted other than the {} histories that left ({extra:+} in all)",
+                WORKERS * PER
+            );
+        }
     }
 }
 

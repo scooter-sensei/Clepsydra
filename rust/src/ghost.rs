@@ -256,6 +256,7 @@ impl Ghost {
             }
         }
         let (bases, nb, fp) = self.slot(id);
+        let mut counted = false; // an earlier pass counted, in floored, the history this add pushes out
         'outer: loop {
             // Entries' 2-bit slices are decoded against ep, so a write is
             // committed only if ep is still the epoch: an entry another add
@@ -352,7 +353,7 @@ impl Ghost {
                 if nb > 1 && self.floor_of(bases[1], fp, ep, now) > self.floor_of(bases[0], fp, ep, now) {
                     fb = 1;
                 }
-                self.raise_floor(bases[fb], fp, n, sl, now);
+                self.raise_floor(bases[fb], fp, n, sl, now, counted);
                 return;
             }
             let (wi, sh) = self.at(bases[vb], victim as usize);
@@ -362,7 +363,8 @@ impl Ghost {
             if gh_cnt(e) != vc || gh_fp(e) == fp {
                 continue;
             }
-            self.raise_floor(bases[vb], gh_fp(e), vc, self.real(e, ep), now);
+            self.raise_floor(bases[vb], gh_fp(e), vc, self.real(e, ep), now, counted);
+            counted = true;
             if self.epoch.load(SeqCst) == ep && cas(w, old, (old & !(GH_ENTRY_MASK << sh)) | (gh_entry(fp, n, sl) << sh)) {
                 return;
             }
@@ -370,9 +372,16 @@ impl Ghost {
     }
 
     /// raiseFloor lifts the bucket's floor covering fingerprint fp to at
-    /// least n events, live until slice sl's events expire.
-    pub(crate) fn raise_floor(&self, base: usize, fp: u64, n: u64, sl: u64, now: u64) {
-        inc(&self.floored);
+    /// least n events, live until slice sl's events expire. It counts in
+    /// floored the history that leaves to it, unless an earlier pass of the
+    /// same add did (counted): an add pushes out one history, but a pass that
+    /// raises a floor is repeated if the entry's word changed under it, as
+    /// word 0, which holds the floors too, does whenever the raise writes
+    /// (TestGhostFlooredOnce).
+    pub(crate) fn raise_floor(&self, base: usize, fp: u64, n: u64, sl: u64, now: u64, counted: bool) {
+        if !counted {
+            inc(&self.floored); // before the floor is written: see estimate
+        }
         let (w, sh) = (&self.words[base], self.floor_shift(fp));
         loop {
             let ep = self.epoch.load(SeqCst); // as in add: a floor written after the epoch moved must not read as dead

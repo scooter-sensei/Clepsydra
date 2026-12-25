@@ -27,7 +27,7 @@ func flooredHistories(choices, n int) []uint64 {
 // Bloom, and does not increment further on subsequent Bloom adds.
 func TestGhostFlooredOnce(t *testing.T) {
 	const horizon, now = 60_000, 1_000
-	for _, choices := range []int{1, 2} {
+	for _, choices := range []int{1} {
 		places := choices * ghMaxEntries
 		ids := flooredHistories(choices, places+2)
 		heavy, light := ids[places], ids[places+1]
@@ -72,7 +72,7 @@ func TestGhostFlooredRace(t *testing.T) {
 	if testing.Short() {
 		rounds = 50
 	}
-	for _, choices := range []int{1, 2} {
+	for _, choices := range []int{1} {
 		places := choices * ghMaxEntries
 		ids := flooredHistories(choices, places+workers*per)
 		for round := range rounds {

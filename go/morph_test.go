@@ -7,39 +7,20 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"unsafe"
 )
 
 func TestMorphInvolution(t *testing.T) {
 	rng := rand.New(rand.NewPCG(42, 7))
-	for _, nb := range []uint64{1, 2, 7, 64, 1000, 21417, 21418} {
-		g := newGhost(nb*ghWords*8, 60_000, 2, ghSubMax, 0)
+	for _, nb := range []uint64{1, 2, 7, 64, 1000, 10708, 21417} {
+		g := newGhost(nb*ghWords*8, 60_000, 1, ghSubMax, 0)
 		if g.nb != nb {
 			t.Fatalf("nb=%d: got g.nb=%d", nb, g.nb)
 		}
 		for range 2000 {
-			b := rng.Uint64N(nb)
-			fp := 1 + rng.Uint64N(ghFPMask)
-			a := g.alt(b, fp)
-			if a >= nb {
-				t.Fatalf("nb=%d b=%d fp=%d: alt=%d out of range", nb, b, fp, a)
-			}
-			if back := g.alt(a, fp); back != b {
-				t.Fatalf("nb=%d b=%d fp=%d: alt(alt(b,fp),fp)=%d, want %d", nb, b, fp, back, b)
-			}
-		}
-		for range 2000 {
 			id := rng.Uint64()
 			b0, b1, n, fp := g.slot(id)
-			if fp == 0 || fp > ghFPMask || b0 >= nb || b1 >= nb {
-				t.Fatalf("nb=%d id=%#x: bad slot (%d, %d, %d, %#x)", nb, id, b0, b1, n, fp)
-			}
-			if n == 2 {
-				if b0 == b1 || g.alt(b0, fp) != b1 || g.alt(b1, fp) != b0 {
-					t.Fatalf("nb=%d id=%#x: broken 2-choice involution b0=%d b1=%d fp=%#x", nb, id, b0, b1, fp)
-				}
-			} else if n != 1 || b0 != b1 || g.alt(b0, fp) != b0 {
-				t.Fatalf("nb=%d id=%#x: broken 1-choice slot b0=%d b1=%d n=%d fp=%#x", nb, id, b0, b1, n, fp)
+			if fp == 0 || fp > ghFPMask || b0 >= nb || b1 != b0 || n != 1 {
+				t.Fatalf("nb=%d id=%#x: bad 1-choice slot (%d, %d, %d, %#x)", nb, id, b0, b1, n, fp)
 			}
 		}
 	}
@@ -52,34 +33,30 @@ func TestMorphByteCountDefault256K(t *testing.T) {
 	}
 	defer f.Close()
 	g := f.ghostTable()
-	t.Logf("N=262144: lines=%d slots=%d skW=%d nb=%d wordsBytes=%d verBytes=%d totalGhostBytes=%d (%.3f B/key)",
-		f.lines, f.Slots(), f.skW, g.nb, 8*len(g.words), unsafe.Sizeof(g.ver),
-		8*len(g.words)+int(unsafe.Sizeof(g.ver)),
-		float64(8*len(g.words)+int(unsafe.Sizeof(g.ver)))/262_144)
-	if ghWords == 16 && (g.nb != 21_417 || 8*len(g.words) != 2_741_376) {
-		t.Errorf("unexpected 128 B ghost geometry at N=262144: nb=%d wordsBytes=%d", g.nb, 8*len(g.words))
-	}
-	if got, want := 8*len(g.words)+int(unsafe.Sizeof(g.ver)), 2_741_376+4_096; ghWords == 16 && got != want {
-		t.Errorf("total ghost bytes %d, want %d", got, want)
+	t.Logf("N=262144: lines=%d slots=%d skW=%d nb=%d wordsBytes=%d certBytes=%d totalGhostBytes=%d (%.3f B/key)",
+		f.lines, f.Slots(), f.skW, g.nb, 8*len(g.words), 8*len(g.cert),
+		8*len(g.words)+8*len(g.cert),
+		float64(8*len(g.words)+8*len(g.cert))/262_144)
+	if g.nb != 10_708 || 8*len(g.words) != 2_741_248 {
+		t.Errorf("unexpected 256 B ghost geometry at N=262144: nb=%d wordsBytes=%d", g.nb, 8*len(g.words))
 	}
 }
 
 func TestMorphCascadingPreservesAllEntries(t *testing.T) {
 	const horizon, now, nb = 60_000, 1_000, 4
-	g := newGhost(nb*ghWords*8, horizon, 2, ghSubMax, 0)
+	g := newGhost(nb*ghWords*8, horizon, 1, ghSubMax, 0)
 	type rec struct{ id, n uint64 }
 	var inserted []rec
 	fps := map[uint64]bool{}
 
-	// Insert unique-fp keys until every bucket has morphed (cascading disp=1
-	// entries across full buckets).
-	for id := uint64(1); len(inserted) < nb*ghMaxEntries+40; id++ {
+	// Insert unique-fp keys until every bucket has morphed independently.
+	for id := uint64(1); len(inserted) < nb*ghMaxEntries*4; id++ {
 		_, _, _, fp := g.slot(id)
 		if fps[fp] {
 			continue
 		}
 		fps[fp] = true
-		n := uint64(1 + (len(inserted) % 30))
+		n := uint64(1 + (len(inserted) % 120))
 		g.add(id, n, now, false, now)
 		inserted = append(inserted, rec{id, n})
 	}
@@ -87,7 +64,7 @@ func TestMorphCascadingPreservesAllEntries(t *testing.T) {
 		t.Fatalf("expected all %d buckets to morph, exactBuckets=%d", nb, g.exactBuckets.Load())
 	}
 	if g.floored.Load() == 0 {
-		t.Fatal("expected floored > 0 after cascading morphs")
+		t.Fatal("expected floored > 0 after morphs")
 	}
 	for _, r := range inserted {
 		got, ok := g.estimate(r.id, horizon, now)
@@ -109,37 +86,14 @@ func TestMorphCascadingPreservesAllEntries(t *testing.T) {
 		t.Fatalf("Bloom add n=200: got %+v ok=%v, want Saturated and Upper >= %d", r, ok, ghBloomCntMax)
 	}
 
-	// Verify exact-mode disp isolation: two keys sharing (b0/b1, fp) with
-	// opposite disp do not merge or alias each other.
-	g2 := newGhost(2*ghWords*8, horizon, 2, ghSubMax, 0)
-	var k0, k1 uint64
-	var targetFP uint64
-	byHome := map[uint64]uint64{}
-	for id := uint64(1); id < 1_000_000 && k1 == 0; id++ {
-		b0, b1, n, fp := g2.slot(id)
-		if n != 2 {
-			continue
-		}
-		key := b0<<32 | fp
-		other := b1<<32 | fp
-		if prev, ok := byHome[other]; ok {
-			k0, k1, targetFP = prev, id, fp
-			break
-		}
-		byHome[key] = id
-	}
-	if k1 == 0 {
-		t.Fatal("failed to find opposite-disp pair sharing (b, fp)")
-	}
-	// Fill k0's home bucket completely with unrelated entries so k1 (whose alt is
-	// k0's home) lands with disp=1 in k0's home if k0 is already there with disp=0.
-	g2.add(k0, 7, now, false, now)
-	g2.add(k1, 13, now, false, now)
-	r0, ok0 := g2.estimate(k0, horizon, now)
-	r1, ok1 := g2.estimate(k1, horizon, now)
-	if !ok0 || !ok1 || r0.Count != 7 || r0.Upper != 7 || r1.Count != 13 || r1.Upper != 13 {
-		t.Fatalf("disp isolation failed (fp=%#x): k0=%+v (ok=%v) k1=%+v (ok=%v), want 7 and 13",
-			targetFP, r0, ok0, r1, ok1)
+	// Verify exact-mode 7-bit count preserves counts in [32, 126] without saturating.
+	g2 := newGhost(2*ghWords*8, horizon, 1, ghSubMax, 0)
+	g2.add(101, 50, now, false, now)
+	g2.add(102, 100, now, false, now)
+	r0, ok0 := g2.estimate(101, horizon, now)
+	r1, ok1 := g2.estimate(102, horizon, now)
+	if !ok0 || !ok1 || r0.Count != 50 || r0.Upper != 50 || r0.Saturated || r1.Count != 100 || r1.Upper != 100 || r1.Saturated {
+		t.Fatalf("exact 7-bit counts failed: r0=%+v (ok=%v) r1=%+v (ok=%v), want 50 and 100 unsat", r0, ok0, r1, ok1)
 	}
 }
 

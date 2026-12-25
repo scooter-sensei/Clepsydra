@@ -221,7 +221,7 @@ func TestGhostAddAheadOfClock(t *testing.T) {
 // dead.
 func TestGhostReadAcrossEpoch(t *testing.T) {
 	const horizon = 10_000 // slices of 5,000 ticks
-	for _, choices := range []int{1, 2} {
+	for _, choices := range []int{1} {
 		g := newGhost(4*64, horizon, choices, 3, 0)
 		g.add(1, 5, 1_000, false, 1_000)   // slice 0
 		g.add(2, 5, 10_500, false, 10_500) // slice 2: the epoch moves on, nothing is dead yet
@@ -255,7 +255,7 @@ func TestGhostReadAcrossEpoch(t *testing.T) {
 func TestGhostReadAcrossFloor(t *testing.T) {
 	t.Cleanup(func() { testHookGhostReading = nil })
 	const horizon, now, n = 60_000, 1_000, 5
-	for _, choices := range []int{1, 2} {
+	for _, choices := range []int{1} {
 		places := choices * ghMaxEntries
 		low, reads := 0, 0
 		for place := range places {
@@ -314,14 +314,14 @@ func TestGhostReadAcrossFloor(t *testing.T) {
 	}
 }
 
-// TestGhostScanLayout verifies MorphGhost's bit-packed exact and Bloom layouts
-// have zero field overlap and maximally pack each ghWords*8-byte bucket.
+// TestGhostScanLayout verifies 1-choice MorphGhost's aligned 32-bit exact and
+// 2,036-bit Bloom layouts have zero field overlap.
 func TestGhostScanLayout(t *testing.T) {
-	if ghHdrBits+ghMaxEntries*ghEntryBits > ghWords*64 {
-		t.Fatalf("exact entries overflow bucket: %d + %d*%d > %d", ghHdrBits, ghMaxEntries, ghEntryBits, ghWords*64)
+	if ghEntryBits != 32 || ghFPBits+ghCntBits+ghSlBits != 32 {
+		t.Fatalf("exact entry not aligned 32-bit: entry=%d fp=%d cnt=%d sl=%d", ghEntryBits, ghFPBits, ghCntBits, ghSlBits)
 	}
-	if ghHdrBits+(ghMaxEntries+1)*ghEntryBits <= ghWords*64 {
-		t.Fatalf("exact entry count %d is not maximal for %d bits", ghMaxEntries, ghWords*64)
+	if ghMaxEntries != 1+(ghWords-1)*2 {
+		t.Fatalf("ghMaxEntries=%d, want %d", ghMaxEntries, 1+(ghWords-1)*2)
 	}
 	if ghBloomOff+ghBloomBits != ghWords*64 {
 		t.Fatalf("Bloom range %d + %d != %d", ghBloomOff, ghBloomBits, ghWords*64)
@@ -329,10 +329,10 @@ func TestGhostScanLayout(t *testing.T) {
 	if (ghHdrMode | ghHdrSat | ghHdrSlMask | ghHdrCntMask) >= ghHdrReset {
 		t.Fatalf("Bloom header flags overlap ghHdrReset (%#x)", ghHdrReset)
 	}
-	if ghHdrReset >= 1<<ghBloomOff || ghHdrReset >= 1<<ghHdrBits {
-		t.Fatalf("ghHdrReset (%#x) overlaps Bloom or exact entry bits", ghHdrReset)
+	if ghHdrReset >= 1<<ghBloomOff {
+		t.Fatalf("ghHdrReset (%#x) overlaps Bloom bits", ghHdrReset)
 	}
-	if ghCntMax != 1<<ghCntBits-1 || ghBloomCntMax != 1<<ghBloomCntBits-1 || ghBloomK < 1 {
-		t.Fatalf("bad count/Bloom constants: cntMax=%d bloomCntMax=%d k=%d", ghCntMax, ghBloomCntMax, ghBloomK)
+	if ghMatchMask32&^ghEntryMask != 0 || ghCntMax != 1<<ghCntBits-1 || ghBloomCntMax != ghCntMax || ghBloomK < 1 {
+		t.Fatalf("bad mask/count/Bloom constants: cntMax=%d bloomCntMax=%d k=%d", ghCntMax, ghBloomCntMax, ghBloomK)
 	}
 }

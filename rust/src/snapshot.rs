@@ -488,9 +488,11 @@ impl Core {
                 let cur = f.clock();
                 if target > cur {
                     f.clock_add.fetch_add(target - cur, SeqCst);
+                    crate::hooks::CLOCK_MOVED.run(());
                     if matches!(f.clock, Clock::Coarse) {
-                        // CoarseClock (closed or not): the cached tick moves on too
-                        f.coarse.fetch_add(target - cur, SeqCst);
+                        // CoarseClock (closed or not): the cached tick moves on too, unless a
+                        // refresh has read the clock since
+                        f.coarse.fetch_max(target, SeqCst);
                     }
                 }
             }

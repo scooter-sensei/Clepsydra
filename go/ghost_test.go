@@ -304,3 +304,25 @@ func TestGhostScanLayout(t *testing.T) {
 		t.Fatalf("ghPerWord %d, ghEntryBits %d: estimate's scan decodes three entries per word", ghPerWord, ghEntryBits)
 	}
 }
+
+// The fuzzers excuse a key a floor covers. The floor is read against the
+// epoch: one written in a new slice just after the epoch was loaded must still
+// be seen.
+func TestFloorLiveAcrossEpoch(t *testing.T) {
+	f := newTest(t, 1000, time.Minute)
+	g, h := f.ghostTable(), mix64(1)
+	const ns = 10
+	g.advance(ns)
+	now := (ns + 1) * g.sliceLen
+	bases, _, fp := g.slot(f.stashID(h, fingerprint(h), tag(h)))
+	moved := false
+	if !f.floorLiveAt(h, f.horizon, now, func() {
+		if !moved {
+			moved = true
+			g.advance(ns + 1)
+			g.raiseFloor(bases[0], fp, 3, ns+1, now, false)
+		}
+	}) {
+		t.Error("a floor written as the epoch moved reads dead")
+	}
+}

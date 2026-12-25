@@ -93,18 +93,31 @@ pub(crate) fn where_is(f: &Filter, h: u64, now: u64) -> String {
 /// that covers h's fingerprint, so h may have histories there that its answer
 /// can't attribute to it.
 pub(crate) fn floor_live(f: &Filter, h: u64, window: u64, now: u64) -> bool {
+    floor_live_at(f, h, window, now, || {})
+}
+
+/// floor_live with loaded run after each load of the epoch
+/// (TestFloorLiveAcrossEpoch). A floor is decoded against the epoch it was
+/// read under, as in estimate: against an epoch that has since moved, one just
+/// written reads four slices old, dead, and the excuse was withheld.
+pub(crate) fn floor_live_at(f: &Filter, h: u64, window: u64, now: u64, mut loaded: impl FnMut()) -> bool {
     let Some(g) = f.gh.get() else {
         return false;
     };
-    let ep = ld(&g.epoch);
     let (bases, nb, fp) = g.slot(f.stash_id(h, fingerprint(h), tag(h)));
-    for &base in &bases[..nb] {
-        let e = (ld(&g.words[base]) >> g.floor_shift(fp)) & GH_SUB_MASK;
-        if ep != 0 && e != 0 && g.live(g.real(e, ep), window.min(g.horizon), now) {
-            return true;
+    loop {
+        let ep = ld(&g.epoch);
+        loaded();
+        for &base in &bases[..nb] {
+            let e = (ld(&g.words[base]) >> g.floor_shift(fp)) & GH_SUB_MASK;
+            if ep != 0 && e != 0 && g.live(g.real(e, ep), window.min(g.horizon), now) {
+                return true;
+            }
+        }
+        if ld(&g.epoch) == ep {
+            return false;
         }
     }
-    false
 }
 
 /// countLine is the number of entries in line l live at now.

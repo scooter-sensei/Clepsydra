@@ -449,3 +449,27 @@ TEST(TestGhostScanLayout) {
   if (ghPerWord != 3 || 3 * ghEntryBits > 64)
     FATALF("ghPerWord %d, ghEntryBits %d: estimate's scan decodes three entries per word", ghPerWord, ghEntryBits);
 }
+
+// TestFloorLiveAcrossEpoch: the fuzzers excuse a key a floor covers. The floor
+// is read against the epoch: one written in a new slice just after the epoch
+// was loaded must still be seen.
+TEST(TestFloorLiveAcrossEpoch) {
+  auto f = newTest(1000, std::chrono::minutes(1));
+  Core& c = core(*f);
+  Ghost* g = c.ghostTable();
+  const u64 h = mix64(1), ns = 10;
+  g->advance(ns);
+  const u64 now = (ns + 1) * g->sliceLen;
+  std::array<i64, 2> bases;
+  int nb;
+  u64 fp;
+  g->slot(c.stashID(h, fingerprint(h), tag(h)), bases, nb, fp);
+  bool moved = false;
+  const bool live = floorLive(c, h, c.horizon, now, [&] {
+    if (moved) return;
+    moved = true;
+    g->advance(ns + 1);
+    g->raiseFloor(bases[0], fp, 3, ns + 1, now, false);
+  });
+  if (!live) ERRORF("a floor written as the epoch moved reads dead");
+}

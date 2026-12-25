@@ -57,16 +57,11 @@ func TestScanMatchesLoop(t *testing.T) {
 			until = now - 1 - rng.Uint64N(horizon)
 		}
 		hasFloor := rng.IntN(4) > 0
-		floored := uint64(0) // floors counted (the scan reads the count, the loop the flag raiseFloor sets before it)
-		if hasFloor {
-			floored = 1 + rng.Uint64N(5)
-		}
 		window := 1 + rng.Uint64N(horizon)
 		copy(loop.words, scan.words)
 		for _, g := range []*ghost{scan, loop} {
 			g.epoch.Store(ep)
 			g.until.Store(until)
-			g.floored.Store(floored)
 			g.hasFloor.Store(hasFloor)
 		}
 		rs, oks := scan.estimate(id, window, now)

@@ -146,8 +146,8 @@ func (g *ghost) slot(id uint64) (base [2]int, nb int, fp uint64) {
 // the buckets again. If none can, only the floors are decoded, as the loop
 // decodes them, so the answer is the loop's for the same words: with no
 // floor, none; else the floors' Upper, re-checked against the epoch first
-// and counted only if floored, loaded after them, is above 0 (as the loop's
-// hasFloor: raiseFloor counts a floor before it writes it).
+// and counted only if hasFloor, loaded after them, is set (as the loop's
+// hasFloor: raiseFloor sets it before it writes a floor).
 func (g *ghost) scanEstimate(bases [2]int, nb int, fp, window, now uint64) (r Result, ok bool) {
 	for {
 		ep := g.epoch.Load()
@@ -175,7 +175,7 @@ func (g *ghost) scanEstimate(bases [2]int, nb int, fp, window, now uint64) (r Re
 		if g.epoch.Load() != ep {
 			continue
 		}
-		if g.floored.Load() == 0 {
+		if !g.hasFloor.Load() {
 			return Result{}, false
 		}
 		for _, e := range [2]uint64{fa, fb} {

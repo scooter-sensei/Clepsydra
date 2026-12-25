@@ -549,3 +549,28 @@ fn TestGhostScanLayout() {
         fatalf!(t, "ghPerWord {GH_PER_WORD}, ghEntryBits {GH_ENTRY_BITS}: estimate's scan decodes three entries per word");
     }
 }
+
+/// The fuzzers excuse a key a floor covers. The floor is read against the
+/// epoch: one written in a new slice just after the epoch was loaded must still
+/// be seen.
+#[test]
+fn TestFloorLiveAcrossEpoch() {
+    let t = T::new("TestFloorLiveAcrossEpoch");
+    let f = new_test(1000, MINUTE);
+    let (g, h) = (f.ghost_table(), crate::slots::mix64(1));
+    const NS: u64 = 10;
+    g.advance(NS);
+    let now = (NS + 1) * g.slice_len;
+    let (bases, _, fp) = g.slot(f.stash_id(h, crate::slots::fingerprint(h), crate::slots::tag(h)));
+    let mut moved = false;
+    let live = floor_live_at(&f, h, f.horizon, now, || {
+        if !moved {
+            moved = true;
+            g.advance(NS + 1);
+            g.raise_floor(bases[0], fp, 3, NS + 1, now, false);
+        }
+    });
+    if !live {
+        errorf!(t, "a floor written as the epoch moved reads dead");
+    }
+}

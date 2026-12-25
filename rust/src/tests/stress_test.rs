@@ -1495,7 +1495,7 @@ impl CfuzzWorker<'_> {
 /// missed says what is wrong with an answer got to "has h an event in the
 /// window?" (None if nothing): false, with an event in tr that no call at the
 /// newest clock could have expired. Upper's two excuses hold here too.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "what a missed answer is judged on")]
 fn missed(tr: &mut FuzzTruth, f: &Filter, op: &str, h: u64, window: u64, now: u64, got: bool, latest: impl Fn() -> u64) -> Option<String> {
     let mut n = if got { 0 } else { tr.count(h, window, now) };
     if n == 0 || floor_live(f, h, window, now) || f.sk_w == 0 && f.lost_recently(now) {

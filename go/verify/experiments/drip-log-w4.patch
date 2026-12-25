@@ -1,0 +1,422 @@
+diff --git a/go/buzz.go b/go/buzz.go
+index 5ab8014..4a04d83 100644
+--- a/go/buzz.go
++++ b/go/buzz.go
+@@ -273,7 +273,7 @@ func (f *Filter) touchIfBuzz(h, window, limit, now uint64) (Result, bool) {
+ 	live := src != 0 && age(now, last) <= f.horizon
+ 	var r Result
+ 	if live {
+-		r = f.estimateAt(h, w1, last, now, window, w0&satBit != 0)
++		r = f.estimateAt(h, w1, last, dripOf(w0), now, window, w0&satBit != 0)
+ 		r.Seen = r.Count > 0
+ 	} else {
+ 		r.Degraded = f.lostRecently(now)
+@@ -356,7 +356,7 @@ func (f *Filter) touchIfBuzz(h, window, limit, now uint64) (Result, bool) {
+ 		} else {
+ 			stamp := max(now, last)
+ 			e.log(stamp, t.q, f.horizon)
+-			e.w0, e.w1 = w0&^tsMask|stamp, want // checked at the key's next conditional touch
++			e.w0, e.w1 = f.next0(w0, now), want // checked at the key's next conditional touch
+ 		}
+ 	}
+ 	return res, true
+diff --git a/go/cuckoo.go b/go/cuckoo.go
+index b65ffec..c4e52d5 100644
+--- a/go/cuckoo.go
++++ b/go/cuckoo.go
+@@ -29,9 +29,9 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
+ 	room := src == srcRoom
+ 	w1, _ := f.nextReg(0, tg, now, now, true) // first event, published with the key
+ 	last, sat := now, uint64(0)
+-	hotRestore := false
++	hotRestore, recalled := false, false
+ 	if src != 0 && age(now, s0&tsMask) <= f.horizon && !f.hotGone(f.stashID(h, fp, tg), s1) {
+-		last = s0 & tsMask
++		last, recalled = s0&tsMask, true
+ 		if isHot(s1) { // it keeps its hot entry; the touch is counted once it is installed
+ 			w1, hotRestore = s1, true
+ 		} else {
+@@ -51,17 +51,25 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
+ 	// with the older clock, a later window starting between the two would
+ 	// miss the history's newest event.
+ 	stamp := max(now, last)
++	low := stamp // the installed word0's last touch, and its drip log
++	if dripOn {
++		if recalled {
++			low = f.next0(s0, now) & (tsMask | dripMask<<dripShift)
++		} else {
++			low = dripFresh(now)
++		}
++	}
+ 	mode := claimFull
+ 	if f.ct || f.bg {
+ 		mode = claimDefer
+ 	}
+-	ci := f.claim(h, fp, w1, now, stamp, sat, mode)
++	ci := f.claim(h, fp, w1, now, low, sat, mode)
+ 	if ci == claimWait {
+ 		// No free slot: wait for one, in the stash (ConstantTime; pads place
+ 		// it) or the wait room (Background; the placer goroutine places it).
+ 		// If more than one key per 16 wait-room entries waits, the placer
+ 		// isn't keeping up: search now.
+-		if (f.ct || f.deferred.Load() <= int64(f.roomN*stashWays/16)) && f.stashWait(f.stashID(h, fp, tg), fp<<48|sat|stamp, w1, now) {
++		if (f.ct || f.deferred.Load() <= int64(f.roomN*stashWays/16)) && f.stashWait(f.stashID(h, fp, tg), fp<<48|sat|low, w1, now) {
+ 			// An evicted history that waits came back all the same: this
+ 			// touch is Restored (and counted once; the touch that installs
+ 			// it later recalls a waiting entry, which isn't).
+@@ -70,7 +78,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
+ 				f.bgKick()
+ 			}
+ 		} else { // its set is full: search (and evict) now rather than drop a history
+-			ci = f.claim(h, fp, w1, now, stamp, sat, claimFull)
++			ci = f.claim(h, fp, w1, now, low, sat, claimFull)
+ 		}
+ 	}
+ 	if ci == -1 && (src == srcStash || room) { // put it back for the retry
+@@ -94,7 +102,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
+ 	if !wantCount {
+ 		return r
+ 	}
+-	e := f.estimateAt(h, w1, stamp, now, window, sat != 0)
++	e := f.estimateAt(h, w1, stamp, dripOf(low), now, window, sat != 0)
+ 	e.Seen, e.Restored, e.Degraded = r.Seen, r.Restored, r.Degraded
+ 	return e
+ }
+diff --git a/go/drip.go b/go/drip.go
+new file mode 100644
+index 0000000..eb12a3f
+--- /dev/null
++++ b/go/drip.go
+@@ -0,0 +1,134 @@
++package temporalfilter
++
++// The drip log (lab/sw-2026-11, arm W4; a lab arm behind the build tag
++// tfdrip). word0 keeps, beside the key's exact last touch, a shift register
++// of dripBits bits that each event shifts its gap to the touch before into,
++// as a unary code in quanta of unit/16 (the onset's grid): g quanta are g
++// ones and a zero, the newest code in the low bits; bits pushed past the
++// field's end fall off. Reading from the low end gives the quanta of the
++// key's recent events newest first, and the code the field's end cuts
++// bounds the next gap from below, so the events the log no longer holds lie
++// before a known quantum. Count reads it with the register and the onset:
++// logged events are taken out of their buckets, counted by their quanta,
++// and each bucket's other events are spread below the bound (claims-to-be
++// in SW-RESULTS.md, W1-W3). Upper never reads it.
++//
++// A fresh key's field is all ones: no older event within dripBits quanta.
++// 0 says nothing (a merge, a snapshot of a filter without the log, or
++// dripBits+1 events in one quantum, whose field holds only zero codes); it
++// stays so until a gap of dripBits quanta or more, after which all ones is
++// true again, and Count reads the register and onset alone meanwhile. An
++// event behind the last touch (a caller whose clock lags) is pushed as a gap
++// of 0.
++
++// quantum is the drip log's quantum index of tick t: floor(16 t / unit).
++func (f *Filter) quantum(t uint64) int64 { return f.unitOf(t << 4) }
++
++// dripOf is word0's drip log (0 without the build tag).
++func dripOf(w0 uint64) uint64 { return w0 >> dripShift & dripMask }
++
++// next0 is word0 w0 after an event at now: the last touch moves to now if
++// now is later, and the drip log takes the event's gap.
++func (f *Filter) next0(w0, now uint64) uint64 {
++	last := w0 & tsMask
++	if !dripOn {
++		if now > last {
++			return w0&^tsMask | now
++		}
++		return w0
++	}
++	d := dripOf(w0)
++	var g uint64
++	if now > last {
++		g = uint64(f.quantum(now) - f.quantum(last))
++	}
++	switch {
++	case g >= dripBits:
++		d = dripMask
++	case d != 0:
++		d = (d<<(g+1) | (1<<g - 1)) & dripMask
++	}
++	return w0&^(tsMask|dripMask<<dripShift) | d<<dripShift | max(now, last)
++}
++
++// dripFresh is a new key's word0 low bits at now: its last touch, and a
++// drip log that holds no older event.
++func dripFresh(now uint64) uint64 { return dripMask<<dripShift | now }
++
++// dripCount is Count's estimate from the register view v (at the unit of
++// last), the last touch and the drip log d (non-zero): the count in
++// [now-window, now], as W1's interval model reads it (swIvals, swCount).
++func (f *Filter) dripCount(v *view, last, now, window, d uint64) float64 {
++	unit := float64(f.unit)
++	r := unit / 16
++	from := float64(now) - float64(window)
++	L := float64(last)
++	var qs [16]int64
++	n := 0
++	qPrev := f.quantum(last)
++	var lb int64
++	for avail := dripBits; ; {
++		if avail == 0 {
++			break // the next code is cut at its first bit: a gap of 0 or more
++		}
++		ones := 0
++		for ones < avail && d>>uint(ones)&1 == 1 {
++			ones++
++		}
++		if ones == avail {
++			lb = int64(ones) // a cut code: at least that many quanta
++			break
++		}
++		qPrev -= int64(ones)
++		qs[n] = qPrev
++		n++
++		d >>= uint(ones + 1)
++		avail -= ones + 1
++	}
++	hiCap := float64(qPrev-lb+1) * r
++	// the event at the last touch, and the logged ones
++	est := 0.0
++	if from <= L {
++		est = 1
++	}
++	in := func(lo, hi, c float64) float64 {
++		switch {
++		case c <= 0:
++			return 0
++		case from <= lo:
++			return c
++		case from < hi:
++			return c * (hi - from) / (hi - lo)
++		}
++		return 0
++	}
++	for _, q := range qs[:n] {
++		est += in(float64(q)*r, min(float64(q+1)*r, L), 1)
++	}
++	// each bucket's other events, spread below the log's bound
++	top := v.e + 1
++	for j := range nBuckets {
++		start := bucketStart(v.e, j)
++		lo, hi := float64(start)*unit, float64(top)*unit
++		c := float64(v.c[j])
++		if j == 0 {
++			c--
++			hi = L
++			if v.on != 0 {
++				lo += float64(v.on) * unit / 16
++			}
++		}
++		for _, q := range qs[:n] {
++			if u := q >> 4; u >= start && u < top {
++				c--
++			}
++		}
++		hi = min(hi, hiCap)
++		if hi < lo {
++			hi = lo
++		}
++		est += in(lo, hi, c)
++		top = start
++	}
++	return est
++}
+diff --git a/go/drip_off.go b/go/drip_off.go
+new file mode 100644
+index 0000000..24b13e8
+--- /dev/null
++++ b/go/drip_off.go
+@@ -0,0 +1,13 @@
++//go:build !tfdrip
++
++package temporalfilter
++
++// Without the build tag tfdrip there is no drip log: word0's last touch
++// keeps its 46 bits.
++const (
++	dripOn    = false
++	tsBits    = 46
++	dripShift = tsBits
++	dripBits  = 0
++	dripMask  = 0
++)
+diff --git a/go/drip_on.go b/go/drip_on.go
+new file mode 100644
+index 0000000..4f8f8da
+--- /dev/null
++++ b/go/drip_on.go
+@@ -0,0 +1,14 @@
++//go:build tfdrip
++
++package temporalfilter
++
++// lab/sw-2026-11, arm W4: the drip log (see drip.go). With the build tag
++// tfdrip, word0's last touch keeps 34 bits (MaxTick 2^34-1: 4.8 hours at
++// 1 µs, 199 days at 1 ms) and its other 12 hold the drip log.
++const (
++	dripOn    = true
++	tsBits    = 34
++	dripShift = tsBits
++	dripBits  = 12
++	dripMask  = 1<<dripBits - 1
++)
+diff --git a/go/merge.go b/go/merge.go
+index 86d9f83..acf30a8 100644
+--- a/go/merge.go
++++ b/go/merge.go
+@@ -63,13 +63,13 @@ func (f *Filter) Merge(g *Filter) error {
+ 				sat = satBit
+ 			}
+ 			atomic.StoreUint64(&f.words[j+1], nw1)
+-			atomic.StoreUint64(&f.words[j], fw0&^(tsMask|satBit)|sat|max(last, fw0&tsMask))
++			atomic.StoreUint64(&f.words[j], fw0&^(tsMask|satBit|dripMask<<dripShift)|sat|max(last, fw0&tsMask)) // a summed history: its drip log says nothing
+ 		} else {
+ 			// f may hold the key's evicted history in its stash: take it and
+ 			// sum it in. Background is refused, so recall finds nothing or
+ 			// the stash (srcStash), and with hot entries refused its word1
+ 			// is a register.
+-			nw1, sat, stamp := w1, w0&satBit, last
++			nw1, sat, stamp := w1, w0&satBit, w0&(tsMask|dripMask<<dripShift) // g's history as it is, its drip log with it
+ 			s0, s1, src := f.recall(h, fp, tg, now, true)
+ 			if src == srcStash {
+ 				vf, _ := f.viewOf(id, s1, s0&tsMask)
+@@ -79,7 +79,7 @@ func (f *Filter) Merge(g *Filter) error {
+ 				if over {
+ 					sat = satBit
+ 				}
+-				stamp = max(last, s0&tsMask)
++				stamp = max(last, s0&tsMask) // summed: its drip log says nothing
+ 			}
+ 			placed := false
+ 			for range 8 {
+diff --git a/go/register.go b/go/register.go
+index 25f8745..cba5f5e 100644
+--- a/go/register.go
++++ b/go/register.go
+@@ -426,7 +426,7 @@ func (f *Filter) viewMass(v *view, now uint64) uint64 {
+ // Saturated only for windows reaching back to the unit it was promoted in,
+ // if the register it came from had overflowed. ok is false if w1 points to
+ // an entry that is no longer the key's (a touch demoted it meanwhile).
+-func (f *Filter) estimate(id, w1, last, now, window uint64, sat bool) (r Result, ok bool) {
++func (f *Filter) estimate(id, w1, last, drip, now, window uint64, sat bool) (r Result, ok bool) {
+ 	window = min(window, f.horizon)
+ 	if age(now, last) > window {
+ 		return Result{}, true
+@@ -504,6 +504,9 @@ func (f *Filter) estimate(id, w1, last, now, window uint64, sat bool) (r Result,
+ 		}
+ 		break
+ 	}
++	if dripOn && drip != 0 && v.e == f.unitOf(last) {
++		est = f.dripCount(&v, last, now, window, drip) // lab/sw W4: the drip log (drip.go)
++	}
+ 	n := max(1, int(est+0.5))
+ 	r = Result{Count: n, Upper: max(n, int(upper)), Saturated: sat && hit}
+ 	if v.hot {
+diff --git a/go/slots.go b/go/slots.go
+index 938499c..481e432 100644
+--- a/go/slots.go
++++ b/go/slots.go
+@@ -16,7 +16,7 @@ const (
+ 	// satBit marks a slot whose register overflowed (an event spilled to an
+ 	// older bucket or was dropped) within its span; see estimate.
+ 	satBit   = 1 << 46
+-	tsMask   = satBit - 1
++	tsMask   = 1<<tsBits - 1 // satBit - 1 without the build tag tfdrip (drip_off.go)
+ 	tagBits  = 12
+ 	tagShift = 64 - tagBits
+ 	// word1's bits 48-51, between the tag and the register: the onset of
+diff --git a/go/touch.go b/go/touch.go
+index 37558ae..83f8eb7 100644
+--- a/go/touch.go
++++ b/go/touch.go
+@@ -21,7 +21,7 @@ func (f *Filter) count(h, window, now uint64, i0 int) Result {
+ 	w0, w1, src := f.read(h, now, i0)
+ 	var r Result
+ 	if src != 0 && age(now, w0&tsMask) <= f.horizon {
+-		r = f.estimateAt(h, w1, w0&tsMask, now, window, w0&satBit != 0)
++		r = f.estimateAt(h, w1, w0&tsMask, dripOf(w0), now, window, w0&satBit != 0)
+ 		r.Seen = r.Count > 0
+ 	} else {
+ 		r.Degraded = f.lostRecently(now)
+@@ -40,23 +40,26 @@ func (f *Filter) count(h, window, now uint64, i0 int) Result {
+ // meanwhile (a touch demoted it), the key's slot is looked up again,
+ // without its stripe (the caller may hold it). If it can't be found, the
+ // answer fails closed.
+-func (f *Filter) estimateAt(h, w1, last, now, window uint64, sat bool) Result {
++func (f *Filter) estimateAt(h, w1, last, drip, now, window uint64, sat bool) Result {
+ 	if !isHot(w1) {
+ 		// A register's estimate never fails and reads no id (viewOf
+ 		// needs it only for a hot entry): the loop's first answer.
+-		r, _ := f.estimate(0, w1, last, now, window, sat)
++		r, _ := f.estimate(0, w1, last, drip, now, window, sat)
+ 		return r
+ 	}
+ 	fp, tg := fingerprint(h), tag(h)
+ 	id := f.stashID(h, fp, tg)
+ 	for range 8 {
+-		if r, ok := f.estimate(id, w1, last, now, window, sat); ok {
++		if r, ok := f.estimate(id, w1, last, drip, now, window, sat); ok {
+ 			return r
+ 		}
+ 		i, w0, nw1 := f.lookupStable(h, fp, tg, false)
+ 		if i < 0 {
+ 			break
+ 		}
++		if w0&tsMask >= last {
++			drip = dripOf(w0)
++		}
+ 		w1, last, sat = nw1, max(last, w0&tsMask), w0&satBit != 0
+ 	}
+ 	return Result{Count: 1, Upper: 1, Saturated: true}
+@@ -326,7 +329,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
+ 				if !f.stamp(i, w0, old, tg, now) {
+ 					continue
+ 				}
+-			} else if now > last && !atomic.CompareAndSwapUint64(&f.words[i], w0, w0&^tsMask|now) {
++			} else if n0 := f.next0(w0, now); n0 != w0 && !atomic.CompareAndSwapUint64(&f.words[i], w0, n0) {
+ 				continue
+ 			}
+ 			if nu > lu && testHookStamped != nil {
+@@ -343,7 +346,13 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
+ 		}
+ 		var r Result
+ 		if wantCount {
+-			r = f.estimateAt(h, w1, max(now, ref), now, window, sat)
++			var drip uint64
++			if dripOn { // the drip log the slot holds at max(now, ref)
++				if x := atomic.LoadUint64(&f.words[i]); x>>47 == fpd && x&tsMask == max(now, ref) {
++					drip = dripOf(x)
++				}
++			}
++			r = f.estimateAt(h, w1, max(now, ref), drip, now, window, sat)
+ 		}
+ 		r.Seen = !stale && age(now, last) <= window
+ 		if held != nil {
+@@ -389,7 +398,7 @@ func (f *Filter) farAhead(i int, nu, lu int64, stale bool) (old uint64, far, wai
+ // without it (demoteSlot pins that unit the same way). False: a word
+ // changed; look again.
+ func (f *Filter) stamp(i int, w0, p, tg, now uint64) bool {
+-	n0 := w0&^tsMask | now
++	n0 := f.next0(w0, now)
+ 	if cpu.HasCAS2 {
+ 		return cpu.CAS2(&f.words[i], w0, p, n0, p)
+ 	}
+@@ -427,7 +436,7 @@ func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64)
+ 	if !atomic.CompareAndSwapUint64(&f.words[i+1], old, busy) {
+ 		return 0, false, false
+ 	}
+-	if !atomic.CompareAndSwapUint64(&f.words[i], w0, w0&^tsMask|now) {
++	if !atomic.CompareAndSwapUint64(&f.words[i], w0, f.next0(w0, now)) {
+ 		atomic.StoreUint64(&f.words[i+1], old)
+ 		return 0, false, false
+ 	}
+@@ -462,7 +471,7 @@ func (f *Filter) realign2(i int, w0, old, tg, now uint64) (w1 uint64, over, ok b
+ // realign2U is realign2 with now's unit nu and the last touch's, lu.
+ func (f *Filter) realign2U(i int, w0, old, tg, now uint64, nu, lu int64) (w1 uint64, over, ok bool) {
+ 	last := w0 & tsMask
+-	n0 := w0&^tsMask | now
++	n0 := f.next0(w0, now)
+ 	w1, over = f.nextRegU(old, tg, last, now, lu, nu, age(now, last) > f.horizon)
+ 	var idx, id uint64
+ 	if over {

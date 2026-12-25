@@ -1,0 +1,698 @@
+diff --git a/go/buzz.go b/go/buzz.go
+index 4a04d83..461c23a 100644
+--- a/go/buzz.go
++++ b/go/buzz.go
+@@ -88,10 +88,10 @@ type buzzBlock struct {
+ 	e   [buzzWays]buzzEntry
+ }
+ 
+-func (e *buzzEntry) before() uint64 { return e.meta & tsMask }
+-func (e *buzzEntry) n() int         { return int(e.meta >> buzzNShift & 31) }
+-func (e *buzzEntry) head() int      { return int(e.meta >> buzzHShift & 15) }
+-func (e *buzzEntry) units() uint64  { return e.meta >> buzzUShift & 31 }
++func (e *buzzEntry) before(ref uint64) uint64 { return lastOf(e.meta, ref) }
++func (e *buzzEntry) n() int                   { return int(e.meta >> buzzNShift & 31) }
++func (e *buzzEntry) head() int                { return int(e.meta >> buzzHShift & 15) }
++func (e *buzzEntry) units() uint64            { return e.meta >> buzzUShift & 31 }
+ 
+ func (e *buzzEntry) step(k int) uint64 { return e.ev[k/4] >> (16 * (k % 4)) & 0xFFFF }
+ 
+@@ -111,7 +111,7 @@ func (e *buzzEntry) stepAt(k int, rq uint64) uint64 {
+ // step ends before the window starts. A step s ends at (s+1)q - 1, so it
+ // reaches the window's start from exactly when s >= from/q.
+ func (e *buzzEntry) count(now, window, q uint64) int {
+-	rq := max(now, e.w0&tsMask) / q
++	rq := max(now, lastOf(e.w0, now)) / q
+ 	fq := (now - min(now, window)) / q
+ 	n, head := 0, e.head()
+ 	for k := range e.n() {
+@@ -124,7 +124,7 @@ func (e *buzzEntry) count(now, window, q uint64) int {
+ 
+ // covers: every event the log may miss is outside [now-window, now].
+ func (e *buzzEntry) covers(now, window uint64) bool {
+-	return now >= window && e.before() < now-window
++	return now >= window && e.before(now) < now-window
+ }
+ 
+ // log records an admitted event at tick t. Events a horizon old (their step
+@@ -132,8 +132,8 @@ func (e *buzzEntry) covers(now, window uint64) bool {
+ // oldest step, and the log may from then on miss events up to that step's
+ // end.
+ func (e *buzzEntry) log(t, q, horizon uint64) {
+-	before, n, head := e.before(), e.n(), e.head()
+-	rq := max(t, e.w0&tsMask) / q
++	before, n, head := e.before(t), e.n(), e.head()
++	rq := max(t, lastOf(e.w0, t)) / q
+ 	if t >= horizon+q { // else no step can be a horizon old
+ 		for fq := (t - horizon) / q; n > 0; n-- {
+ 			if e.stepAt((head-n)&15, rq) >= fq {
+@@ -269,7 +269,7 @@ func (f *Filter) touchIfBuzz(h, window, limit, now uint64) (Result, bool) {
+ 		}
+ 	}
+ 	w0, w1, src := f.read(h, now, -1)
+-	last := w0 & tsMask
++	last := lastOf(w0, now)
+ 	live := src != 0 && age(now, last) <= f.horizon
+ 	var r Result
+ 	if live {
+@@ -332,7 +332,7 @@ func (f *Filter) touchIfBuzz(h, window, limit, now uint64) (Result, bool) {
+ 	if refuse {
+ 		if e == nil && f.uncertain(plain, r, w1, last, now, win, over, limit) {
+ 			for i := range b.ids {
+-				if b.ids[i] == 0 || age(now, b.e[i].w0&tsMask) > b.e[i].units()*f.unit {
++				if b.ids[i] == 0 || age(now, lastOf(b.e[i].w0, now)) > b.e[i].units()*f.unit {
+ 					units := min(31, (win+f.unit-1)/f.unit+8)
+ 					t.used[k>>6].Or(1 << (k & 63))
+ 					b.ids[i], b.e[i] = id, buzzEntry{w0: w0, w1: w1, meta: max(now, last) | units<<buzzUShift}
+diff --git a/go/ct.go b/go/ct.go
+index 5950ba7..abdfaaa 100644
+--- a/go/ct.go
++++ b/go/ct.go
+@@ -152,7 +152,7 @@ func (f *Filter) placeSet(p *stashTable, i, now uint64) {
+ 	mu.Lock()
+ 	for k := range set {
+ 		if e := &set[k]; e.id != 0 && e.w0&deferMark != 0 {
+-			if age(now, e.w0&tsMask) > f.horizon {
++			if age(now, lastOf(e.w0, now)) > f.horizon {
+ 				f.stashWrite(p, e, stashEntry{}) // expired while it waited
+ 				continue
+ 			}
+diff --git a/go/cuckoo.go b/go/cuckoo.go
+index dee77e6..688a818 100644
+--- a/go/cuckoo.go
++++ b/go/cuckoo.go
+@@ -30,8 +30,8 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
+ 	w1, _ := f.nextReg(0, tg, now, now, true) // first event, published with the key
+ 	last, sat := now, uint64(0)
+ 	hotRestore, recalled := false, false
+-	if src != 0 && age(now, s0&tsMask) <= f.horizon && !f.hotGone(f.stashID(h, fp, tg), s1) {
+-		last, recalled = s0&tsMask, true
++	if src != 0 && age(now, lastOf(s0, now)) <= f.horizon && !f.hotGone(f.stashID(h, fp, tg), s1) {
++		last, recalled = lastOf(s0, now), true
+ 		if isHot(s1) { // it keeps its hot entry; the touch is counted once it is installed
+ 			w1, hotRestore = s1, true
+ 		} else {
+@@ -51,7 +51,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
+ 	// with the older clock, a later window starting between the two would
+ 	// miss the history's newest event.
+ 	stamp := max(now, last)
+-	low := stamp // the installed word0's last touch, and its drip log
++	low := tsOf(stamp) // the installed word0's last touch, and its drip log
+ 	if dripOn {
+ 		if recalled {
+ 			low = f.next0(s0, now) & (tsMask | dripWord)
+@@ -143,7 +143,7 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
+ 			base := int(line * wordsPerLine)
+ 			for s := 0; s < wordsPerLine; s += 2 {
+ 				w0 := atomic.LoadUint64(&f.words[base+s])
+-				if w0 == 0 || age(now, w0&tsMask) > f.horizon {
++				if w0 == 0 || age(now, lastOf(w0, now)) > f.horizon {
+ 					if testHookOpenSeen != nil {
+ 						testHookOpenSeen(base + s)
+ 					}
+@@ -183,7 +183,7 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
+ 			base := int(line * wordsPerLine)
+ 			for s := 0; s < wordsPerLine; s += 2 {
+ 				w0 := atomic.LoadUint64(&f.words[base+s])
+-				ts := w0 & tsMask
++				ts := lastOf(w0, now)
+ 				vw1 := atomic.LoadUint64(&f.words[base+s+1])
+ 				// Read after the slot: a copy goes in only once its move is
+ 				// counted, so a key whose move is under way is left alone. A
+@@ -387,7 +387,7 @@ func (f *Filter) relocate(i int, line, mine0, mine1, now uint64, depth int, budg
+ 	}
+ 	for s := 0; s < wordsPerLine; s += 2 {
+ 		d0 := atomic.LoadUint64(&f.words[base+s])
+-		if d0 != 0 && age(now, d0&tsMask) <= f.horizon {
++		if d0 != 0 && age(now, lastOf(d0, now)) <= f.horizon {
+ 			continue
+ 		}
+ 		m.begun.Add(1)
+diff --git a/go/decay.go b/go/decay.go
+index d3751e6..87e066c 100644
+--- a/go/decay.go
++++ b/go/decay.go
+@@ -39,6 +39,9 @@ func (f *Filter) decayStep(now uint64, budget uint64) int {
+ 	if !f.cursor.CompareAndSwap(c, start+n) {
+ 		return 0 // another caller took this step
+ 	}
++	if f.lastNow.Load() < now {
++		f.lastNow.Store(now)
++	}
+ 	for l := start; l < start+n; l++ {
+ 		f.sweepLine(l%f.lines, now)
+ 	}
+@@ -65,7 +68,7 @@ func (f *Filter) sweepLine(line, now uint64) {
+ 	base := int(line * wordsPerLine)
+ 	for s := 0; s < wordsPerLine; s += 2 {
+ 		w0 := atomic.LoadUint64(&f.words[base+s])
+-		if w0 == 0 || age(now, w0&tsMask) <= f.horizon {
++		if w0 == 0 || age(now, lastOf(w0, now)) <= f.horizon {
+ 			continue
+ 		}
+ 		if testHookSweepSeen != nil {
+diff --git a/go/drip.go b/go/drip.go
+index ec4bedd..145db90 100644
+--- a/go/drip.go
++++ b/go/drip.go
+@@ -32,10 +32,10 @@ func dripOf(w0 uint64) uint64 { return w0 >> dripShift & (dripMask | dripV) }
+ // next0 is word0 w0 after an event at now: the last touch moves to now if
+ // now is later, and the drip log takes the event's gap.
+ func (f *Filter) next0(w0, now uint64) uint64 {
+-	last := w0 & tsMask
++	last := lastOf(w0, now)
+ 	if !dripOn {
+ 		if now > last {
+-			return w0&^tsMask | now
++			return w0&^tsMask | tsOf(now)
+ 		}
+ 		return w0
+ 	}
+@@ -54,12 +54,12 @@ func (f *Filter) next0(w0, now uint64) uint64 {
+ 			d = dripV | d<<1&dripMask
+ 		}
+ 	}
+-	return w0&^(tsMask|dripWord) | d<<dripShift | max(now, last)
++	return w0&^(tsMask|dripWord) | d<<dripShift | tsOf(max(now, last))
+ }
+ 
+ // dripFresh is a new key's word0 low bits at now: its last touch, and a
+ // drip log that holds no older event.
+-func dripFresh(now uint64) uint64 { return dripWord | now }
++func dripFresh(now uint64) uint64 { return dripWord | tsOf(now) }
+ 
+ // dripCount is Count's estimate from the register view v (at the unit of
+ // last), the last touch and the drip log d (non-zero): the count in
+@@ -153,3 +153,21 @@ func (f *Filter) dripForget(i int, fpd uint64) {
+ 		}
+ 	}
+ }
++
++// lastOf is the tick a stored last touch (a slot's word0, or a copy of it in
++// the stash, the wait room or a buzz entry) holds, read against ref, a tick
++// within 2^(tsBits-1) of it: the reading call's clock, or a tick it is
++// compared with. Without the wrap (W5b) the word keeps the whole tick.
++func lastOf(w0, ref uint64) uint64 {
++	if !wrapOn {
++		return w0 & tsMask
++	}
++	d := (w0 - ref) & tsMask
++	if d >= 1<<(tsBits-1) {
++		return ref - (1<<tsBits - d)
++	}
++	return ref + d
++}
++
++// tsOf is tick t as a stored last touch keeps it.
++func tsOf(t uint64) uint64 { return t & tsMask }
+diff --git a/go/drip_off.go b/go/drip_off.go
+index 8a0613c..f04da54 100644
+--- a/go/drip_off.go
++++ b/go/drip_off.go
+@@ -12,4 +12,6 @@ const (
+ 	dripMask  = 0
+ 	dripV     = 0
+ 	dripWord  = 0
++	wrapOn    = false
++	maxTick   = tsMask
+ )
+diff --git a/go/drip_on.go b/go/drip_on.go
+index a5d28c3..e97ccbf 100644
+--- a/go/drip_on.go
++++ b/go/drip_on.go
+@@ -13,4 +13,6 @@ const (
+ 	dripMask  = 1<<dripBits - 1
+ 	dripV     = 1 << dripBits // the log's valid bit, above its field (W4c)
+ 	dripWord  = (dripMask | dripV) << dripShift
++	wrapOn    = false // W5b: the last touch wraps
++	maxTick   = tsMask
+ )
+diff --git a/go/filter.go b/go/filter.go
+index 018a13a..87dfdf8 100644
+--- a/go/filter.go
++++ b/go/filter.go
+@@ -158,7 +158,8 @@ type Filter struct {
+ 
+ 	_           [64]byte
+ 	cursor      atomic.Uint64 // ContinuousDecay progress, in lines
+-	_           [56]byte
++	lastNow     atomic.Uint64 // a recent caller's tick (a decay step's, a first touch's): what stored ticks are read against where no clock is at hand (lab/sw W5)
++	_           [48]byte
+ 	coarse      atomic.Uint64 // cached tick for CoarseClock
+ 	stop        chan struct{}
+ 	stopOnce    sync.Once
+@@ -373,7 +374,7 @@ func (f *Filter) Now() uint64 { return f.clock() }
+ // ContinuousDecay panic past it. A hit or a count doesn't check, to keep
+ // those paths as they are: a clock that passes MaxTick after its keys were
+ // inserted gets wrong answers for them until the next insert panics.
+-const MaxTick = tsMask
++const MaxTick = maxTick
+ 
+ var errTick = errors.New("temporalfilter: tick past MaxTick (2^46-1): see Config.Resolution")
+ 
+@@ -509,7 +510,7 @@ func (f *Filter) ContainsAt(h, window, now uint64) bool {
+ 		return f.CountAt(h, window, now).Seen
+ 	}
+ 	w0, _, src := f.read(h, now, -1)
+-	if src != 0 && age(now, w0&tsMask) <= min(window, f.horizon) {
++	if src != 0 && age(now, lastOf(w0, now)) <= min(window, f.horizon) {
+ 		return true
+ 	}
+ 	if !f.sketchLive(now) {
+@@ -558,7 +559,7 @@ func (f *Filter) Occupancy(now uint64) int {
+ 	n := 0
+ 	for i := 0; i < len(f.words); i += 2 {
+ 		w0 := atomic.LoadUint64(&f.words[i])
+-		if w0 != 0 && age(now, w0&tsMask) <= f.horizon {
++		if w0 != 0 && age(now, lastOf(w0, now)) <= f.horizon {
+ 			n++
+ 		}
+ 	}
+diff --git a/go/hot.go b/go/hot.go
+index 489dbf8..daf84f2 100644
+--- a/go/hot.go
++++ b/go/hot.go
+@@ -248,7 +248,7 @@ func (f *Filter) demoteSlot(slot *uint64, p, nw uint64, u int64) bool {
+ 	p0 := (*uint64)(unsafe.Add(unsafe.Pointer(slot), -8))
+ 	if cpu.HasCAS2 {
+ 		w0 := atomic.LoadUint64(p0)
+-		return f.unitOf(w0&tsMask) == u && cpu.CAS2(p0, w0, p, w0, nw)
++		return f.unitOf(lastOf(w0, uint64(u)*f.unit)) == u && cpu.CAS2(p0, w0, p, w0, nw)
+ 	}
+ 	m := f.moveOf(p >> tagShift)
+ 	m.begun.Add(1)
+@@ -256,7 +256,7 @@ func (f *Filter) demoteSlot(slot *uint64, p, nw uint64, u int64) bool {
+ 	if !atomic.CompareAndSwapUint64(slot, p, busy) {
+ 		return false
+ 	}
+-	if f.unitOf(atomic.LoadUint64(p0)&tsMask) != u {
++	if f.unitOf(lastOf(atomic.LoadUint64(p0), uint64(u)*f.unit)) != u {
+ 		atomic.StoreUint64(slot, p)
+ 		return false
+ 	}
+diff --git a/go/merge.go b/go/merge.go
+index ee9a43f..3b04b73 100644
+--- a/go/merge.go
++++ b/go/merge.go
+@@ -30,14 +30,17 @@ func (f *Filter) Merge(g *Filter) error {
+ 		return errors.New("temporalfilter: Merge with hot entries in use")
+ 	}
+ 	now := uint64(0)
++	ref := max(f.lastNow.Load(), g.lastNow.Load()) // stored ticks are read against it (lab/sw W5)
+ 	for _, x := range [2]*Filter{f, g} {
+ 		for i := 0; i < len(x.words); i += 2 {
+-			now = max(now, atomic.LoadUint64(&x.words[i])&tsMask)
++			if w := atomic.LoadUint64(&x.words[i]); w != 0 {
++				now = max(now, lastOf(w, ref))
++			}
+ 		}
+ 	}
+ 	for i := 0; i < len(g.words); i += 2 {
+ 		w0, w1 := atomic.LoadUint64(&g.words[i]), atomic.LoadUint64(&g.words[i+1])
+-		last := w0 & tsMask
++		last := lastOf(w0, now)
+ 		if w0 == 0 || w1>>tagShift == tagBusy || age(now, last) > g.horizon {
+ 			continue
+ 		}
+@@ -54,16 +57,16 @@ func (f *Filter) Merge(g *Filter) error {
+ 		vg, _ := g.viewOf(id, w1, last)
+ 		mu := &f.claimMu[h>>(64-claimStripeBits)]
+ 		mu.Lock()
+-		j, fw0, fw1 := f.lookupStable(h, fp, tg, false)
++		j, fw0, fw1 := f.lookupStable(h, fp, tg, now, false)
+ 		if j >= 0 {
+-			vf, _ := f.viewOf(id, fw1, fw0&tsMask)
++			vf, _ := f.viewOf(id, fw1, lastOf(fw0, now))
+ 			nw1, over := sumRegisters(vf, vg, tg)
+ 			sat := (fw0 | w0) & satBit
+ 			if over {
+ 				sat = satBit
+ 			}
+ 			atomic.StoreUint64(&f.words[j+1], nw1)
+-			atomic.StoreUint64(&f.words[j], fw0&^(tsMask|satBit|dripWord)|sat|max(last, fw0&tsMask)) // a summed history: its drip log says nothing
++			atomic.StoreUint64(&f.words[j], fw0&^(tsMask|satBit|dripWord)|sat|tsOf(max(last, lastOf(fw0, now)))) // a summed history: its drip log says nothing
+ 		} else {
+ 			// f may hold the key's evicted history in its stash: take it and
+ 			// sum it in. Background is refused, so recall finds nothing or
+@@ -72,14 +75,14 @@ func (f *Filter) Merge(g *Filter) error {
+ 			nw1, sat, stamp := w1, w0&satBit, w0&(tsMask|dripWord) // g's history as it is, its drip log with it
+ 			s0, s1, src := f.recall(h, fp, tg, now, true)
+ 			if src == srcStash {
+-				vf, _ := f.viewOf(id, s1, s0&tsMask)
++				vf, _ := f.viewOf(id, s1, lastOf(s0, now))
+ 				var over bool
+ 				nw1, over = sumRegisters(vf, vg, tg)
+ 				sat = (s0 | w0) & satBit
+ 				if over {
+ 					sat = satBit
+ 				}
+-				stamp = max(last, s0&tsMask) // summed: its drip log says nothing
++				stamp = tsOf(max(last, lastOf(s0, now))) // summed: its drip log says nothing
+ 			}
+ 			placed := false
+ 			for range 8 {
+diff --git a/go/merge_stash_test.go b/go/merge_stash_test.go
+index 65d9e82..29adf6b 100644
+--- a/go/merge_stash_test.go
++++ b/go/merge_stash_test.go
+@@ -25,7 +25,7 @@ func TestMergeKeepsOwnStash(t *testing.T) {
+ 		g.TouchAt(k, 0, uint64(110+i))
+ 	}
+ 	evict := func(now uint64) { // as claimAt's eviction does
+-		i, w0, w1 := f.lookupStable(k, fingerprint(k), tag(k), false)
++		i, w0, w1 := f.lookupStable(k, fingerprint(k), tag(k), now, false)
+ 		if i < 0 {
+ 			t.Fatal("not found")
+ 		}
+diff --git a/go/overflow.go b/go/overflow.go
+index 5bcd35c..f2d181e 100644
+--- a/go/overflow.go
++++ b/go/overflow.go
+@@ -253,7 +253,7 @@ func (s *sketch) estimate(id, window, now uint64, full bool) (r Result, ok bool)
+ // treats it: hotGone), or its history was already spilled or is back in a
+ // slot, so nothing of it is left here, with the overflow table or without.
+ func (f *Filter) spill(id, w0, w1, now uint64) {
+-	last := w0 & tsMask
++	last := lastOf(w0, now)
+ 	if age(now, last) > f.horizon {
+ 		return
+ 	}
+diff --git a/go/register.go b/go/register.go
+index 3ca9168..8ea42a6 100644
+--- a/go/register.go
++++ b/go/register.go
+@@ -243,7 +243,7 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
+ 		if old>>tagShift != tg || w0>>47 != fpd {
+ 			return 0, 0, false, false
+ 		}
+-		ref = w0 & tsMask
++		ref = lastOf(w0, now)
+ 		if isHot(old) {
+ 			id := f.slotID(uint64(i/wordsPerLine), w0, old)
+ 			if !reset {
+@@ -311,7 +311,7 @@ func (f *Filter) bump(i int, fpd, tg, now uint64, nu int64, last uint64, lu int6
+ // read at that unit. ok is false if a word changed: look again.
+ func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64) (w1, ref uint64, ok bool) {
+ 	if cpu.HasCAS2 {
+-		ref = w0 & tsMask
++		ref = lastOf(w0, now)
+ 		w1, _ = f.nextRegU(old, tg, ref, now, f.unitOf(ref), nu, true)
+ 		return w1, ref, cpu.CAS2(&f.words[i], w0, old, w0, w1)
+ 	}
+@@ -325,7 +325,7 @@ func (f *Filter) unpoint(i int, w0, old, fpd, tg, now uint64, nu int64) (w1, ref
+ 		atomic.StoreUint64(&f.words[i+1], old)
+ 		return 0, 0, false
+ 	}
+-	ref = w0 & tsMask
++	ref = lastOf(w0, now)
+ 	w1, _ = f.nextRegU(old, tg, ref, now, f.unitOf(ref), nu, true)
+ 	atomic.StoreUint64(&f.words[i+1], w1)
+ 	return w1, ref, true
+diff --git a/go/resize.go b/go/resize.go
+index 84c71ad..13a8916 100644
+--- a/go/resize.go
++++ b/go/resize.go
+@@ -80,11 +80,11 @@ func (z *Resizable) settle(now uint64) {
+ func (z *Resizable) move(h, now uint64) {
+ 	fp, tg := fingerprint(h), tag(h)
+ 	f, o := z.cur, z.old
+-	if i, _, _ := f.lookupStable(h, fp, tg, false); i >= 0 {
++	if i, _, _ := f.lookupStable(h, fp, tg, now, false); i >= 0 {
+ 		return
+ 	}
+-	i, w0, w1 := o.lookupStable(h, fp, tg, false)
+-	if i < 0 || w1>>tagShift == tagBusy || isHot(w1) || age(now, w0&tsMask) > o.horizon {
++	i, w0, w1 := o.lookupStable(h, fp, tg, now, false)
++	if i < 0 || w1>>tagShift == tagBusy || isHot(w1) || age(now, lastOf(w0, now)) > o.horizon {
+ 		return
+ 	}
+ 	mu := &f.claimMu[h>>(64-claimStripeBits)]
+diff --git a/go/slots.go b/go/slots.go
+index 481e432..4d28c55 100644
+--- a/go/slots.go
++++ b/go/slots.go
+@@ -73,7 +73,7 @@ func (f *Filter) moveOf(tg uint64) *moveCount { return &f.moves[tg&(1<<claimStri
+ // word0 is read again after word1: a realign between the two loads would
+ // pair the old last touch with the new register, whose epoch is read
+ // against it.
+-func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
++func (f *Filter) slotWords(i int, fpd, tg, now uint64) (w0, w1 uint64, ok bool) {
+ 	if i < 0 {
+ 		return 0, 0, false
+ 	}
+@@ -83,7 +83,7 @@ func (f *Filter) slotWords(i int, fpd, tg uint64) (w0, w1 uint64, ok bool) {
+ 	if w0>>47 != fpd || w1>>tagShift != tg {
+ 		return w0, w1, false
+ 	}
+-	if a := atomic.LoadUint64(&w[0]); a != w0 && f.unitOf(a&tsMask) != f.unitOf(w0&tsMask) {
++	if a := atomic.LoadUint64(&w[0]); a != w0 && f.unitOf(lastOf(a, now)) != f.unitOf(lastOf(w0, now)) {
+ 		return w0, w1, false
+ 	}
+ 	return w0, w1, true
+diff --git a/go/snapshot.go b/go/snapshot.go
+index a229c77..bdb33a2 100644
+--- a/go/snapshot.go
++++ b/go/snapshot.go
+@@ -401,7 +401,7 @@ func (f *Filter) fromV2(w0, w1 uint64) (uint64, uint64) {
+ 	if w0 == 0 || w1 == 0 || w1>>tagShift == tagBusy || isHot(w1) {
+ 		return w0, w1
+ 	}
+-	u := f.unitOf(w0 & tsMask)
++	u := f.unitOf(lastOf(w0, f.lastNow.Load()))
+ 	d := (u - int64(w1>>onsetShift)) & onsetMask
+ 	if d > onsetMask/2 {
+ 		d -= onsetMask + 1
+@@ -413,7 +413,7 @@ func (f *Filter) fromV2(w0, w1 uint64) (uint64, uint64) {
+ 			w0 |= satBit
+ 		}
+ 	case e > u:
+-		w0 = w0&^tsMask | uint64(e)*f.unit
++		w0 = w0&^tsMask | tsOf(uint64(e)*f.unit)
+ 	}
+ 	return w0, w1&^(onsetMask<<onsetShift|regMask) | r.pack()
+ }
+diff --git a/go/stash.go b/go/stash.go
+index 11d3731..b4f73f6 100644
+--- a/go/stash.go
++++ b/go/stash.go
+@@ -91,7 +91,7 @@ func (f *Filter) roomGet(p *stashTable, id, now uint64, mv *moveCount) (w0, w1 u
+ 				busyNow = true
+ 				break
+ 			}
+-			if age(now, e.w0&tsMask) > f.horizon {
++			if age(now, lastOf(e.w0, now)) > f.horizon {
+ 				if take { // a fresh insert follows: the placer mustn't install this one too
+ 					f.stashWrite(p, e, stashEntry{})
+ 				}
+@@ -169,7 +169,7 @@ func (f *Filter) placeRoomKey(p *stashTable, e stashEntry) {
+ 		m.done.Add(1)
+ 		return ok
+ 	}
+-	f.claimAt([2]uint64{pl, f.alt(pl, fp)}, [2]uint64{e.w0 &^ deferMark, e.w0 | dispBit}, e.w1, e.w0&tsMask, noStripe, claimFull, put)
++	f.claimAt([2]uint64{pl, f.alt(pl, fp)}, [2]uint64{e.w0 &^ deferMark, e.w0 | dispBit}, e.w1, lastOf(e.w0, f.lastNow.Load()), noStripe, claimFull, put)
+ }
+ 
+ // bgKick (Background) starts the placer goroutine unless it is running.
+@@ -326,24 +326,24 @@ func (f *Filter) stashPutAs(id, w0, w1, now uint64, wait bool) {
+ 			// An evictor holding an older snapshot of the same key (it was
+ 			// evicted, restored and evicted again meanwhile) must not
+ 			// overwrite the newer one.
+-			if e.w0&tsMask > w0&tsMask || e.w0&tsMask == w0&tsMask && f.mass(e.id, e.w1, e.w0&tsMask, now) >= f.mass(id, w1, w0&tsMask, now) {
++			if el, l := lastOf(e.w0, now), lastOf(w0, now); el > l || el == l && f.mass(e.id, e.w1, el, now) >= f.mass(id, w1, l, now) {
+ 				mu.Unlock()
+ 				return
+ 			}
+ 			way, least, full = i, 0, false
+ 			break
+ 		}
+-		if e.id == 0 || age(now, e.w0&tsMask) > f.horizon {
++		if e.id == 0 || age(now, lastOf(e.w0, now)) > f.horizon {
+ 			way, least, full = i, 0, false
+ 			break
+ 		}
+-		if m := f.mass(e.id, e.w1, e.w0&tsMask, now); m < least {
++		if m := f.mass(e.id, e.w1, lastOf(e.w0, now), now); m < least {
+ 			way, least = i, m
+ 		}
+ 	}
+ 	var out stashEntry // the history that leaves the stash, if any
+ 	if full {
+-		if least > f.mass(id, w1, w0&tsMask, now) {
++		if least > f.mass(id, w1, lastOf(w0, now), now) {
+ 			f.spill(id, w0, w1, now)
+ 			mu.Unlock()
+ 			return
+@@ -361,7 +361,7 @@ func (f *Filter) stashPutAs(id, w0, w1, now uint64, wait bool) {
+ 	}
+ 	f.stashWrite(f.stash.Load(), &set[way], stashEntry{id, w0, w1})
+ 	if !wait { // a waiting key moves no gate: see stashWait
+-		f.raiseStashUntil((w0 & tsMask) + f.horizon)
++		f.raiseStashUntil(lastOf(w0, now) + f.horizon)
+ 	}
+ 	mu.Unlock()
+ }
+@@ -394,7 +394,7 @@ func (f *Filter) stashWait(id, w0, w1, now uint64) bool {
+ 	mu.Lock()
+ 	defer mu.Unlock()
+ 	for i := range set {
+-		if e := &set[i]; e.w1>>tagShift != tagBusy && (e.id == 0 || e.id == id || age(now, e.w0&tsMask) > f.horizon) {
++		if e := &set[i]; e.w1>>tagShift != tagBusy && (e.id == 0 || e.id == id || age(now, lastOf(e.w0, now)) > f.horizon) {
+ 			f.stashWrite(p, e, stashEntry{id, w0&^dispBit | deferMark, w1})
+ 			return true
+ 		}
+@@ -446,7 +446,7 @@ func (f *Filter) tableGet(p *stashTable, id, now uint64, take bool) (w0, w1 uint
+ 		if e.id != id {
+ 			continue
+ 		}
+-		if age(now, e.w0&tsMask) > f.horizon {
++		if age(now, lastOf(e.w0, now)) > f.horizon {
+ 			return 0, 0, false
+ 		}
+ 		w0, w1 = e.w0, e.w1
+diff --git a/go/touch.go b/go/touch.go
+index 5d17a94..dbfa9b7 100644
+--- a/go/touch.go
++++ b/go/touch.go
+@@ -20,8 +20,8 @@ func (f *Filter) count(h, window, now uint64, i0 int) Result {
+ 	}
+ 	w0, w1, src := f.read(h, now, i0)
+ 	var r Result
+-	if src != 0 && age(now, w0&tsMask) <= f.horizon {
+-		r = f.estimateAt(h, w1, w0&tsMask, dripOf(w0), now, window, w0&satBit != 0)
++	if src != 0 && age(now, lastOf(w0, now)) <= f.horizon {
++		r = f.estimateAt(h, w1, lastOf(w0, now), dripOf(w0), now, window, w0&satBit != 0)
+ 		r.Seen = r.Count > 0
+ 	} else {
+ 		r.Degraded = f.lostRecently(now)
+@@ -53,14 +53,14 @@ func (f *Filter) estimateAt(h, w1, last, drip, now, window uint64, sat bool) Res
+ 		if r, ok := f.estimate(id, w1, last, drip, now, window, sat); ok {
+ 			return r
+ 		}
+-		i, w0, nw1 := f.lookupStable(h, fp, tg, false)
++		i, w0, nw1 := f.lookupStable(h, fp, tg, now, false)
+ 		if i < 0 {
+ 			break
+ 		}
+-		if w0&tsMask >= last {
++		if lastOf(w0, now) >= last {
+ 			drip = dripOf(w0)
+ 		}
+-		w1, last, sat = nw1, max(last, w0&tsMask), w0&satBit != 0
++		w1, last, sat = nw1, max(last, lastOf(w0, now)), w0&satBit != 0
+ 	}
+ 	return Result{Count: 1, Upper: 1, Saturated: true}
+ }
+@@ -84,7 +84,7 @@ func (f *Filter) read(h, now uint64, i0 int) (w0, w1 uint64, src int) {
+ 			if try > 0 || i < 0 {
+ 				i, fpd = f.locateAt(h, fp, tg)
+ 			}
+-			if w0, w1, ok := f.slotWords(i, fpd, tg); ok {
++			if w0, w1, ok := f.slotWords(i, fpd, tg, now); ok {
+ 				return w0, w1, srcTable
+ 			}
+ 			may := f.stashMay(h, fp, tg, now)
+@@ -107,7 +107,7 @@ func (f *Filter) read(h, now uint64, i0 int) (w0, w1 uint64, src int) {
+ 	m := f.moveOf(tg)
+ 	for {
+ 		b, d := m.begun.Load(), m.done.Load()
+-		i, w0, w1 := f.lookupStable(h, fp, tg, true)
++		i, w0, w1 := f.lookupStable(h, fp, tg, now, true)
+ 		s0, s1, src := f.recall(h, fp, tg, now, false)
+ 		if src == srcRetry {
+ 			continue
+@@ -130,7 +130,7 @@ func (f *Filter) read(h, now uint64, i0 int) (w0, w1 uint64, src int) {
+ // reaches the stash. A miss is trusted only if no such move of a key on h's
+ // tag stripe (moveOf) began or ended around the scan. Moves never wait on a
+ // lookup, so the retry loop ends.
+-func (f *Filter) lookupStable(h, fp, tg uint64, both bool) (i int, w0, w1 uint64) {
++func (f *Filter) lookupStable(h, fp, tg, now uint64, both bool) (i int, w0, w1 uint64) {
+ 	m := f.moveOf(tg)
+ 	for {
+ 		b, d := m.begun.Load(), m.done.Load()
+@@ -141,7 +141,7 @@ func (f *Filter) lookupStable(h, fp, tg uint64, both bool) (i int, w0, w1 uint64
+ 			i, fpd = f.locateAt(h, fp, tg)
+ 		}
+ 		if i >= 0 {
+-			if w0, w1, ok := f.slotWords(i, fpd, tg); ok {
++			if w0, w1, ok := f.slotWords(i, fpd, tg, now); ok {
+ 				return i, w0, w1
+ 			}
+ 		} else if b == d && m.begun.Load() == b {
+@@ -239,7 +239,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
+ 			held = &f.claimMu[h>>(64-claimStripeBits)]
+ 			held.Lock()
+ 			var w0 uint64
+-			i, w0, _ = f.lookupStable(h, fp, tg, true)
++			i, w0, _ = f.lookupStable(h, fp, tg, now, true)
+ 			s0, s1, src := f.recall(h, fp, tg, now, true)
+ 			if i < 0 {
+ 				r := f.miss(h, fp, tg, window, now, wantCount, s0, s1, src)
+@@ -258,7 +258,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
+ 			fpd = w0 >> 47
+ 		}
+ 		if first && !ct && i0 >= 0 { // (slotWords of no slot is no match: skip the call)
+-			if _, _, ok := f.slotWords(i0, fp<<1, tg); ok { // warm finds a key undisplaced in its primary line
++			if _, _, ok := f.slotWords(i0, fp<<1, tg, now); ok { // warm finds a key undisplaced in its primary line
+ 				i, fpd = i0, fp<<1
+ 			}
+ 		}
+@@ -277,7 +277,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
+ 			m := f.moveOf(tg)
+ 			b, d := m.begun.Load(), m.done.Load()
+ 			var w0 uint64
+-			if i, w0, _ = f.lookupStable(h, fp, tg, false); i < 0 {
++			if i, w0, _ = f.lookupStable(h, fp, tg, now, false); i < 0 {
+ 				s0, s1, src := f.recall(h, fp, tg, now, true)
+ 				if src == srcRetry || src == 0 && !f.settled(m, b, d) {
+ 					mu.Unlock()
+@@ -301,7 +301,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
+ 		if w0>>47 != fpd {
+ 			continue // slot was reclaimed, or handed to another key, between find and load; retry
+ 		}
+-		last := w0 & tsMask
++		last := lastOf(w0, now)
+ 		stale := age(now, last) > f.horizon
+ 		var w1, ref uint64
+ 		var over, ok bool
+@@ -353,7 +353,7 @@ func (f *Filter) touch(h, window, now uint64, wantCount bool, i0 int) Result {
+ 		if wantCount {
+ 			var drip uint64
+ 			if dripOn { // the drip log the slot holds at max(now, ref)
+-				if x := atomic.LoadUint64(&f.words[i]); x>>47 == fpd && x&tsMask == max(now, ref) {
++				if x := atomic.LoadUint64(&f.words[i]); x>>47 == fpd && lastOf(x, now) == max(now, ref) {
+ 					drip = dripOf(x)
+ 				}
+ 			}
+@@ -429,7 +429,7 @@ func (f *Filter) stamp(i int, w0, p, tg, now uint64) bool {
+ // slot changed meanwhile.
+ func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64) (w1 uint64, over, ok bool) {
+ 	checkTick(now)
+-	if old>>tagShift != tg || isHot(old) && age(now, w0&tsMask) <= f.horizon {
++	if old>>tagShift != tg || isHot(old) && age(now, lastOf(w0, now)) <= f.horizon {
+ 		return 0, false, false
+ 	}
+ 	if cpu.HasCAS2 {
+@@ -448,7 +448,7 @@ func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64)
+ 	if testHookStamped != nil {
+ 		testHookStamped()
+ 	}
+-	last := w0 & tsMask
++	last := lastOf(w0, now)
+ 	w1, over = f.nextRegU(old, tg, last, now, lu, nu, age(now, last) > f.horizon)
+ 	if over {
+ 		if pw, ok := f.promoteHeld(i, w0, old, tg, last, now); ok {
+@@ -470,12 +470,12 @@ func (f *Filter) realign(h uint64, i int, w0, old, tg, now uint64, nu, lu int64)
+ // its entry first and publishes it by the same CAS, and closes it again if
+ // the CAS fails.
+ func (f *Filter) realign2(i int, w0, old, tg, now uint64) (w1 uint64, over, ok bool) {
+-	return f.realign2U(i, w0, old, tg, now, f.unitOf(now), f.unitOf(w0&tsMask))
++	return f.realign2U(i, w0, old, tg, now, f.unitOf(now), f.unitOf(lastOf(w0, now)))
+ }
+ 
+ // realign2U is realign2 with now's unit nu and the last touch's, lu.
+ func (f *Filter) realign2U(i int, w0, old, tg, now uint64, nu, lu int64) (w1 uint64, over, ok bool) {
+-	last := w0 & tsMask
++	last := lastOf(w0, now)
+ 	n0 := f.next0(w0, now)
+ 	w1, over = f.nextRegU(old, tg, last, now, lu, nu, age(now, last) > f.horizon)
+ 	var idx, id uint64

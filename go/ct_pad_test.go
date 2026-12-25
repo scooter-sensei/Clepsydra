@@ -60,3 +60,18 @@ func TestCTBeginOwnStart(t *testing.T) {
 		}
 	}
 }
+
+// With a key waiting, the call's own work starts after the placing, not at the
+// call: the pad is spun out from there.
+func TestCTBeginOwnStartAfterPlacing(t *testing.T) {
+	f, err := New(Config{Capacity: 1024, Horizon: time.Minute, Resolution: time.Millisecond, ConstantTime: AutoPad})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []int{opCount, opTouch} {
+		f.deferred.Store(1) // as if one waited; there is none to find
+		if t0, s, _ := f.ctBegin(op, 1); !s.After(t0) {
+			t.Errorf("op %d: own work starts at the call, before the placing", op)
+		}
+	}
+}

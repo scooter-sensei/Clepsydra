@@ -139,6 +139,9 @@ impl Core {
             // twice (lab/sw W9).
             return Result { count: MISS_PLACED, ..Result::default() };
         }
+        if hot_restore && now < last {
+            self.hot_lower(w1, self.stash_id(h, fp, tg), now);
+        }
         if src == SRC_STASH && r.restored {
             inc(&self.restored);
         }

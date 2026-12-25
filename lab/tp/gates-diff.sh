@@ -10,6 +10,8 @@ for f in "$E"/*.txt; do
 	c=$(basename "$f" .txt)
 	if [ ! -f "$G/$c.txt" ]; then
 		echo "MISSING $c"; bad=1
+	elif [ ! -s "$f" ] && [[ $c != build && $c != gofmt && $c != vet* ]]; then
+		echo "EMPTY $c (the stored output holds nothing)"; bad=1
 	elif diff -q "$f" "$G/$c.txt" >/dev/null; then
 		echo "same $c"
 	else

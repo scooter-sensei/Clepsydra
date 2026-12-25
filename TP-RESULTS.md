@@ -100,6 +100,27 @@ Committed before any of these stages' readings, from S0-S2's rule with the same 
   is read in Rust.
 - One thread: 3 pairs a flood against the map (`TP_PASS=t1`), reported, not judged.
 
+## The rule (S6)
+
+S6's own rule, for the one-step counting a repeat whose drip field has emptied. It was written after S6's reading and
+gates, which had used the rule for S3-S5 as it stands, so S6's result is no test of it: the numbers are that rule's, unchanged, and
+what differs is stated here. For a later stage that changes the one-step it holds as written, before that stage's reading.
+
+- **Read** against the last kept stage and against the map, 12 pairs a flood at t12 each, and **kept** as S3-S5 are:
+  the gates pass, `lab/tp/verdict.sh` says kept (G at or above 1.0095, no flood's median below its floor).
+- **Scope.** Drip builds only. In the default build the stage must change nothing: its G7 medians against the last
+  kept stage are reported, and G1-G3 hold there too.
+- **G1-G5, G7, G8** as for S3-S5, with G1 built with `tpnolinebytes`.
+- **G6** needs no model while the one-step's only write is one 16-byte swap that compares both words and leaves the
+  slot in a state today's path also reaches. The stage's record shows that state step by step. A one-step that writes
+  anything else, or compares less, needs a model first.
+- **In place of the model**, all three:
+  - every repeat that meets the one-step's conditions is taken, checked against a second statement of them;
+  - the drip log's push tally equals today's path's, touch for touch (`tfpush`);
+  - the stage's own code changes, undone or altered one at a time, each fail a test.
+- **Shared tags.** `TestAbandonedMoveKeepsCounts` with every cold key on a hot key's tag, 1,500 runs of the stage and
+  of the last kept one: reported, with A29's signature checked on every high; any low fails the stage.
+
 ## Readings
 
 The stages as read, each stacked on the one before (`lab/tp-s0`, `lab/tp-s1`, `lab/tp-s2`; binaries
@@ -300,7 +321,7 @@ light16x, where the one-step lands on 11 thousand of 5.2 million touches, reads 
   (`tfbench -exact`'s memory line, no flood) is 18.8 B/key as before (target 5: a filter that never evicts makes no
   bits). Every `flood-sizing` row floods and evicts, so each holds the bits; the rows equal S4's but for B/key, 67 of
   96 rows 0.1 higher after rounding: the default row 31.1 (target 6; the plan foresaw 31.2), its 16x-once row 20.6 to
-  20.7, the off-default rows' highest 32.8 to 32.9 (above 32 since S0).
+  20.7, the off-default rows' highest 32.8 to 32.9 (above 32 since the base).
 - **G5.** `short` and `shortd` pass; `full` passes except `race-full`, which fails exactly G0's known `tfdrip`
   failures with no data race; `fulld` passes (run after the reading). The racy regressions read 0 of 300 each; W13's
   legs, races and fuzzers pass in `tfdrip` and `tfdrip,tfregrow`.
@@ -454,3 +475,29 @@ S6's t1 ranges: 0.4955-0.5117, 0.4255-0.4457, 0.4122-0.4364, 0.4205-0.4316, 0.42
 
 The bar is not met in Go: no flood's median reaches 1.00. Two of S6's 72 t12 pairs reach it, both on light16x. By
 the rule the bar is read in Rust. S6 adds no bytes.
+
+## The Rust port of the drip build (R1)
+
+Rust port `c7309ca`: the drip log with regrowth, the fixes and the exact count. Speed on the Ryzen host, one
+reading each, of the build at `41615ba`, which differs from `c7309ca` in tests only.
+
+| gate | result |
+|---|---|
+| one-thread outputs against the ported Go's | equal |
+| race and stress, three builds | no report; the only failures are the listed drip-log ones, four tests |
+| ThreadSanitizer with the vector scan on, lab build | no report |
+| speed against `8b3ba44`, default build | no benchmark above 1.20 |
+| `CheckAndTouchBatch`, lab build | 83.9 ns a key (limit 100) |
+| timing leak, padded | passes; KS distances 0.007 to 0.019 (noise floor about 0.014) |
+
+The fixes and the exact count cost 1.5% in the lab build: geometric mean 0.9852 of the build before them, flood
+medians 0.973 to 0.999 (t12, 12 pairs a flood).
+
+Against the map (t12, 6 pairs a flood; a quick look, not a reading of the bar):
+
+| flood | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x | G |
+|---|---|---|---|---|---|---|---|
+| R1 / map | 0.9891 | 0.8354 | 0.7756 | 0.7913 | 0.7690 | 0.9733 | 0.8509 |
+
+The same look before the fixes read 0.9227. The 1.5% they cost does not account for the difference, and its cause
+is not known. The bar is not met.

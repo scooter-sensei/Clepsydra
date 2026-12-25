@@ -1,6 +1,7 @@
 #!/bin/bash
 # lab/tp/pair.sh <a-bin> <b-bin> <flood> <n>: n alternating pairs of two cmd/h2h binaries on one flood's trace, a
-# first on odd pairs and b first on even ones; <b-bin> "map" is the pinned Rust map runner (bar.sh). One line a
+# first on odd pairs and b first on even ones; <b-bin> "map" is the pinned Rust map runner (bar.sh), and either
+# may be rs:<path>, a bench/h2h runner of the Rust port (its arm clepsydra), named by the path's basename. One line a
 # pair is appended to lab/tp/readings/<a>-<b>.txt:
 #   <a> <b> <flood> <pass> pair<i> a=<mops> b=<mops> ratio=<a/b>
 # The pass is TP_PASS (t12 default, with 12 threads; t1 with 1). Before the set: lab/tp/quiet.sh and
@@ -15,8 +16,8 @@ case $pass in t12) threads=12 ;; t1) threads=1 ;; *) echo "pair: unknown pass $p
 T=${TP_TRACES:-$HOME/h2h-work}
 R=${TP_READINGS:-$LAB/readings}
 MAP=$HOME/h2h-target/release/h2h
-an=$(basename "$a")
-bn=$(basename "$b")
+an=$(basename "${a#rs:}")
+bn=$(basename "${b#rs:}")
 mkdir -p "$R"
 if [ "${TP_PAIR_NOCHECK:-0}" != 1 ]; then
 	"$LAB/quiet.sh" || { echo "pair: not quiet: stopped"; exit 1; }
@@ -27,12 +28,14 @@ one() {
 	local line
 	if [ "$1" = map ]; then
 		line=$("$MAP" --arm dashmap --trace "$T/$fl.trace" --pass "$pass" --threads "$threads" --round "$2" 2>&1)
+	elif [ "${1#rs:}" != "$1" ]; then
+		line=$("${1#rs:}" --arm clepsydra --trace "$T/$fl.trace" --pass "$pass" --threads "$threads" --round "$2" 2>&1)
 	else
 		line=$("$1" run -trace "$T/$fl.trace" -pass "$pass" -threads "$threads" -round "$2" 2>&1)
 	fi
 	case "$line" in
 	*'"seconds":'*) echo "$line" | sed -E 's/.*"mops":([0-9.eE+-]+).*/\1/' ;;
-	*) echo "no seconds: $(basename "$1") $fl $pass round $2: $line" >&2; return 1 ;;
+	*) echo "no seconds: $(basename "${1#rs:}") $fl $pass round $2: $line" >&2; return 1 ;;
 	esac
 }
 out=$(mktemp)

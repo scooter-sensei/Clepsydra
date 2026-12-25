@@ -4,7 +4,6 @@
 use std::sync::MutexGuard;
 use std::sync::atomic::Ordering::SeqCst;
 use std::thread::yield_now;
-use std::time::Instant;
 
 use crate::Result;
 use crate::cpu;
@@ -28,8 +27,7 @@ impl Core {
     pub(crate) fn count(&self, h: u64, window: u64, now: u64, i0: isize) -> Result {
         let mut timing = None;
         if self.ct {
-            let (t0, pad) = self.ct_begin(OP_COUNT, now);
-            timing = Some((t0, Instant::now(), pad));
+            timing = Some(self.ct_begin(OP_COUNT, now));
         }
         let (w0, w1, src) = self.read(h, now, i0);
         let mut r = Result::default();

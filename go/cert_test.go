@@ -173,31 +173,30 @@ func TestCertSkipsGhostAndMatchesUpper(t *testing.T) {
 	setBloom(bases[2][0], fps[2], 9, floorSl)
 	setBloom(bases[3][0], fps[3], 13, floorSl)
 
-	// k1 -> certPal0 (5), k2 -> certPal1 (9), k3 -> certUnknown (13, palette full).
+	// Bloom hits are NOT palette-cached (avoids stale Upper after bucket expiry/reset);
+	// k1..k4 stay certUnknown and fall back to ghost.estimate on every hit.
 	hookCalls = 0
 	r = f.TouchAt(ks[1], horizon, now)
 	if hookCalls != 1 || r.Count != 1 || r.Upper != 6 || r.Degraded {
 		t.Fatalf("k1 miss: hook=%d r=%+v, want hook=1 Count=1 Upper=6", hookCalls, r)
 	}
-	if got := g.certAt(slotOf(ks[1])); got != certPal0 {
-		t.Fatalf("k1 cert = %d, want certPal0 (%d)", got, certPal0)
-	}
-	if got := g.floorPal[0].Load(); got != 5 {
-		t.Fatalf("floorPal[0] = %d, want 5", got)
+	if got := g.certAt(slotOf(ks[1])); got != certUnknown {
+		t.Fatalf("k1 cert = %d, want certUnknown (%d)", got, certUnknown)
 	}
 
-	// k1 hit & CountAt at window==horizon skip ghost and add floorPal[0]=5.
+	// k1 hit & CountAt at window==horizon fall back to ghost and still add 5 while live.
 	hookCalls = 0
 	r = f.TouchAt(ks[1], horizon, now)
-	if hookCalls != 0 || r.Count != 2 || r.Upper != 7 || r.Degraded {
-		t.Fatalf("k1 hit horizon: hook=%d r=%+v, want hook=0 Count=2 Upper=7", hookCalls, r)
+	if hookCalls == 0 || r.Count != 2 || r.Upper != 7 || r.Degraded {
+		t.Fatalf("k1 hit horizon: hook=%d r=%+v, want hook>0 Count=2 Upper=7", hookCalls, r)
 	}
+	hookCalls = 0
 	r = f.CountAt(ks[1], horizon, now)
-	if hookCalls != 0 || r.Count != 2 || r.Upper != 7 || r.Degraded {
-		t.Fatalf("k1 CountAt horizon: hook=%d r=%+v, want hook=0 Count=2 Upper=7", hookCalls, r)
+	if hookCalls == 0 || r.Count != 2 || r.Upper != 7 || r.Degraded {
+		t.Fatalf("k1 CountAt horizon: hook=%d r=%+v, want hook>0 Count=2 Upper=7", hookCalls, r)
 	}
 
-	// k1 hit & CountAt at window<horizon fall back to ghost (tighter bound: floor in slice 2 is outside 5_000).
+	// k1 hit & CountAt at window<horizon also read ghost (tighter bound: slice 2 is outside 5_000).
 	hookCalls = 0
 	r = f.TouchAt(ks[1], shortWin, now)
 	if hookCalls == 0 || r.Count != 3 || r.Upper != 3 || r.Degraded {
@@ -215,19 +214,19 @@ func TestCertSkipsGhostAndMatchesUpper(t *testing.T) {
 		t.Fatalf("k0 after floors: hook=%d r=%+v, want hook=0 Count=2 Upper=2", hookCalls, r)
 	}
 
-	// k2 claims floorPal[1]=9 -> certPal1.
+	// k2 and k3 also stay certUnknown and always read ghost.
 	hookCalls = 0
 	r = f.TouchAt(ks[2], horizon, now)
 	if hookCalls != 1 || r.Count != 1 || r.Upper != 10 || r.Degraded {
 		t.Fatalf("k2 miss: hook=%d r=%+v, want hook=1 Count=1 Upper=10", hookCalls, r)
 	}
-	if got := g.certAt(slotOf(ks[2])); got != certPal1 || g.floorPal[1].Load() != 9 {
-		t.Fatalf("k2 cert=%d floorPal[1]=%d, want certPal1/9", got, g.floorPal[1].Load())
+	if got := g.certAt(slotOf(ks[2])); got != certUnknown {
+		t.Fatalf("k2 cert=%d, want certUnknown (%d)", got, certUnknown)
 	}
 	hookCalls = 0
 	r = f.TouchAt(ks[2], horizon, now)
-	if hookCalls != 0 || r.Count != 2 || r.Upper != 11 || r.Degraded {
-		t.Fatalf("k2 hit horizon: hook=%d r=%+v, want hook=0 Count=2 Upper=11", hookCalls, r)
+	if hookCalls == 0 || r.Count != 2 || r.Upper != 11 || r.Degraded {
+		t.Fatalf("k2 hit horizon: hook=%d r=%+v, want hook>0 Count=2 Upper=11", hookCalls, r)
 	}
 	hookCalls = 0
 	r = f.TouchAt(ks[2], shortWin, now)
@@ -235,7 +234,6 @@ func TestCertSkipsGhostAndMatchesUpper(t *testing.T) {
 		t.Fatalf("k2 hit shortWin: hook=%d r=%+v, want hook>0 Count=3 Upper=3", hookCalls, r)
 	}
 
-	// k3 sees floor sum 13 with both palette slots taken -> certUnknown (always reads ghost).
 	r = f.TouchAt(ks[3], horizon, now)
 	if r.Count != 1 || r.Upper != 14 || r.Degraded {
 		t.Fatalf("k3 miss: got %+v, want Count=1 Upper=14", r)
@@ -249,15 +247,10 @@ func TestCertSkipsGhostAndMatchesUpper(t *testing.T) {
 		t.Fatalf("k3 hit horizon: hook=%d r=%+v, want hook>0 Count=2 Upper=15", hookCalls, r)
 	}
 
-	// k4 shares floor sum 5 with floorPal[0]; on miss with window<horizon, addSketch runs normally for shortWin.
-	setBloom(bases[4][0], fps[4], 5, floorSl)
-	hookCalls = 0
-	r = f.TouchAt(ks[4], shortWin, now)
-	if got := g.certAt(slotOf(ks[4])); got != certPal0 {
-		t.Fatalf("k4 cert = %d, want certPal0 (%d)", got, certPal0)
-	}
-	if hookCalls < 2 || r.Count != 1 || r.Upper != 1 || r.Degraded {
-		t.Fatalf("k4 shortWin miss: hook=%d r=%+v, want hook>=2 Count=1 Upper=1", hookCalls, r)
+	// Regression: after k1's Bloom bucket expires/resets, k1 must NOT keep a stale +5 Upper.
+	g.advance(floorSl + 3)
+	if r = f.CountAt(ks[1], horizon, now+horizon+1); r.Upper != 0 {
+		t.Fatalf("k1 after ghost expiry: got %+v, want Upper=0", r)
 	}
 }
 

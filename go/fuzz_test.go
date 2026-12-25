@@ -299,7 +299,7 @@ func fuzzCase(seed uint64) (res fuzzResult) {
 		switch upper := r.Upper - s.Upper; {
 		case upper > tr.since(h, now-min(now, w+reach)):
 			bad = fmt.Sprintf("Upper %d (the overflow's %d) > %d events back to %d", r.Upper, s.Upper, tr.since(h, now-min(now, w+reach)), now-min(now, w+reach))
-		case r.Seen && !s.Seen && tr.since(h, lo) <= own:
+		case r.Seen && !s.Seen && !(r.Degraded && f.floorLive(h, window, now)) && tr.since(h, lo) <= own:
 			bad = fmt.Sprintf("Seen with no event since %d", lo)
 		case !r.Seen && tr.since(h, max(lo, tr.newest-min(tr.newest, H))) > own && !f.floorLive(h, window, now) && !(cfg.Overflow < 0 && f.lostRecently(now)):
 			bad = fmt.Sprintf("not Seen with %d events since %d", tr.since(h, max(lo, tr.newest-min(tr.newest, H)))-own, max(lo, tr.newest-min(tr.newest, H)))

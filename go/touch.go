@@ -235,16 +235,7 @@ func (f *Filter) addSketchCert(r *Result, i int, fpd, tg, h, window, now uint64)
 	if c == certClean {
 		return
 	}
-	if window < f.horizon {
-		f.addSketch(r, h, window, now)
-		return
-	}
-	u := g.floorPal[c-certPal0].Load()
-	if u == 0 {
-		f.addSketch(r, h, window, now)
-		return
-	}
-	r.Upper += int(u)
+	f.addSketch(r, h, window, now)
 }
 
 // touch is TouchAt. i0, if not -1, is a slot where a lookup just found h

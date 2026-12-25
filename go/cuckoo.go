@@ -55,11 +55,8 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 		if g := f.gh.Load(); g != nil && now <= g.until.Load() {
 			gr, gok = g.estimate(f.stashID(h, fp, tg), f.horizon, now)
 			checkedGhost = true
-			switch {
-			case !gok:
+			if !gok {
 				mineCert = certClean
-			case gr.Count == 0 && !gr.Saturated && gr.Upper > 0 && gr.Upper < int(ghBloomCntMax):
-				mineCert = g.palCert(uint64(gr.Upper))
 			}
 		}
 	}

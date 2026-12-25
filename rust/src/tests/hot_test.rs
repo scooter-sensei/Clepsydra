@@ -1456,3 +1456,30 @@ fn TestHotOnsetLowered() {
         }
     }
 }
+
+/// The same through miss: a hot key back from the stash, restored by a caller
+/// whose clock is behind its last touch, lowers its entry's onset too.
+#[test]
+fn TestHotOnsetLoweredOnRestore() {
+    let t = T::new("TestHotOnsetLoweredOnRestore");
+    let f = new_test(1000, MINUTE);
+    let (h, at) = (mix64(1), 100 * f.unit);
+    for _ in 0..60 {
+        f.touch_at(h, f.horizon, at + f.unit * 12 / 16);
+    }
+    let (fp, tg) = (fingerprint(h), tag(h));
+    let (i, w0, w1) = f.lookup_stable(h, fp, tg, false);
+    if i < 0 || !is_hot(w1) {
+        fatalf!(t, "slot {i}, hot {}: want a hot entry in the table", is_hot(w1));
+    }
+    f.stash_put(f.stash_id(h, fp, tg), w0, w1, at + f.unit * 12 / 16);
+    f.words[i as usize].store(0, SeqCst);
+    f.words[i as usize + 1].store(0, SeqCst);
+    f.touch_at(h, f.horizon, at + f.unit * 4 / 16);
+    let (_, w0, w1) = f.lookup_stable(h, fp, tg, false);
+    let (v, ok) = f.view_of(f.stash_id(h, fp, tg), w1, w0 & TS_MASK);
+    let want = f.onset_of(at + f.unit * 4 / 16, 100);
+    if !ok || !is_hot(w1) || v.on != want || v.c[0] != 61 {
+        errorf!(t, "restored: hot {}, onset {} (want {want}), count {} (want 61)", is_hot(w1), v.on, v.c[0]);
+    }
+}

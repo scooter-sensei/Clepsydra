@@ -6770,7 +6770,7 @@ launch; failures with reach 0, read against the code.
 
 ### W16's reading (`e6646c1`, run by `lab/w16.sh`, outputs in `lab/w16/`; partial)
 
-Read on the Ryzen host, one launch at a time. Seven of the ten switches were read whole, one was cut, and three have
+Read on the Ryzen host, one launch at a time. Six of the ten switches were read whole, one was cut, and three have
 not been run. The joiner's output over the ten launch directories that exist is `lab/w16/clauses.txt`.
 
 **Clause 4, the gate, FAILS:** `unpoint` is unreached. Its counter is 0 in every counted check (the control reaches it

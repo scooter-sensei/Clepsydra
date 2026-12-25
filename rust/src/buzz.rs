@@ -188,8 +188,9 @@ impl BuzzEntry {
 
     /// log records an admitted event at tick t. Events a horizon old (their
     /// step ends a horizon before t) leave the ring first; a full ring drops
-    /// its oldest step, and the log may from then on miss events up to that
-    /// step's end.
+    /// its oldest step. Either way the log may from then on miss events up to
+    /// that step's end: a caller whose clock is behind t can have an event a
+    /// horizon older than t in its window.
     pub(crate) fn log(&mut self, t: u64, q: u64, horizon: u64) {
         let (mut before, mut n, head) = (self.before(), self.n(), self.head());
         let rq = t.max(self.w0 & TS_MASK) / q;
@@ -197,9 +198,11 @@ impl BuzzEntry {
             // else no step can be a horizon old
             let fq = (t - horizon) / q;
             while n > 0 {
-                if self.step_at((head - n) & 15, rq) >= fq {
+                let s = self.step_at((head - n) & 15, rq);
+                if s >= fq {
                     break;
                 }
+                before = before.max((s + 1) * q - 1) & TS_MASK;
                 n -= 1;
             }
         }

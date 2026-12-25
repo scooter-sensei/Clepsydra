@@ -328,14 +328,15 @@ impl Core {
     /// went with the bit (a move or an eviction copies both), and a later
     /// touch of the key clears it there. Before, it answered false, and the
     /// touch read Saturated false over a spilled register. It clears only
-    /// while no bucket is hot, reading word1 after word0. The count that sets
-    /// the bit writes it in the same step as its register (bump, realign): by
-    /// one 16-byte CAS, under a hold of word1, or over a register already
-    /// full. So a clear that read the bit reads, after it, that register, a
-    /// busy word1 or a later register, and each is hot. The bit is never set
-    /// here: set after the count, on whatever the slot held by then, it was
-    /// lost when a move or an eviction took the key's words between the two,
-    /// and a window that missed the spill then read below the truth.
+    /// while no bucket is hot, in one step with the word1 that says so
+    /// (swap2). By a CAS of word0 alone, the clear could come after two later
+    /// touches, one that filled the newest bucket and one that spilled: that
+    /// one found the bit still set and left it, and the clear took it. The
+    /// count that sets the bit writes it in the same step as its register
+    /// (bump, realign). The bit is never set here: set after the count, on
+    /// whatever the slot held by then, it was lost when a move or an eviction
+    /// took the key's words between the two, and a window that missed the
+    /// spill then read below the truth.
     pub(crate) fn clear_sat(&self, i: isize, fpd: u64) -> bool {
         loop {
             let w0 = ld(self.w(i));
@@ -349,7 +350,8 @@ impl Core {
             if (w1 >> TAG_SHIFT) == TAG_BUSY || hot(w1) {
                 return true; // a busy word1 (realign) may come back with a hot bucket
             }
-            if cas(self.w(i), w0, w0 ^ SAT_BIT) {
+            hooks::CLEARING.run(i);
+            if self.swap2(i, w0, w1, w0 ^ SAT_BIT, w1, w1 >> TAG_SHIFT) {
                 return false;
             }
         }

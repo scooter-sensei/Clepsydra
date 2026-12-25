@@ -8,7 +8,7 @@ use super::check::*;
 use super::helpers::*;
 use crate::hooks;
 use crate::hot::{HOT_IDX_SHIFT, hot_idx, is_hot};
-use crate::register::pack;
+use crate::register::{REG_MASK, pack};
 use crate::slots::*;
 use crate::stash::{STASH_WAYS, StashEntry};
 use crate::{Config, Filter};
@@ -893,8 +893,9 @@ fn fill_stash_set(f: &Filter, id: u64, now: u64) {
     }
 }
 
-/// A register full in every bucket.
+/// A register full in every bucket, and its events.
 const FULL: [u64; 7] = [31, 31, 63, 127, 255, 255, 511];
+const FULL_COUNT: i64 = 31 + 31 + 63 + 127 + 255 + 255 + 511;
 
 /// K's identity and words, its slot emptied.
 fn take_out(f: &Filter, k: u64) -> (u64, u64, u64) {
@@ -1249,6 +1250,136 @@ fn TestStaleAddKeepsPromotedEntry() {
             errorf!(t, "{mode}: setup: word1 {:#x}, want {w1:#x} again", again.load(SeqCst));
         }
         want_count(&t, mode, &f, k, 1, T0, 41);
+    });
+}
+
+/// fullRig: K2 hot in the one entry, and K with a register that is full in
+/// every bucket, nothing spilled yet, all at t0.
+fn full_rig(t: &T, t0: u64) -> (Filter, u64, u64) {
+    let (f, k2) = hot_rig(t, 100, t0);
+    let k = key_at(&f, 7, two_line_fps(&f, 7, 0x7500, 1)[0], 0x5a8);
+    f.touch_at(k, 0, t0);
+    let i = slots_of(&f, k)[0];
+    st(f.w(i + 1), (ld(f.w(i + 1)) & !REG_MASK) | pack(&FULL));
+    (f, k, k2)
+}
+
+/// TestPromotionSeesSpill (claims A54): K's register is full, and two touches
+/// overflow it, T1 with no entry free and T2 promoting K. T1 can't count its
+/// event and sets the saturated bit instead; the entry must not go in without
+/// it. First T1 stalls before it sets the bit, and T2's entry is in by then: T1
+/// must look again. Then T2 stalls between its entry and word1, and T1 sets the
+/// bit: T2's entry, copied without it, must not go in. K read 1274 for 1275
+/// events, not Saturated.
+#[test]
+fn TestPromotionSeesSpill() {
+    let t = T::new("TestPromotionSeesSpill");
+    for first in ["promotion", "spill"] {
+        realign_modes(|mode| {
+            const T0: u64 = 61_000;
+            let (f, k, k2) = full_rig(&t, T0);
+            let f = Arc::new(f);
+            let free = move |f: &Filter| f.touch_at(k2, 0, T0 + 7 * f.unit); // K2's entry handed back
+            let other = Arc::new(AtomicBool::new(false));
+            if first == "spill" {
+                free(&f);
+            }
+            let hook = set_hook(if first == "promotion" { &hooks::BUMPING } else { &hooks::HOT_TAKEN }, {
+                let (f, other) = (f.clone(), other.clone());
+                move |_| {
+                    if !other.swap(true, SeqCst) {
+                        if first == "promotion" {
+                            free(&f);
+                        }
+                        f.touch_at(k, 0, T0); // T2, or T1
+                    }
+                }
+            });
+            f.touch_at(k, 0, T0);
+            drop(hook);
+            if !other.load(SeqCst) || f.promoted() < 2 || f.hot_refused() == 0 {
+                fatalf!(t, "{first}/{mode}: other touch {}, promoted {}, refused {}", other.load(SeqCst), f.promoted(), f.hot_refused());
+            }
+            want_count(&t, &format!("{first}/{mode}"), &f, k, f.horizon, T0, FULL_COUNT + 2);
+        });
+    }
+}
+
+/// TestPromotionChecksUnit (claims A54): K is so fast that its register is
+/// full within every unit, with no entry free. One comes free, and a touch T
+/// of K takes it, copies the register, and stalls over the start of the next
+/// unit. 1300 events there fill the register again: word1 is what T copied, bit
+/// for bit, and stands for another unit. T's entry, dated to the old one, must
+/// not go in: K read 32 for the new unit's 1300 events, not Saturated.
+#[test]
+fn TestPromotionChecksUnit() {
+    let t = T::new("TestPromotionChecksUnit");
+    realign_modes(|mode| {
+        const T0: u64 = 61_000;
+        let (f, k, k2) = full_rig(&t, T0);
+        let f = Arc::new(f);
+        let i = slots_of(&f, k)[0];
+        f.touch_at(k, 0, T0); // spilled: Saturated
+        f.touch_at(k2, 0, T0 + 7 * f.unit); // its entry handed back
+        let w1 = ld(f.w(i + 1));
+        let (stalled, again) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)));
+        let hook = set_hook(&hooks::HOT_TAKEN, {
+            let (f, stalled, again) = (f.clone(), stalled.clone(), again.clone());
+            move |_| {
+                if !stalled.swap(true, SeqCst) {
+                    for _ in 0..1300 {
+                        f.touch_at(k, 0, T0 + f.unit);
+                    }
+                    again.store(ld(f.w(i + 1)), SeqCst);
+                }
+            }
+        });
+        f.touch_at(k, 0, T0); // T
+        drop(hook);
+        if !stalled.load(SeqCst) {
+            fatalf!(t, "{mode}: T was not promoting K");
+        }
+        if again.load(SeqCst) != w1 {
+            errorf!(t, "{mode}: setup: word1 {:#x}, want {w1:#x} again", again.load(SeqCst));
+        }
+        want_count(&t, mode, &f, k, 1, T0 + f.unit, 1300);
+    });
+}
+
+/// TestClearSatChecksRegister (claims A54): K's saturated bit is left over
+/// from a bucket that has aged out. A touch C finds no bucket hot and stalls
+/// before it clears the bit. Two touches fill the newest bucket and spill: the
+/// second finds the bit set and leaves it so. C's clear must not take it: K
+/// read 31 for the unit's 32 events, not Saturated.
+#[test]
+fn TestClearSatChecksRegister() {
+    let t = T::new("TestClearSatChecksRegister");
+    realign_modes(|mode| {
+        const T0: u64 = 61_000;
+        let mut f = new_minute_filter(1000);
+        f.tweak(|c| c.hot_n = 0);
+        let f = Arc::new(f);
+        let k = key_at(&f, 7, two_line_fps(&f, 7, 0x7100, 1)[0], 0x5a5);
+        for _ in 0..29 {
+            f.touch_at(k, 0, T0);
+        }
+        f.w(slots_of(&f, k)[0]).fetch_or(SAT_BIT, SeqCst);
+        let stalled = Arc::new(AtomicBool::new(false));
+        let hook = set_hook(&hooks::CLEARING, {
+            let (f, stalled) = (f.clone(), stalled.clone());
+            move |_| {
+                if !stalled.swap(true, SeqCst) {
+                    f.touch_at(k, 0, T0);
+                    f.touch_at(k, 0, T0);
+                }
+            }
+        });
+        f.touch_at(k, 0, T0); // C
+        drop(hook);
+        if !stalled.load(SeqCst) {
+            fatalf!(t, "{mode}: C did not clear the bit");
+        }
+        want_count(&t, mode, &f, k, 1, T0, 32);
     });
 }
 

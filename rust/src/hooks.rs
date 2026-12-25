@@ -77,7 +77,8 @@ impl<A: 'static> Hook<A> {
 // the hot entry of its history is closed (hotDrop, unpoint, realign2);
 // HOT_TAKEN after a promotion of the key in slot i takes an entry, before word1
 // points to it; UNPOINTING after bump finds slot i's hot entry not the key's,
-// before a register replaces the pointer.
+// before a register replaces the pointer; CLEARING after clearSat finds no hot
+// bucket in slot i, before it clears the bit.
 pub(crate) static COPIED: Hook = Hook::new();
 pub(crate) static VICTIM: Hook = Hook::new();
 pub(crate) static TAKEN: Hook = Hook::new();
@@ -97,6 +98,7 @@ pub(crate) static SLOT_READ: Hook<isize> = Hook::new();
 pub(crate) static HOT_DROPPING: Hook = Hook::new();
 pub(crate) static HOT_TAKEN: Hook<isize> = Hook::new();
 pub(crate) static UNPOINTING: Hook<isize> = Hook::new();
+pub(crate) static CLEARING: Hook<isize> = Hook::new();
 /// RESTORE_ADD runs in hot_add when it counts a hot restore's touch (slot
 /// -1: miss's add, after the history went in or waits with the touch's
 /// push), before the add (lab/sw W11).

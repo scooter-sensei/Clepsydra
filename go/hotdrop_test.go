@@ -420,7 +420,7 @@ func TestReclaimedEntryIsNotStashed(t *testing.T) {
 	}
 	defer func() { testHookInstalling = nil }()
 	vw0, vw1 := f.words[i], f.words[i+1]
-	if f.evict(p, fingerprint(n)<<48|t0, tag(n)<<tagShift|1, t0, n>>(64-claimStripeBits), nil, i, vw0, vw1) != i || !fired {
+	if f.evict(p, fingerprint(n)<<48|t0, tag(n)<<tagShift|1, t0, n>>(64-claimStripeBits), nil, i, vw0, vw1, nil) != i || !fired {
 		t.Fatal("N did not evict K")
 	}
 	if f.Promoted() != 2 || f.hotGone(f.stashID(k2, fingerprint(k2), tag(k2)), f.words[slotsOf(f, k2)[0]+1]) {

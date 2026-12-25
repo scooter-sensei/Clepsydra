@@ -478,11 +478,15 @@ func (p *stashTable) store(e *stashEntry, ne stashEntry) {
 // before its way is overwritten, and outside ConstantTime an entry of id
 // arrives only under id's claim stripe, which every recall holds (StashScan.tla,
 // whose "foreign" put without the stripe breaks it; TestStashArrivalsHoldStripe).
-// A true answer is checked again under the lock.
-func (f *Filter) stashLive(set []stashEntry, id, now uint64) bool {
+// A true answer is checked again under the lock. With take, an expired hot
+// history of id answers true as well: the lock's pass gives up its entry
+// (tableGet, hotDrop), which answering here would leave held, for a lagging
+// touch to add to where nothing points.
+func (f *Filter) stashLive(set []stashEntry, id, now uint64, take bool) bool {
 	for i := range set {
 		e := &set[i]
-		if atomic.LoadUint64(&e.id) == id && age(now, atomic.LoadUint64(&e.w0)&tsMask) <= f.horizon {
+		if atomic.LoadUint64(&e.id) == id &&
+			(age(now, atomic.LoadUint64(&e.w0)&tsMask) <= f.horizon || take && isHot(atomic.LoadUint64(&e.w1))) {
 			return true
 		}
 	}
@@ -511,7 +515,7 @@ func (f *Filter) tableGet(p *stashTable, id, now uint64, take bool) (w0, w1 uint
 	// Outside ConstantTime a set with no live entry of id (nearly every first
 	// touch's under a flood) answers without its lock (stashLive); ConstantTime
 	// reads under it, its loads the same whatever the key.
-	if !f.ct && !f.stashLive(set, id, now) {
+	if !f.ct && !f.stashLive(set, id, now, take) {
 		return 0, 0, false
 	}
 	mu.Lock()

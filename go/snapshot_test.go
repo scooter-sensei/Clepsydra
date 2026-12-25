@@ -486,3 +486,19 @@ func TestCoarseClockRestoreRefresh(t *testing.T) {
 		t.Errorf("the restored clock reads %d, want about %d", now, shift)
 	}
 }
+
+// The refresher reads the clock, then stores: a restore that moved the cached
+// tick on in between must not be undone by the older reading.
+func TestCoarseClockRefreshNeverGoesBack(t *testing.T) {
+	f, err := New(Config{Capacity: 1, Horizon: time.Minute, CoarseClock: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	ahead := f.Now() + 1<<30
+	f.coarse.Store(ahead)              // as a restore leaves it, ahead of the refresher's reading
+	time.Sleep(100 * time.Millisecond) // many refreshes
+	if now := f.Now(); now < ahead {
+		t.Errorf("a refresh moved the clock back, from %d to %d", ahead, now)
+	}
+}

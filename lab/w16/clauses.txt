@@ -1,0 +1,602 @@
+W16, the drip log's guards, each taken out, against the checks that passed it
+launches present: ['code', 'control-drip', 'control-regrow', 'w4c', 'w4d', 'placed', 'forget', 'kill', 'bump', 'unpoint']; not present: ['promote', 'misscut', 'snap']
+
+The map (a guard against each check: its switched reach, and the control's count of it):
+W16 map: w4c exact unreached kind=recorded reach=- control=-
+W16 map: w4c digest unreached kind=recorded reach=0 control=0
+W16 map: w4c robust unreached kind=recorded reach=0 control=0
+W16 map: w4c conf unreached kind=recorded reach=0 control=0
+W16 map: w4c unit-plain caught kind=property reach=274 control=1372
+W16 map: w4c unit-TF_CT=1 unreached kind=property reach=0 control=0
+W16 map: w4c unit-TF_BG=1 blind kind=property reach=230 control=1303
+W16 map: w4c unit-TF_NOCAS2=1 caught kind=property reach=933 control=2043
+W16 map: w4c races unreached kind=fixed reach=0 control=0
+W16 map: w4c races-race unreached kind=fixed reach=0 control=0
+W16 map: w4c pushonce own kind=sampling reach=- control=26618
+W16 map: w4c pushonce-race own kind=sampling reach=- control=2559
+W16 map: w4c bgc blind kind=sampling reach=177633 control=186391
+W16 map: w4c bgc-race blind kind=sampling reach=21653 control=21101
+W16 map: w4c soak-race blind kind=sampling reach=72 control=58
+W16 map: w4c cfuzz-race caught kind=sampling reach=603 control=2249
+W16 map: w4c w13/legs caught kind=fixed reach=4 control=4
+W16 map: w4c w13/legs-race caught kind=fixed reach=4 control=4
+W16 map: w4c w13/race caught kind=sampling reach=37 control=101
+W16 map: w4c w13/race-race caught kind=sampling reach=7 control=3
+W16 map: w4c w13/w11 caught kind=fixed reach=6 control=6
+W16 map: w4c w13/w7 caught kind=sampling reach=108688 control=114320
+W16 map: w4c w13/cfuzz caught kind=sampling reach=6 control=69972
+W16 map: w4c w13/cfuzz-straggle not run kind=sampling reach=- control=68678
+W16 map: w4c w13/cfuzz-tags not run kind=sampling reach=- control=63923
+W16 map: w4c a unreached kind=recorded reach=0 control=0
+W16 map: w4c b unreached kind=sampling reach=0 control=0
+W16 map: w4c brace unreached kind=sampling reach=0 control=0
+W16 map: w4c bnocas2 caught kind=sampling reach=91 control=91
+W16 map: w4d exact unreached kind=recorded reach=- control=-
+W16 map: w4d digest unreached kind=recorded reach=0 control=0
+W16 map: w4d robust unreached kind=recorded reach=0 control=0
+W16 map: w4d conf unreached kind=recorded reach=0 control=0
+W16 map: w4d unit-plain blind kind=property reach=50 control=239
+W16 map: w4d unit-TF_CT=1 blind kind=property reach=3 control=3
+W16 map: w4d unit-TF_BG=1 blind kind=property reach=42 control=242
+W16 map: w4d unit-TF_NOCAS2=1 blind kind=property reach=60 control=283
+W16 map: w4d races unreached kind=fixed reach=0 control=0
+W16 map: w4d races-race unreached kind=fixed reach=0 control=0
+W16 map: w4d pushonce own kind=sampling reach=- control=4655
+W16 map: w4d pushonce-race own kind=sampling reach=- control=149
+W16 map: w4d bgc blind kind=sampling reach=33638 control=35312
+W16 map: w4d bgc-race blind kind=sampling reach=1299 control=1163
+W16 map: w4d soak-race unreached kind=sampling reach=0 control=0
+W16 map: w4d cfuzz-race blind kind=sampling reach=17 control=27
+W16 map: w4d w13/legs unreached kind=fixed reach=0 control=0
+W16 map: w4d w13/legs-race unreached kind=fixed reach=0 control=0
+W16 map: w4d w13/race unreached kind=sampling reach=0 control=0
+W16 map: w4d w13/race-race unreached kind=sampling reach=0 control=0
+W16 map: w4d w13/w11 unreached kind=fixed reach=0 control=0
+W16 map: w4d w13/w7 caught kind=sampling reach=26469 control=26462
+W16 map: w4d w13/cfuzz caught kind=sampling reach=2 control=2676
+W16 map: w4d w13/cfuzz-straggle not run kind=sampling reach=- control=3463
+W16 map: w4d w13/cfuzz-tags not run kind=sampling reach=- control=1658
+W16 map: w4d a unreached kind=recorded reach=0 control=0
+W16 map: w4d b unreached kind=sampling reach=0 control=0
+W16 map: w4d brace unreached kind=sampling reach=0 control=0
+W16 map: w4d bnocas2 unreached kind=sampling reach=0 control=0
+W16 map: placed exact unreached kind=recorded reach=- control=-
+W16 map: placed digest unreached kind=recorded reach=0 control=0
+W16 map: placed robust unreached kind=recorded reach=0 control=0
+W16 map: placed conf unreached kind=recorded reach=0 control=0
+W16 map: placed unit-plain blind kind=property reach=1 control=15
+W16 map: placed unit-TF_CT=1 unreached kind=property reach=0 control=0
+W16 map: placed unit-TF_BG=1 unreached kind=property reach=0 control=0
+W16 map: placed unit-TF_NOCAS2=1 blind kind=property reach=1 control=15
+W16 map: placed races unreached kind=fixed reach=0 control=0
+W16 map: placed races-race unreached kind=fixed reach=0 control=0
+W16 map: placed pushonce unreached kind=sampling reach=0 control=0
+W16 map: placed pushonce-race unreached kind=sampling reach=0 control=0
+W16 map: placed bgc unreached kind=sampling reach=0 control=0
+W16 map: placed bgc-race unreached kind=sampling reach=0 control=0
+W16 map: placed soak-race unreached kind=sampling reach=0 control=0
+W16 map: placed cfuzz-race unreached kind=sampling reach=0 control=0
+W16 map: placed w13/legs unreached kind=fixed reach=0 control=6
+W16 map: placed w13/legs-race unreached kind=fixed reach=0 control=6
+W16 map: placed w13/race own kind=sampling reach=- control=101
+W16 map: placed w13/race-race own kind=sampling reach=- control=3
+W16 map: placed w13/w11 own kind=fixed reach=- control=8
+W16 map: placed w13/w7 unreached kind=sampling reach=0 control=0
+W16 map: placed w13/cfuzz blind kind=sampling reach=2 control=3
+W16 map: placed w13/cfuzz-straggle caught kind=sampling reach=11 control=6
+W16 map: placed w13/cfuzz-tags not run kind=sampling reach=- control=6
+W16 map: placed a unreached kind=recorded reach=0 control=0
+W16 map: placed b unreached kind=sampling reach=0 control=0
+W16 map: placed brace unreached kind=sampling reach=0 control=0
+W16 map: placed bnocas2 unreached kind=sampling reach=0 control=0
+W16 map: forget exact unreached kind=recorded reach=- control=-
+W16 map: forget digest unreached kind=recorded reach=0 control=0
+W16 map: forget robust unreached kind=recorded reach=0 control=0
+W16 map: forget conf unreached kind=recorded reach=0 control=0
+W16 map: forget unit-plain unreached kind=property reach=0 control=8
+W16 map: forget unit-TF_CT=1 unreached kind=property reach=0 control=8
+W16 map: forget unit-TF_BG=1 blind kind=property reach=3 control=11
+W16 map: forget unit-TF_NOCAS2=1 blind kind=property reach=12 control=8
+W16 map: forget races unreached kind=fixed reach=0 control=8
+W16 map: forget races-race unreached kind=fixed reach=0 control=8
+W16 map: forget pushonce unreached kind=sampling reach=0 control=0
+W16 map: forget pushonce-race unreached kind=sampling reach=0 control=0
+W16 map: forget bgc unreached kind=sampling reach=0 control=0
+W16 map: forget bgc-race unreached kind=sampling reach=0 control=0
+W16 map: forget soak-race unreached kind=sampling reach=0 control=0
+W16 map: forget cfuzz-race blind kind=sampling reach=37 control=37
+W16 map: forget w13/legs unreached kind=fixed reach=0 control=0
+W16 map: forget w13/legs-race unreached kind=fixed reach=0 control=0
+W16 map: forget w13/race unreached kind=sampling reach=0 control=0
+W16 map: forget w13/race-race unreached kind=sampling reach=0 control=0
+W16 map: forget w13/w11 unreached kind=fixed reach=0 control=0
+W16 map: forget w13/w7 unreached kind=sampling reach=0 control=0
+W16 map: forget w13/cfuzz blind kind=sampling reach=4878 control=4567
+W16 map: forget w13/cfuzz-straggle blind kind=sampling reach=9159 control=8881
+W16 map: forget w13/cfuzz-tags blind kind=sampling reach=5091 control=5131
+W16 map: forget a unreached kind=recorded reach=0 control=0
+W16 map: forget b caught kind=sampling reach=4 control=6
+W16 map: forget brace unreached kind=sampling reach=0 control=0
+W16 map: forget bnocas2 caught kind=sampling reach=14 control=24
+W16 map: kill exact unreached kind=recorded reach=- control=-
+W16 map: kill digest unreached kind=recorded reach=0 control=0
+W16 map: kill robust unreached kind=recorded reach=0 control=0
+W16 map: kill conf unreached kind=recorded reach=0 control=0
+W16 map: kill unit-plain blind kind=property reach=504 control=490
+W16 map: kill unit-TF_CT=1 blind kind=property reach=197 control=117
+W16 map: kill unit-TF_BG=1 blind kind=property reach=425 control=482
+W16 map: kill unit-TF_NOCAS2=1 blind kind=property reach=420 control=415
+W16 map: kill races blind kind=fixed reach=7 control=11
+W16 map: kill races-race blind kind=fixed reach=7 control=11
+W16 map: kill pushonce unreached kind=sampling reach=0 control=0
+W16 map: kill pushonce-race unreached kind=sampling reach=0 control=0
+W16 map: kill bgc unreached kind=sampling reach=0 control=0
+W16 map: kill bgc-race unreached kind=sampling reach=0 control=0
+W16 map: kill soak-race unreached kind=sampling reach=0 control=0
+W16 map: kill cfuzz-race blind kind=sampling reach=343354 control=321596
+W16 map: kill w13/legs unreached kind=fixed reach=0 control=0
+W16 map: kill w13/legs-race unreached kind=fixed reach=0 control=0
+W16 map: kill w13/race unreached kind=sampling reach=0 control=0
+W16 map: kill w13/race-race unreached kind=sampling reach=0 control=0
+W16 map: kill w13/w11 unreached kind=fixed reach=0 control=0
+W16 map: kill w13/w7 unreached kind=sampling reach=0 control=0
+W16 map: kill w13/cfuzz caught kind=sampling reach=3590666 control=35690272
+W16 map: kill w13/cfuzz-straggle not run kind=sampling reach=- control=59988562
+W16 map: kill w13/cfuzz-tags not run kind=sampling reach=- control=35854967
+W16 map: kill a blind kind=recorded reach=49298 control=49298
+W16 map: kill b blind kind=sampling reach=129124 control=129091
+W16 map: kill brace blind kind=sampling reach=8043 control=8035
+W16 map: kill bnocas2 blind kind=sampling reach=59626 control=59611
+W16 map: bump exact unreached kind=recorded reach=- control=-
+W16 map: bump digest unreached kind=recorded reach=0 control=0
+W16 map: bump robust unreached kind=recorded reach=0 control=0
+W16 map: bump conf unreached kind=recorded reach=0 control=0
+W16 map: bump unit-plain blind kind=property reach=13 control=36
+W16 map: bump unit-TF_CT=1 unreached kind=property reach=0 control=10
+W16 map: bump unit-TF_BG=1 blind kind=property reach=7 control=30
+W16 map: bump unit-TF_NOCAS2=1 blind kind=property reach=9 control=36
+W16 map: bump races unreached kind=fixed reach=0 control=10
+W16 map: bump races-race unreached kind=fixed reach=0 control=10
+W16 map: bump pushonce unreached kind=sampling reach=0 control=0
+W16 map: bump pushonce-race unreached kind=sampling reach=0 control=0
+W16 map: bump bgc unreached kind=sampling reach=0 control=0
+W16 map: bump bgc-race unreached kind=sampling reach=0 control=0
+W16 map: bump soak-race unreached kind=sampling reach=0 control=0
+W16 map: bump cfuzz-race blind kind=sampling reach=226 control=217
+W16 map: bump w13/legs unreached kind=fixed reach=0 control=0
+W16 map: bump w13/legs-race unreached kind=fixed reach=0 control=0
+W16 map: bump w13/race unreached kind=sampling reach=0 control=0
+W16 map: bump w13/race-race unreached kind=sampling reach=0 control=0
+W16 map: bump w13/w11 unreached kind=fixed reach=0 control=0
+W16 map: bump w13/w7 unreached kind=sampling reach=0 control=0
+W16 map: bump w13/cfuzz blind kind=sampling reach=17104 control=18386
+W16 map: bump w13/cfuzz-straggle not run kind=sampling reach=- control=30095
+W16 map: bump w13/cfuzz-tags not run kind=sampling reach=- control=19128
+W16 map: bump a not run kind=recorded reach=- control=0
+W16 map: bump b not run kind=sampling reach=- control=88
+W16 map: bump brace not run kind=sampling reach=- control=52
+W16 map: bump bnocas2 not run kind=sampling reach=- control=130
+W16 map: unpoint exact unreached kind=recorded reach=- control=-
+W16 map: unpoint digest unreached kind=recorded reach=0 control=0
+W16 map: unpoint robust unreached kind=recorded reach=0 control=0
+W16 map: unpoint conf unreached kind=recorded reach=0 control=0
+W16 map: unpoint unit-plain unreached kind=property reach=0 control=2
+W16 map: unpoint unit-TF_CT=1 unreached kind=property reach=0 control=2
+W16 map: unpoint unit-TF_BG=1 unreached kind=property reach=0 control=2
+W16 map: unpoint unit-TF_NOCAS2=1 unreached kind=property reach=0 control=1
+W16 map: unpoint races unreached kind=fixed reach=0 control=2
+W16 map: unpoint races-race unreached kind=fixed reach=0 control=2
+W16 map: unpoint pushonce unreached kind=sampling reach=0 control=0
+W16 map: unpoint pushonce-race unreached kind=sampling reach=0 control=0
+W16 map: unpoint bgc unreached kind=sampling reach=0 control=0
+W16 map: unpoint bgc-race unreached kind=sampling reach=0 control=0
+W16 map: unpoint soak-race unreached kind=sampling reach=0 control=0
+W16 map: unpoint cfuzz-race unreached kind=sampling reach=0 control=0
+W16 map: unpoint w13/legs unreached kind=fixed reach=0 control=0
+W16 map: unpoint w13/legs-race unreached kind=fixed reach=0 control=0
+W16 map: unpoint w13/race unreached kind=sampling reach=0 control=0
+W16 map: unpoint w13/race-race unreached kind=sampling reach=0 control=0
+W16 map: unpoint w13/w11 unreached kind=fixed reach=0 control=0
+W16 map: unpoint w13/w7 unreached kind=sampling reach=0 control=0
+W16 map: unpoint w13/cfuzz unreached kind=sampling reach=0 control=0
+W16 map: unpoint w13/cfuzz-straggle unreached kind=sampling reach=0 control=0
+W16 map: unpoint w13/cfuzz-tags unreached kind=sampling reach=0 control=0
+W16 map: unpoint a unreached kind=recorded reach=0 control=0
+W16 map: unpoint b unreached kind=sampling reach=0 control=0
+W16 map: unpoint brace unreached kind=sampling reach=0 control=0
+W16 map: unpoint bnocas2 unreached kind=sampling reach=0 control=0
+W16 map: promote exact not run kind=recorded reach=- control=-
+W16 map: promote digest not run kind=recorded reach=- control=0
+W16 map: promote robust not run kind=recorded reach=- control=0
+W16 map: promote conf not run kind=recorded reach=- control=0
+W16 map: promote unit-plain not run kind=property reach=- control=2
+W16 map: promote unit-TF_CT=1 not run kind=property reach=- control=2
+W16 map: promote unit-TF_BG=1 not run kind=property reach=- control=2
+W16 map: promote unit-TF_NOCAS2=1 not run kind=property reach=- control=1
+W16 map: promote races not run kind=fixed reach=- control=2
+W16 map: promote races-race not run kind=fixed reach=- control=2
+W16 map: promote pushonce not run kind=sampling reach=- control=0
+W16 map: promote pushonce-race not run kind=sampling reach=- control=0
+W16 map: promote bgc not run kind=sampling reach=- control=0
+W16 map: promote bgc-race not run kind=sampling reach=- control=0
+W16 map: promote soak-race not run kind=sampling reach=- control=0
+W16 map: promote cfuzz-race not run kind=sampling reach=- control=1
+W16 map: promote w13/legs not run kind=fixed reach=- control=0
+W16 map: promote w13/legs-race not run kind=fixed reach=- control=0
+W16 map: promote w13/race not run kind=sampling reach=- control=0
+W16 map: promote w13/race-race not run kind=sampling reach=- control=0
+W16 map: promote w13/w11 not run kind=fixed reach=- control=0
+W16 map: promote w13/w7 not run kind=sampling reach=- control=0
+W16 map: promote w13/cfuzz not run kind=sampling reach=- control=7
+W16 map: promote w13/cfuzz-straggle not run kind=sampling reach=- control=18
+W16 map: promote w13/cfuzz-tags not run kind=sampling reach=- control=4
+W16 map: promote a not run kind=recorded reach=- control=0
+W16 map: promote b not run kind=sampling reach=- control=0
+W16 map: promote brace not run kind=sampling reach=- control=0
+W16 map: promote bnocas2 not run kind=sampling reach=- control=0
+W16 map: misscut exact not run kind=recorded reach=- control=-
+W16 map: misscut digest not run kind=recorded reach=- control=0
+W16 map: misscut robust not run kind=recorded reach=- control=0
+W16 map: misscut conf not run kind=recorded reach=- control=0
+W16 map: misscut unit-plain not run kind=property reach=- control=1
+W16 map: misscut unit-TF_CT=1 not run kind=property reach=- control=1
+W16 map: misscut unit-TF_BG=1 not run kind=property reach=- control=1
+W16 map: misscut unit-TF_NOCAS2=1 not run kind=property reach=- control=1
+W16 map: misscut races not run kind=fixed reach=- control=1
+W16 map: misscut races-race not run kind=fixed reach=- control=1
+W16 map: misscut pushonce not run kind=sampling reach=- control=0
+W16 map: misscut pushonce-race not run kind=sampling reach=- control=0
+W16 map: misscut bgc not run kind=sampling reach=- control=0
+W16 map: misscut bgc-race not run kind=sampling reach=- control=0
+W16 map: misscut soak-race not run kind=sampling reach=- control=0
+W16 map: misscut cfuzz-race not run kind=sampling reach=- control=0
+W16 map: misscut w13/legs not run kind=fixed reach=- control=0
+W16 map: misscut w13/legs-race not run kind=fixed reach=- control=0
+W16 map: misscut w13/race not run kind=sampling reach=- control=0
+W16 map: misscut w13/race-race not run kind=sampling reach=- control=0
+W16 map: misscut w13/w11 not run kind=fixed reach=- control=0
+W16 map: misscut w13/w7 not run kind=sampling reach=- control=0
+W16 map: misscut w13/cfuzz not run kind=sampling reach=- control=30
+W16 map: misscut w13/cfuzz-straggle not run kind=sampling reach=- control=1
+W16 map: misscut w13/cfuzz-tags not run kind=sampling reach=- control=2
+W16 map: misscut a not run kind=recorded reach=- control=0
+W16 map: misscut b not run kind=sampling reach=- control=0
+W16 map: misscut brace not run kind=sampling reach=- control=0
+W16 map: misscut bnocas2 not run kind=sampling reach=- control=0
+W16 map: snap exact not run kind=recorded reach=- control=-
+W16 map: snap digest not run kind=recorded reach=- control=0
+W16 map: snap robust not run kind=recorded reach=- control=0
+W16 map: snap conf not run kind=recorded reach=- control=0
+W16 map: snap unit-plain not run kind=property reach=- control=217
+W16 map: snap unit-TF_CT=1 not run kind=property reach=- control=3
+W16 map: snap unit-TF_BG=1 not run kind=property reach=- control=174
+W16 map: snap unit-TF_NOCAS2=1 not run kind=property reach=- control=206
+W16 map: snap races not run kind=fixed reach=- control=2
+W16 map: snap races-race not run kind=fixed reach=- control=2
+W16 map: snap pushonce not run kind=sampling reach=- control=0
+W16 map: snap pushonce-race not run kind=sampling reach=- control=0
+W16 map: snap bgc not run kind=sampling reach=- control=0
+W16 map: snap bgc-race not run kind=sampling reach=- control=0
+W16 map: snap soak-race not run kind=sampling reach=- control=0
+W16 map: snap cfuzz-race not run kind=sampling reach=- control=463
+W16 map: snap w13/legs not run kind=fixed reach=- control=0
+W16 map: snap w13/legs-race not run kind=fixed reach=- control=0
+W16 map: snap w13/race not run kind=sampling reach=- control=0
+W16 map: snap w13/race-race not run kind=sampling reach=- control=0
+W16 map: snap w13/w11 not run kind=fixed reach=- control=0
+W16 map: snap w13/w7 not run kind=sampling reach=- control=0
+W16 map: snap w13/cfuzz not run kind=sampling reach=- control=1978
+W16 map: snap w13/cfuzz-straggle not run kind=sampling reach=- control=2006
+W16 map: snap w13/cfuzz-tags not run kind=sampling reach=- control=2368
+W16 map: snap a not run kind=recorded reach=- control=0
+W16 map: snap b not run kind=sampling reach=- control=0
+W16 map: snap brace not run kind=sampling reach=- control=0
+W16 map: snap bnocas2 not run kind=sampling reach=- control=2
+
+The catches, and the failures that are not:
+W16 catch: w4c unit-plain: failing process's reach 274: failing ['TestConformance', 'TestCountsLastTouchWhole', 'TestDripHotRestoreFresh', 'TestDripHotRestoreLegs', 'TestDripHotRestorePushOnce', 'TestMerge', 'TestUnitOfMatchesDivision'], W4e's ['TestConformance', 'TestCountsLastTouchWhole', 'TestMerge', 'TestUnitOfMatchesDivision']
+W16 catch: w4c unit-TF_NOCAS2=1: failing process's reach 933: failing ['TestConformance', 'TestCountsLastTouchWhole', 'TestDripHotRestoreFresh', 'TestDripHotRestoreLegs', 'TestDripHotRestorePushOnce', 'TestMerge', 'TestUnitOfMatchesDivision'], W4e's ['TestConformance', 'TestCountsLastTouchWhole', 'TestMerge', 'TestUnitOfMatchesDivision']
+W16 catch: w4c cfuzz-race: failing process's reach 603: TestFuzzConcurrent FAIL, a crash False, failing kinds {'high': 2}
+W16 catch: w4c w13/legs: failing process's reach 4: leg 1: 1 notes, log twice, push twice, read on the head once
+W16 catch: w4c w13/legs-race: failing process's reach 4: leg 1: 1 notes, log twice, push twice, read on the head once
+W16 catch: w4c w13/race: failing process's reach 37: 37 rounds log twice beside push twice
+W16 catch: w4c w13/race-race: failing process's reach 7: 7 rounds log twice beside push twice
+W16 catch: w4c w13/w11: failing process's reach 6: W11's and W4e's tests: not passed ['TestDripHotRestoreLegs', 'TestDripHotRestorePushOnce']
+W16 catch: w4c w13/w7: failing process's reach 108688: bg spread: calls 172800000, twice 108129
+W16 catch: w4c w13/cfuzz: failing process's reach 6: 1 cases with a touch twice
+W16 catch: w4c bnocas2: failing process's reach 91: none plain rep 2: the audit finds bad=6 of 1297472
+W16 catch: w4d w13/w7: failing process's reach 26469: bg spread: calls 172800000, twice 16032
+W16 catch: w4d w13/cfuzz: failing process's reach 2: 2 cases with a touch twice
+W16 catch: placed w13/cfuzz-straggle: failing process's reach 11: 1 cases with a touch twice
+W16 catch: forget b: failing process's reach 4: jitter:1000 bg rep 1: the audit finds bad=6 of 1298703
+W16 catch: forget bnocas2: failing process's reach 14: jitter:100 bg rep 1: the audit finds bad=2 of 1298094
+W16 catch: kill w13/cfuzz: failing process's reach 3590666: failing case lines 1, failing kinds {'high': 2}, TestFuzzConcurrent FAIL
+
+Each check's reach and time (the switch's count; a control's, each switch of its build):
+W16 check: control-drip sight time=4s reach=forget:8,kill:19 keyed=done
+W16 check: control-drip exact time=21s reach=- keyed=done
+W16 check: control-drip digest time=71s reach=forget:0,kill:0 keyed=done
+W16 check: control-drip robust time=22s reach=forget:0,kill:0 keyed=done
+W16 check: control-drip conf time=0s reach=forget:0,kill:0 keyed=done
+W16 check: control-drip unit-plain time=51s reach=forget:8,kill:490 keyed=done
+W16 check: control-drip unit-TF_CT=1 time=29s reach=forget:8,kill:117 keyed=done
+W16 check: control-drip unit-TF_BG=1 time=24s reach=forget:11,kill:482 keyed=done
+W16 check: control-drip unit-TF_NOCAS2=1 time=46s reach=forget:8,kill:415 keyed=done
+W16 check: control-drip races time=1s reach=forget:8,kill:11 keyed=done
+W16 check: control-drip races-race time=6s reach=forget:8,kill:11 keyed=done
+W16 check: control-drip pushonce time=9s reach=forget:0,kill:0 keyed=done
+W16 check: control-drip pushonce-race time=18s reach=forget:0,kill:0 keyed=done
+W16 check: control-drip bgc time=790s reach=forget:0,kill:0 keyed=runs=200 fails=0; done
+W16 check: control-drip bgc-race time=221s reach=forget:0,kill:0 keyed=runs=20 fails=0; done
+W16 check: control-drip soak-race time=301s reach=forget:0,kill:0 keyed=done
+W16 check: control-drip cfuzz-race time=305s reach=forget:37,kill:321596 keyed=done
+W16 check: control-drip w13/legs time=3s reach=forget:0,kill:0 keyed=done
+W16 check: control-drip w13/legs-race time=7s reach=forget:0,kill:0 keyed=done
+W16 check: control-drip w13/race time=29s reach=forget:0,kill:0 keyed=done
+W16 check: control-drip w13/race-race time=25s reach=forget:0,kill:0 keyed=done
+W16 check: control-drip w13/w11 time=0s reach=forget:0,kill:0 keyed=done
+W16 check: control-drip w13/w7 time=49s reach=forget:0,kill:0 keyed=done
+W16 check: control-drip w13/cfuzz time=3602s reach=forget:4567,kill:35690272 keyed=done
+W16 check: control-drip w13/cfuzz-straggle time=3602s reach=forget:8881,kill:59988562 keyed=done
+W16 check: control-drip w13/cfuzz-tags time=3601s reach=forget:5131,kill:35854967 keyed=done
+W16 check: control-drip a time=32s reach=forget:0,kill:49298 keyed=done
+W16 check: control-drip b time=1209s reach=forget:6,kill:129091 keyed=done
+W16 check: control-drip brace time=49s reach=forget:0,kill:8035 keyed=done
+W16 check: control-drip bnocas2 time=610s reach=forget:24,kill:59611 keyed=done
+W16 check: control-regrow sight time=64s reach=w4c:108149,w4d:21594,placed:232,bump:10,unpoint:2,promote:2,misscut:1,snap:3 keyed=done
+W16 check: control-regrow exact time=21s reach=- keyed=done
+W16 check: control-regrow digest time=72s reach=w4c:0,w4d:0,placed:0,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow robust time=18s reach=w4c:0,w4d:0,placed:0,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow conf time=1s reach=w4c:0,w4d:0,placed:0,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow unit-plain time=49s reach=w4c:1372,w4d:239,placed:15,bump:36,unpoint:2,promote:2,misscut:1,snap:217 keyed=done
+W16 check: control-regrow unit-TF_CT=1 time=29s reach=w4c:0,w4d:3,placed:0,bump:10,unpoint:2,promote:2,misscut:1,snap:3 keyed=done
+W16 check: control-regrow unit-TF_BG=1 time=24s reach=w4c:1303,w4d:242,placed:0,bump:30,unpoint:2,promote:2,misscut:1,snap:174 keyed=done
+W16 check: control-regrow unit-TF_NOCAS2=1 time=47s reach=w4c:2043,w4d:283,placed:15,bump:36,unpoint:1,promote:1,misscut:1,snap:206 keyed=done
+W16 check: control-regrow races time=0s reach=w4c:0,w4d:0,placed:0,bump:10,unpoint:2,promote:2,misscut:1,snap:2 keyed=done
+W16 check: control-regrow races-race time=7s reach=w4c:0,w4d:0,placed:0,bump:10,unpoint:2,promote:2,misscut:1,snap:2 keyed=done
+W16 check: control-regrow pushonce time=9s reach=w4c:26618,w4d:4655,placed:0,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow pushonce-race time=17s reach=w4c:2559,w4d:149,placed:0,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow bgc time=798s reach=w4c:186391,w4d:35312,placed:0,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=runs=200 fails=0; done
+W16 check: control-regrow bgc-race time=221s reach=w4c:21101,w4d:1163,placed:0,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=runs=20 fails=0; done
+W16 check: control-regrow soak-race time=302s reach=w4c:58,w4d:0,placed:0,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow cfuzz-race time=305s reach=w4c:2249,w4d:27,placed:0,bump:217,unpoint:0,promote:1,misscut:0,snap:463 keyed=done
+W16 check: control-regrow w13/legs time=3s reach=w4c:4,w4d:0,placed:6,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow w13/legs-race time=6s reach=w4c:4,w4d:0,placed:6,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow w13/race time=28s reach=w4c:101,w4d:0,placed:101,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow w13/race-race time=24s reach=w4c:3,w4d:0,placed:3,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow w13/w11 time=1s reach=w4c:6,w4d:0,placed:8,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow w13/w7 time=46s reach=w4c:114320,w4d:26462,placed:0,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow w13/cfuzz time=3602s reach=w4c:69972,w4d:2676,placed:3,bump:18386,unpoint:0,promote:7,misscut:30,snap:1978 keyed=done
+W16 check: control-regrow w13/cfuzz-straggle time=3600s reach=w4c:68678,w4d:3463,placed:6,bump:30095,unpoint:0,promote:18,misscut:1,snap:2006 keyed=done
+W16 check: control-regrow w13/cfuzz-tags time=3604s reach=w4c:63923,w4d:1658,placed:6,bump:19128,unpoint:0,promote:4,misscut:2,snap:2368 keyed=done
+W16 check: control-regrow a time=31s reach=w4c:0,w4d:0,placed:0,bump:0,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow b time=1005s reach=w4c:0,w4d:0,placed:0,bump:88,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow brace time=40s reach=w4c:0,w4d:0,placed:0,bump:52,unpoint:0,promote:0,misscut:0,snap:0 keyed=done
+W16 check: control-regrow bnocas2 time=460s reach=w4c:91,w4d:0,placed:0,bump:130,unpoint:0,promote:0,misscut:0,snap:2 keyed=done
+W16 check: w4c sight time=37s reach=103153 keyed=done
+W16 check: w4c exact time=22s reach=- keyed=done
+W16 check: w4c digest time=73s reach=0 keyed=done
+W16 check: w4c robust time=19s reach=0 keyed=done
+W16 check: w4c conf time=1s reach=0 keyed=done
+W16 check: w4c unit-plain time=48s reach=274 keyed=done
+W16 check: w4c unit-TF_CT=1 time=29s reach=0 keyed=done
+W16 check: w4c unit-TF_BG=1 time=24s reach=230 keyed=done
+W16 check: w4c unit-TF_NOCAS2=1 time=46s reach=933 keyed=done
+W16 check: w4c races time=0s reach=0 keyed=done
+W16 check: w4c races-race time=7s reach=0 keyed=done
+W16 check: w4c pushonce time=0s reach=- keyed=own
+W16 check: w4c pushonce-race time=0s reach=- keyed=own
+W16 check: w4c bgc time=801s reach=177633 keyed=runs=200 fails=0; done
+W16 check: w4c bgc-race time=218s reach=21653 keyed=runs=20 fails=0; done
+W16 check: w4c soak-race time=302s reach=72 keyed=done
+W16 check: w4c cfuzz-race time=141s reach=603 keyed=done
+W16 check: w4c w13/legs time=3s reach=4 keyed=done
+W16 check: w4c w13/legs-race time=5s reach=4 keyed=done
+W16 check: w4c w13/race time=28s reach=37 keyed=done
+W16 check: w4c w13/race-race time=23s reach=7 keyed=done
+W16 check: w4c w13/w11 time=1s reach=6 keyed=done
+W16 check: w4c w13/w7 time=46s reach=108688 keyed=done
+W16 check: w4c w13/cfuzz time=2s reach=6 keyed=done
+W16 check: w4c w13/cfuzz-straggle time=0s reach=- keyed=skipped: caught by w13/cfuzz
+W16 check: w4c w13/cfuzz-tags time=0s reach=- keyed=skipped: caught by w13/cfuzz
+W16 check: w4c a time=31s reach=0 keyed=done
+W16 check: w4c b time=998s reach=0 keyed=done
+W16 check: w4c brace time=36s reach=0 keyed=done
+W16 check: w4c bnocas2 time=456s reach=91 keyed=done
+W16 check: w4d sight time=34s reach=21718 keyed=done
+W16 check: w4d exact time=19s reach=- keyed=done
+W16 check: w4d digest time=74s reach=0 keyed=done
+W16 check: w4d robust time=21s reach=0 keyed=done
+W16 check: w4d conf time=1s reach=0 keyed=done
+W16 check: w4d unit-plain time=49s reach=50 keyed=done
+W16 check: w4d unit-TF_CT=1 time=29s reach=3 keyed=done
+W16 check: w4d unit-TF_BG=1 time=23s reach=42 keyed=done
+W16 check: w4d unit-TF_NOCAS2=1 time=46s reach=60 keyed=done
+W16 check: w4d races time=1s reach=0 keyed=done
+W16 check: w4d races-race time=6s reach=0 keyed=done
+W16 check: w4d pushonce time=0s reach=- keyed=own
+W16 check: w4d pushonce-race time=0s reach=- keyed=own
+W16 check: w4d bgc time=793s reach=33638 keyed=runs=200 fails=0; done
+W16 check: w4d bgc-race time=218s reach=1299 keyed=runs=20 fails=0; done
+W16 check: w4d soak-race time=302s reach=0 keyed=done
+W16 check: w4d cfuzz-race time=303s reach=17 keyed=done
+W16 check: w4d w13/legs time=3s reach=0 keyed=done
+W16 check: w4d w13/legs-race time=7s reach=0 keyed=done
+W16 check: w4d w13/race time=28s reach=0 keyed=done
+W16 check: w4d w13/race-race time=24s reach=0 keyed=done
+W16 check: w4d w13/w11 time=1s reach=0 keyed=done
+W16 check: w4d w13/w7 time=47s reach=26469 keyed=done
+W16 check: w4d w13/cfuzz time=17s reach=2 keyed=done
+W16 check: w4d w13/cfuzz-straggle time=0s reach=- keyed=skipped: caught by w13/cfuzz
+W16 check: w4d w13/cfuzz-tags time=0s reach=- keyed=skipped: caught by w13/cfuzz
+W16 check: w4d a time=31s reach=0 keyed=done
+W16 check: w4d b time=990s reach=0 keyed=done
+W16 check: w4d brace time=37s reach=0 keyed=done
+W16 check: w4d bnocas2 time=461s reach=0 keyed=done
+W16 check: placed sight time=32s reach=147 keyed=done
+W16 check: placed exact time=20s reach=- keyed=done
+W16 check: placed digest time=74s reach=0 keyed=done
+W16 check: placed robust time=22s reach=0 keyed=done
+W16 check: placed conf time=0s reach=0 keyed=done
+W16 check: placed unit-plain time=52s reach=1 keyed=done
+W16 check: placed unit-TF_CT=1 time=30s reach=0 keyed=done
+W16 check: placed unit-TF_BG=1 time=25s reach=0 keyed=done
+W16 check: placed unit-TF_NOCAS2=1 time=46s reach=1 keyed=done
+W16 check: placed races time=1s reach=0 keyed=done
+W16 check: placed races-race time=7s reach=0 keyed=done
+W16 check: placed pushonce time=8s reach=0 keyed=done
+W16 check: placed pushonce-race time=18s reach=0 keyed=done
+W16 check: placed bgc time=803s reach=0 keyed=runs=200 fails=0; done
+W16 check: placed bgc-race time=220s reach=0 keyed=runs=20 fails=0; done
+W16 check: placed soak-race time=302s reach=0 keyed=done
+W16 check: placed cfuzz-race time=304s reach=0 keyed=done
+W16 check: placed w13/legs time=3s reach=0 keyed=done
+W16 check: placed w13/legs-race time=6s reach=0 keyed=done
+W16 check: placed w13/race time=0s reach=- keyed=own
+W16 check: placed w13/race-race time=0s reach=- keyed=own
+W16 check: placed w13/w11 time=0s reach=- keyed=own
+W16 check: placed w13/w7 time=47s reach=0 keyed=done
+W16 check: placed w13/cfuzz time=3600s reach=2 keyed=done
+W16 check: placed w13/cfuzz-straggle time=2047s reach=11 keyed=done
+W16 check: placed w13/cfuzz-tags time=0s reach=- keyed=skipped: caught by w13/cfuzz-straggle
+W16 check: placed a time=31s reach=0 keyed=done
+W16 check: placed b time=1196s reach=0 keyed=done
+W16 check: placed brace time=55s reach=0 keyed=done
+W16 check: placed bnocas2 time=1041s reach=0 keyed=done
+W16 check: forget sight time=4s reach=8 keyed=done
+W16 check: forget exact time=21s reach=- keyed=done
+W16 check: forget digest time=72s reach=0 keyed=done
+W16 check: forget robust time=18s reach=0 keyed=done
+W16 check: forget conf time=1s reach=0 keyed=done
+W16 check: forget unit-plain time=49s reach=0 keyed=done
+W16 check: forget unit-TF_CT=1 time=29s reach=0 keyed=done
+W16 check: forget unit-TF_BG=1 time=24s reach=3 keyed=done
+W16 check: forget unit-TF_NOCAS2=1 time=47s reach=12 keyed=done
+W16 check: forget races time=1s reach=0 keyed=done
+W16 check: forget races-race time=6s reach=0 keyed=done
+W16 check: forget pushonce time=9s reach=0 keyed=done
+W16 check: forget pushonce-race time=17s reach=0 keyed=done
+W16 check: forget bgc time=801s reach=0 keyed=runs=200 fails=0; done
+W16 check: forget bgc-race time=221s reach=0 keyed=runs=20 fails=0; done
+W16 check: forget soak-race time=302s reach=0 keyed=done
+W16 check: forget cfuzz-race time=303s reach=37 keyed=done
+W16 check: forget w13/legs time=3s reach=0 keyed=done
+W16 check: forget w13/legs-race time=6s reach=0 keyed=done
+W16 check: forget w13/race time=28s reach=0 keyed=done
+W16 check: forget w13/race-race time=24s reach=0 keyed=done
+W16 check: forget w13/w11 time=1s reach=0 keyed=done
+W16 check: forget w13/w7 time=46s reach=0 keyed=done
+W16 check: forget w13/cfuzz time=3601s reach=4878 keyed=done
+W16 check: forget w13/cfuzz-straggle time=3601s reach=9159 keyed=done
+W16 check: forget w13/cfuzz-tags time=3601s reach=5091 keyed=done
+W16 check: forget a time=30s reach=0 keyed=done
+W16 check: forget b time=1004s reach=4 keyed=done
+W16 check: forget brace time=40s reach=0 keyed=done
+W16 check: forget bnocas2 time=462s reach=14 keyed=done
+W16 check: kill sight time=4s reach=15 keyed=done
+W16 check: kill exact time=23s reach=- keyed=done
+W16 check: kill digest time=75s reach=0 keyed=done
+W16 check: kill robust time=24s reach=0 keyed=done
+W16 check: kill conf time=1s reach=0 keyed=done
+W16 check: kill unit-plain time=50s reach=504 keyed=done
+W16 check: kill unit-TF_CT=1 time=29s reach=197 keyed=done
+W16 check: kill unit-TF_BG=1 time=24s reach=425 keyed=done
+W16 check: kill unit-TF_NOCAS2=1 time=47s reach=420 keyed=done
+W16 check: kill races time=0s reach=7 keyed=done
+W16 check: kill races-race time=7s reach=7 keyed=done
+W16 check: kill pushonce time=8s reach=0 keyed=done
+W16 check: kill pushonce-race time=17s reach=0 keyed=done
+W16 check: kill bgc time=795s reach=0 keyed=runs=200 fails=0; done
+W16 check: kill bgc-race time=218s reach=0 keyed=runs=20 fails=0; done
+W16 check: kill soak-race time=302s reach=0 keyed=done
+W16 check: kill cfuzz-race time=303s reach=343354 keyed=done
+W16 check: kill w13/legs time=3s reach=0 keyed=done
+W16 check: kill w13/legs-race time=6s reach=0 keyed=done
+W16 check: kill w13/race time=28s reach=0 keyed=done
+W16 check: kill w13/race-race time=24s reach=0 keyed=done
+W16 check: kill w13/w11 time=1s reach=0 keyed=done
+W16 check: kill w13/w7 time=46s reach=0 keyed=done
+W16 check: kill w13/cfuzz time=306s reach=3590666 keyed=done
+W16 check: kill w13/cfuzz-straggle time=0s reach=- keyed=skipped: caught by w13/cfuzz
+W16 check: kill w13/cfuzz-tags time=0s reach=- keyed=skipped: caught by w13/cfuzz
+W16 check: kill a time=30s reach=49298 keyed=done
+W16 check: kill b time=1184s reach=129124 keyed=done
+W16 check: kill brace time=48s reach=8043 keyed=done
+W16 check: kill bnocas2 time=627s reach=59626 keyed=done
+W16 check: bump sight time=3s reach=10 keyed=done
+W16 check: bump exact time=18s reach=- keyed=done
+W16 check: bump digest time=72s reach=0 keyed=done
+W16 check: bump robust time=25s reach=0 keyed=done
+W16 check: bump conf time=0s reach=0 keyed=done
+W16 check: bump unit-plain time=51s reach=13 keyed=done
+W16 check: bump unit-TF_CT=1 time=30s reach=0 keyed=done
+W16 check: bump unit-TF_BG=1 time=25s reach=7 keyed=done
+W16 check: bump unit-TF_NOCAS2=1 time=48s reach=9 keyed=done
+W16 check: bump races time=1s reach=0 keyed=done
+W16 check: bump races-race time=6s reach=0 keyed=done
+W16 check: bump pushonce time=9s reach=0 keyed=done
+W16 check: bump pushonce-race time=17s reach=0 keyed=done
+W16 check: bump bgc time=791s reach=0 keyed=runs=200 fails=0; done
+W16 check: bump bgc-race time=221s reach=0 keyed=runs=20 fails=0; done
+W16 check: bump soak-race time=302s reach=0 keyed=done
+W16 check: bump cfuzz-race time=305s reach=226 keyed=done
+W16 check: bump w13/legs time=3s reach=0 keyed=done
+W16 check: bump w13/legs-race time=6s reach=0 keyed=done
+W16 check: bump w13/race time=28s reach=0 keyed=done
+W16 check: bump w13/race-race time=24s reach=0 keyed=done
+W16 check: bump w13/w11 time=1s reach=0 keyed=done
+W16 check: bump w13/w7 time=46s reach=0 keyed=done
+W16 check: bump w13/cfuzz time=3601s reach=17104 keyed=done
+W16 check: bump w13/cfuzz-straggle time=- reach=- keyed=none
+W16 check: bump w13/cfuzz-tags time=- reach=- keyed=none
+W16 check: bump a time=- reach=- keyed=none
+W16 check: bump b time=- reach=- keyed=none
+W16 check: bump brace time=- reach=- keyed=none
+W16 check: bump bnocas2 time=- reach=- keyed=none
+W16 check: unpoint sight time=4s reach=2 keyed=done
+W16 check: unpoint exact time=21s reach=- keyed=done
+W16 check: unpoint digest time=72s reach=0 keyed=done
+W16 check: unpoint robust time=22s reach=0 keyed=done
+W16 check: unpoint conf time=0s reach=0 keyed=done
+W16 check: unpoint unit-plain time=49s reach=0 keyed=done
+W16 check: unpoint unit-TF_CT=1 time=30s reach=0 keyed=done
+W16 check: unpoint unit-TF_BG=1 time=24s reach=0 keyed=done
+W16 check: unpoint unit-TF_NOCAS2=1 time=46s reach=0 keyed=done
+W16 check: unpoint races time=1s reach=0 keyed=done
+W16 check: unpoint races-race time=6s reach=0 keyed=done
+W16 check: unpoint pushonce time=9s reach=0 keyed=done
+W16 check: unpoint pushonce-race time=17s reach=0 keyed=done
+W16 check: unpoint bgc time=797s reach=0 keyed=runs=200 fails=0; done
+W16 check: unpoint bgc-race time=221s reach=0 keyed=runs=20 fails=0; done
+W16 check: unpoint soak-race time=302s reach=0 keyed=done
+W16 check: unpoint cfuzz-race time=303s reach=0 keyed=done
+W16 check: unpoint w13/legs time=3s reach=0 keyed=done
+W16 check: unpoint w13/legs-race time=6s reach=0 keyed=done
+W16 check: unpoint w13/race time=28s reach=0 keyed=done
+W16 check: unpoint w13/race-race time=25s reach=0 keyed=done
+W16 check: unpoint w13/w11 time=0s reach=0 keyed=done
+W16 check: unpoint w13/w7 time=47s reach=0 keyed=done
+W16 check: unpoint w13/cfuzz time=3600s reach=0 keyed=done
+W16 check: unpoint w13/cfuzz-straggle time=3603s reach=0 keyed=done
+W16 check: unpoint w13/cfuzz-tags time=3603s reach=0 keyed=done
+W16 check: unpoint a time=32s reach=0 keyed=done
+W16 check: unpoint b time=1511s reach=0 keyed=done
+W16 check: unpoint brace time=47s reach=0 keyed=done
+W16 check: unpoint bnocas2 time=689s reach=0 keyed=done
+
+Each guard: its catchers by kind, where it was reached, and the design's prediction:
+W16 guard: w4c: caught by property ['unit-plain', 'unit-TF_NOCAS2=1']; sampling ['cfuzz-race', 'w13/race', 'w13/race-race', 'w13/w7', 'w13/cfuzz', 'bnocas2']; fixed ['w13/legs', 'w13/legs-race', 'w13/w11']; reached in ['unit-plain', 'unit-TF_BG=1', 'unit-TF_NOCAS2=1', 'bgc', 'bgc-race', 'soak-race', '... 9 more']; predicted: W7 and W13's push count (twice), there and in the fuzzer; not TestBackgroundConcurrentCounts
+W16 guard: w4d: caught by sampling ['w13/w7', 'w13/cfuzz']; reached in ['unit-plain', 'unit-TF_CT=1', 'unit-TF_BG=1', 'unit-TF_NOCAS2=1', 'bgc', 'bgc-race', '... 3 more']; predicted: W7 and W13's push count (twice)
+W16 guard: placed: caught by sampling ['w13/cfuzz-straggle']; reached in ['unit-plain', 'unit-TF_NOCAS2=1', 'w13/cfuzz', 'w13/cfuzz-straggle']; predicted: the fuzzer's straggler leg, by the push count (about 7 in 8); W7 never reaches it
+W16 guard: forget: caught by sampling ['b', 'bnocas2']; reached in ['unit-TF_BG=1', 'unit-TF_NOCAS2=1', 'cfuzz-race', 'w13/cfuzz', 'w13/cfuzz-straggle', 'w13/cfuzz-tags', '... 2 more']; predicted: leg B's shared keys and the audit (ovlu 96 and 403 at jitter:100 and :1000)
+W16 guard: kill: caught by sampling ['w13/cfuzz']; reached in ['unit-plain', 'unit-TF_CT=1', 'unit-TF_BG=1', 'unit-TF_NOCAS2=1', 'races', 'races-race', '... 6 more']; predicted: masked in a register's touch; leg A's W12 lines through hot keys: a recorded output only
+W16 guard: bump: caught by none; reached in ['unit-plain', 'unit-TF_BG=1', 'unit-TF_NOCAS2=1', 'cfuzz-race', 'w13/cfuzz']; predicted: leg B's audit at jitter:1000, its power partial
+W16 guard: unpoint: caught by none; reached in []; predicted: rarely or never reached: unreached or blind
+W16 guard: promote: caught by none; reached in []; predicted: rarely or never reached: unreached or blind
+W16 guard: misscut: caught by none; reached in []; predicted: rarely or never reached: unreached or blind
+W16 guard: snap: caught by none; reached in []; predicted: reached in the fuzzer's shared keys, caught by none: blind
+
+W16 clause 1 (sight: each switch fails an own test with reach above 0, each control passes every own test, each sight ran every own name and nothing else): NOTHING READ (in part): control-drip 19 passing; control-regrow 68 passing; w4c 1 own failing, reach 103153; w4d 1 own failing, reach 21718; placed 15 own failing, reach 147; forget 13 own failing, reach 8; kill 1 own failing, reach 15; bump 16 own failing, reach 10; unpoint 3 own failing, reach 2; not read: ['promote: not run', 'misscut: not run', 'snap: not run']
+W16 clause 2 (control: under each build the w16 control holds every counted check by W15's criterion, its recorded outputs W15's, under tfdrip also W4e's and W12's): holds: control-drip 29 of 29 checks hold; control-regrow 29 of 29 checks hold
+W16 clause 3 (harness: the compiled code, every check's lines and reach, one head, no own name in a counted run, cut runs not read): NOTHING READ (in part): 10 launches with a head line, 1 heads; not read: ['bump: no exit line: running, or it died', 'bump w13/cfuzz-straggle: an output but no keyed line: running, or its launch died', 'bump w13/cfuzz-tags: not run', 'bump a: not run', 'bump b: not run', 'bump brace: not run', 'bump bnocas2: not run', 'promote: not run', '... 2 more']
+W16 clause 4 (the gate: every guard caught by a counted check other than its own tests): FAILS: unreached: unpoint (reach 0 in every counted check)

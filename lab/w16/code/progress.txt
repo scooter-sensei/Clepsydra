@@ -1,0 +1,42 @@
+[13:38:58] W16 code: head e6646c17c54581f93634f776da484a0f2ea4f6e9; build default tfdrip tfdrip,tfregrow tfdrip,w16 tfdrip,tfregrow,w16; go1.24.7; steps [code]
+[13:38:58] code: vet, the refused tag combinations and the compiled code; the dumps in ~/lab-sw-out/w16-code/code
+[13:39:18] code: W16 gofmt: clean; go vet: 30 of 30 tag sets exit 0; 6 of 6 refused combinations as wanted
+[13:39:18] vet: done
+[13:39:25] code: go build base amd64 default: -m=2 exit 0, -S exit 0
+[13:39:32] code: go build head amd64 default: -m=2 exit 0, -S exit 0
+[13:39:32] code: W15 code: gate-amd64-default m2=equal S=equal m2_differ=[] S_differ=[] added=[w16.go:w16Count,w16.go:w16SwitchReach] added_text=[type:.eq.[10]string,type:.eq.[10]struct { github.com/scooter-sensei/cle exit=0
+[13:39:32] code-gate-amd64-default: done
+[13:39:40] code: go build base amd64 tfdrip: -m=2 exit 0, -S exit 0
+[13:39:46] code: go build head amd64 tfdrip: -m=2 exit 0, -S exit 0
+[13:39:46] code: W15 code: gate-amd64-tfdrip m2=equal S=equal m2_differ=[] S_differ=[] added=[w16.go:w16Count,w16.go:w16SwitchReach] added_text=[type:.eq.[10]string,type:.eq.[10]struct { github.com/scooter-sensei/clep exit=0
+[13:39:46] code-gate-amd64-tfdrip: done
+[13:39:53] code: go build base amd64 tfregrow: -m=2 exit 0, -S exit 0
+[13:39:59] code: go build head amd64 tfregrow: -m=2 exit 0, -S exit 0
+[13:39:59] code: W15 code: gate-amd64-tfregrow m2=equal S=equal m2_differ=[] S_differ=[] added=[w16.go:w16Count,w16.go:w16SwitchReach] added_text=[type:.eq.[10]string,type:.eq.[10]struct { github.com/scooter-sensei/cl exit=0
+[13:39:59] code-gate-amd64-tfregrow: done
+[13:40:05] code: go build head amd64 tfdrip-w16: -m=2 exit 0, -S exit 0
+[13:40:06] code: W15 code: control-amd64-tfdrip m2=differ S=differ m2_differ=[cuckoo.go:(*Filter).miss,touch.go:(*Filter).touch] S_differ=[(*Filter).miss,(*Filter).touch] added=[] added_text=[] added_data=[go:info.git exit=1
+[13:40:06] code-control-amd64-tfdrip: done
+[13:40:12] code: go build head amd64 tfregrow-w16: -m=2 exit 0, -S exit 0
+[13:40:12] code: W15 code: control-amd64-tfregrow m2=differ S=differ m2_differ=[cuckoo.go:(*Filter).miss,hot.go:(*Filter).promote,register.go:(*Filter).bump,register.go:(*Filter).unpoint,slots.go:(*Filter).slotWordsSn exit=1
+[13:40:12] code-control-amd64-tfregrow: done
+[13:40:19] code: go build base arm64 default: -m=2 exit 0, -S exit 0
+[13:40:25] code: go build head arm64 default: -m=2 exit 0, -S exit 0
+[13:40:25] code: W15 code: gate-arm64-default m2=equal S=equal m2_differ=[] S_differ=[] added=[w16.go:w16Count,w16.go:w16SwitchReach] added_text=[type:.eq.[10]string,type:.eq.[10]struct { github.com/scooter-sensei/cle exit=0
+[13:40:25] code-gate-arm64-default: done
+[13:40:32] code: go build base arm64 tfdrip: -m=2 exit 0, -S exit 0
+[13:40:38] code: go build head arm64 tfdrip: -m=2 exit 0, -S exit 0
+[13:40:39] code: W15 code: gate-arm64-tfdrip m2=equal S=equal m2_differ=[] S_differ=[] added=[w16.go:w16Count,w16.go:w16SwitchReach] added_text=[type:.eq.[10]string,type:.eq.[10]struct { github.com/scooter-sensei/clep exit=0
+[13:40:39] code-gate-arm64-tfdrip: done
+[13:40:45] code: go build base arm64 tfregrow: -m=2 exit 0, -S exit 0
+[13:40:51] code: go build head arm64 tfregrow: -m=2 exit 0, -S exit 0
+[13:40:52] code: W15 code: gate-arm64-tfregrow m2=equal S=equal m2_differ=[] S_differ=[] added=[w16.go:w16Count,w16.go:w16SwitchReach] added_text=[type:.eq.[10]string,type:.eq.[10]struct { github.com/scooter-sensei/cl exit=0
+[13:40:52] code-gate-arm64-tfregrow: done
+[13:40:58] code: go build head arm64 tfdrip-w16: -m=2 exit 0, -S exit 0
+[13:40:58] code: W15 code: control-arm64-tfdrip m2=differ S=differ m2_differ=[cuckoo.go:(*Filter).miss,touch.go:(*Filter).touch] S_differ=[(*Filter).miss,(*Filter).touch] added=[] added_text=[] added_data=[go:info.git exit=1
+[13:40:58] code-control-arm64-tfdrip: done
+[13:41:05] code: go build head arm64 tfregrow-w16: -m=2 exit 0, -S exit 0
+[13:41:05] code: W15 code: control-arm64-tfregrow m2=differ S=differ m2_differ=[cuckoo.go:(*Filter).miss,hot.go:(*Filter).promote,register.go:(*Filter).bump,register.go:(*Filter).unpoint,slots.go:(*Filter).slotWordsSn exit=1
+[13:41:05] code-control-arm64-tfregrow: done
+[13:41:05] code: step done
+[13:41:05] W16 code: exit 0

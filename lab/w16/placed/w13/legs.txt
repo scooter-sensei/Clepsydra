@@ -1,0 +1,12 @@
+W16 start: pid=10068 off=placed drip=true regrow=true push=true
+=== RUN   TestPushNames
+--- PASS: TestPushNames (0.00s)
+=== RUN   TestPushPaths
+    push_test.go:90: W13 path realign, a key into its next unit | once: stores 1 [realign into last 10000, flag false], skips table 0 miss 0, silent 0, missPlaced 0, behind false
+    push_test.go:90: W13 path stamp, a promoted key into its next unit | once: stores 1 [stamp into last 10000, flag false], skips table 0 miss 0, silent 0, missPlaced 0, behind false
+    push_test.go:90: W13 path silent, a 13th touch at one tick | none: stores 0 [], skips table 0 miss 0, silent 1, missPlaced 0, behind false
+    push_test.go:105: W13 path counts | calls 48, none 21, once 27, fresh 0, again 0, twice 0, behind 0, first fresh 3, bare 0, stores table 22, stores stamp 1, stores realign 1, stores claim 3, stores wait 0, skips table 0, skips miss 0, silent 21, missPlaced 0
+--- PASS: TestPushPaths (0.00s)
+PASS
+W16 reach: pid=10068 end=1 off=placed drip=true regrow=true push=true w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	0.005s

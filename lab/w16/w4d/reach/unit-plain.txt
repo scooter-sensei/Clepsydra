@@ -1,0 +1,2 @@
+W16 reach: pid=14059 end=0 off=w4d drip=true regrow=true push=false w4c=212 w4d=32 placed=15 forget=0 kill=0 bump=34 unpoint=2 promote=2 misscut=0 snap=196
+W16 reach: pid=14059 end=1 off=w4d drip=true regrow=true push=false w4c=311 w4d=50 placed=15 forget=0 kill=0 bump=34 unpoint=2 promote=2 misscut=0 snap=196

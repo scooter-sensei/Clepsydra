@@ -1,0 +1,7 @@
+W16 start: pid=4260 off=none drip=true regrow=false push=false
+=== RUN   TestDripPushOnce
+    drip_probe_test.go:132: 0 of 16000 keys' logs hold more events than their registers (rounds 500)
+--- PASS: TestDripPushOnce (16.00s)
+PASS
+W16 reach: pid=4260 end=1 off=none drip=true regrow=false push=false w4c=2751 w4d=242 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	17.024s

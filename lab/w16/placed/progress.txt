@@ -1,0 +1,198 @@
+[02:39:50] W16 placed: head e6646c17c54581f93634f776da484a0f2ea4f6e9; build tfdrip,tfregrow,w16,w16placed; go1.24.7; steps [sight equal correct w13 probe]
+[02:39:50] launch: W13's tags tfdrip,tfpush,tfregrow,w16,w16placed; the sight's -run ^(TestDripHotRestorePushOnce|TestDripHotRestoreLegs|TestDripHotRestoreRace|TestDripHotRestoreFresh|TestDripHotFreshRace)$
+[02:39:50] launch: every counted run's -skip ^(TestDripHotRestorePushOnce|TestDripHotRestoreLegs|TestDripHotRestoreRace|TestDripHotRestoreFresh|TestDripHotFreshRace)$
+[02:39:50] sight: -run ^(TestDripHotRestorePushOnce|TestDripHotRestoreLegs|TestDripHotRestoreRace|TestDripHotRestoreFresh|TestDripHotFreshRace)$, tags tfdrip,tfregrow,w16,w16placed, TF_EXP=1 TF_DRIP_ROUNDS=20000 TF_DRIP_RACE_ROUNDS=200000 TF_DRIP_FRESH_ROUNDS=200000
+[02:40:21] sight: go test exit 1 (the switch's own tests are wanted to fail)
+--- FAIL: TestDripHotRestorePushOnce (0.00s)
+--- FAIL: TestDripHotRestoreFresh (0.01s)
+--- FAIL: TestDripHotFreshRace (14.78s)
+--- FAIL: TestDripHotRestoreLegs (0.00s)
+--- FAIL: TestDripHotRestoreRace (12.31s)
+FAIL
+W16 reach: pid=848 end=1 off=placed drip=true regrow=true push=false w4c=0 w4d=0 placed=147 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+FAIL	github.com/scooter-sensei/clepsydra/go	27.100s
+FAIL
+[02:40:22] sight: done
+[02:40:22] sight: step done
+[02:40:22] equal: tags tfdrip,tfregrow,w16,w16placed
+[02:40:42] equal: exact: go run exit 0; 80 lines
+[02:40:42] exact: done
+[02:41:56] equal: digest: go test exit 0; 30 cell lines
+--- PASS: TestAnswerDigest (72.70s)
+W16 reach: pid=1341 end=1 off=placed drip=true regrow=true push=false w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	72.707s
+[02:41:56] digest: done
+[02:42:18] equal: robust: go test exit 0
+--- PASS: TestShortWindowRobust (21.45s)
+W16 reach: pid=1614 end=1 off=placed drip=true regrow=true push=false w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	21.478s
+[02:42:18] robust: done
+[02:42:18] equal: conf: go test exit 1
+--- FAIL: TestConformance (0.04s)
+FAIL
+W16 reach: pid=1848 end=1 off=placed drip=true regrow=true push=false w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+FAIL	github.com/scooter-sensei/clepsydra/go	0.041s
+FAIL
+[02:42:18] conf: done
+[02:42:18] equal: step done
+[02:42:18] correct: tags tfdrip,tfregrow,w16,w16placed
+[02:43:10] correct: unit-plain: go test exit 1; 4 failing: TestConformance TestMerge TestUnitOfMatchesDivision TestCountsLastTouchWhole 
+--- FAIL: TestConformance (0.02s)
+--- FAIL: TestMerge (1.11s)
+--- FAIL: TestUnitOfMatchesDivision (0.01s)
+--- FAIL: TestCountsLastTouchWhole (0.00s)
+FAIL
+W16 reach: pid=2229 end=1 off=placed drip=true regrow=true push=false w4c=1526 w4d=325 placed=1 forget=0 kill=0 bump=32 unpoint=2 promote=2 misscut=1 snap=210
+FAIL	github.com/scooter-sensei/clepsydra/go	48.333s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/ecm	1.896s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/registersim	0.003s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/siphash	0.105s
+FAIL
+[02:43:10] unit-plain: done
+[02:43:40] correct: unit-TF_CT=1: go test exit 1; 3 failing: TestConformance TestUnitOfMatchesDivision TestCountsLastTouchWhole 
+--- FAIL: TestConformance (0.01s)
+--- FAIL: TestUnitOfMatchesDivision (0.01s)
+--- FAIL: TestCountsLastTouchWhole (0.00s)
+FAIL
+W16 reach: pid=2562 end=1 off=placed drip=true regrow=true push=false w4c=0 w4d=3 placed=0 forget=0 kill=0 bump=10 unpoint=2 promote=2 misscut=1 snap=3
+FAIL	github.com/scooter-sensei/clepsydra/go	29.956s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/ecm	1.858s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/registersim	0.003s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/siphash	0.104s
+FAIL
+[02:43:40] unit-TF_CT=1: done
+[02:44:05] correct: unit-TF_BG=1: go test exit 1; 3 failing: TestConformance TestUnitOfMatchesDivision TestCountsLastTouchWhole 
+--- FAIL: TestConformance (0.01s)
+--- FAIL: TestUnitOfMatchesDivision (0.01s)
+--- FAIL: TestCountsLastTouchWhole (0.00s)
+FAIL
+W16 reach: pid=2889 end=1 off=placed drip=true regrow=true push=false w4c=1284 w4d=598 placed=0 forget=0 kill=0 bump=26 unpoint=2 promote=2 misscut=1 snap=201
+FAIL	github.com/scooter-sensei/clepsydra/go	23.703s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/ecm	1.846s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/registersim	0.004s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/siphash	0.104s
+FAIL
+[02:44:05] unit-TF_BG=1: done
+[02:44:51] correct: unit-TF_NOCAS2=1: go test exit 1; 4 failing: TestConformance TestMerge TestUnitOfMatchesDivision TestCountsLastTouchWhole 
+--- FAIL: TestConformance (0.02s)
+--- FAIL: TestMerge (1.02s)
+--- FAIL: TestUnitOfMatchesDivision (0.01s)
+--- FAIL: TestCountsLastTouchWhole (0.00s)
+FAIL
+W16 reach: pid=3206 end=1 off=placed drip=true regrow=true push=false w4c=1965 w4d=257 placed=1 forget=0 kill=0 bump=18 unpoint=1 promote=1 misscut=1 snap=167
+FAIL	github.com/scooter-sensei/clepsydra/go	46.133s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/ecm	1.835s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/registersim	0.003s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/siphash	0.106s
+FAIL
+[02:44:51] unit-TF_NOCAS2=1: done
+[02:44:52] correct: races: go test exit 0
+--- PASS: TestDripRegrowRead (0.00s)
+--- PASS: TestDripRegrowRace (0.00s)
+--- PASS: TestDripRegrowMoved (0.00s)
+--- PASS: TestDripRegrowRecall (0.00s)
+--- PASS: TestSlotUnitRaces (0.00s)
+W16 reach: pid=3443 end=1 off=placed drip=true regrow=true push=false w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=10 unpoint=2 promote=2 misscut=1 snap=2
+ok  	github.com/scooter-sensei/clepsydra/go	0.014s
+[02:44:52] races: done
+[02:44:59] correct: races-race: go test exit 0
+--- PASS: TestDripRegrowRead (0.00s)
+--- PASS: TestDripRegrowRace (0.01s)
+--- PASS: TestDripRegrowMoved (0.00s)
+--- PASS: TestDripRegrowRecall (0.00s)
+--- PASS: TestSlotUnitRaces (0.01s)
+W16 reach: pid=3787 end=1 off=placed drip=true regrow=true push=false w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=10 unpoint=2 promote=2 misscut=1 snap=2
+ok  	github.com/scooter-sensei/clepsydra/go	1.067s
+[02:44:59] races-race: done
+[02:45:07] correct: pushonce, 5000 rounds: go test exit 0; drip_probe_test.go:132: 0 of 160000 keys' logs hold more events than their registers (rounds 5000)
+--- PASS: TestDripPushOnce (7.97s)
+W16 reach: pid=3987 end=1 off=placed drip=true regrow=true push=false w4c=26930 w4d=5293 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	7.978s
+[02:45:07] pushonce: done
+[02:45:25] correct: pushonce-race, 500 rounds: go test exit 0; drip_probe_test.go:132: 0 of 16000 keys' logs hold more events than their registers (rounds 500)
+--- PASS: TestDripPushOnce (15.98s)
+W16 reach: pid=4385 end=1 off=placed drip=true regrow=true push=false w4c=2493 w4d=180 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	17.007s
+[02:45:25] pushonce-race: done
+[02:58:48] bgc: runs=200 fails=0
+[02:58:48] bgc: done
+[03:02:28] bgc-race: runs=20 fails=0
+[03:02:28] bgc-race: done
+[03:07:30] correct: soak-race: go test exit 0; ok  	github.com/scooter-sensei/clepsydra/go	301.071s
+--- PASS: TestStressSoak (300.04s)
+W16 reach: pid=9361 end=1 off=placed drip=true regrow=true push=false w4c=61 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	301.071s
+[03:07:30] soak-race: done
+[03:12:34] correct: cfuzz-race (TF_CFUZZ_STOP=1): go test exit 0; ok  	github.com/scooter-sensei/clepsydra/go	303.205s
+--- PASS: TestFuzzConcurrent (302.17s)
+W16 reach: pid=9766 end=1 off=placed drip=true regrow=true push=false w4c=2138 w4d=10 placed=0 forget=0 kill=0 bump=236 unpoint=0 promote=0 misscut=0 snap=445
+ok  	github.com/scooter-sensei/clepsydra/go	303.205s
+[03:12:34] cfuzz-race: done
+[03:12:34] correct: step done
+[03:12:34] w13: tags tfdrip,tfpush,tfregrow,w16,w16placed
+[03:12:37] w13: w13/legs: go test exit 0
+--- PASS: TestPushNames (0.00s)
+--- PASS: TestPushPaths (0.00s)
+W16 reach: pid=10068 end=1 off=placed drip=true regrow=true push=true w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	0.005s
+[03:12:37] w13/legs: done
+[03:12:43] w13: w13/legs-race: go test exit 0
+--- PASS: TestPushNames (0.00s)
+--- PASS: TestPushPaths (0.00s)
+W16 reach: pid=10459 end=1 off=placed drip=true regrow=true push=true w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	1.024s
+[03:12:43] w13/legs-race: done
+[03:12:43] w13/race: own
+[03:12:43] w13/race-race: own
+[03:12:43] w13/w11: own
+[03:12:43] w13: W7's scenario, Background, spread, 20000 rounds
+[03:13:30] w13: w13/w7: go test exit 0
+--- PASS: TestDripConcurrentCounts (45.93s)
+W16 reach: pid=10669 end=1 off=placed drip=true regrow=true push=true w4c=114682 w4d=24741 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	45.935s
+[03:13:30] w13/w7: done
+[03:13:30] w13: the fuzzer, 60m each, TF_CFUZZ_STOP=1
+[04:13:30] w13: w13/cfuzz: go test exit 0
+fuzzconc_test.go:104: 12494 cases from seed 1 in 1h0m0s (2.3 M ops/s): 8295035648 ops, 2150410586 answers checked (309165022 Saturated, 536178 low behind a live floor, 24611745 low after a loss with the overflow off, 0 off for a key whose identity another shares); cases with ConstantTime 2492, Backg
+--- PASS: TestFuzzConcurrent (3600.08s)
+W16 reach: pid=10905 end=1 off=placed drip=true regrow=true push=true w4c=69144 w4d=2997 placed=2 forget=0 kill=0 bump=18084 unpoint=0 promote=10 misscut=9 snap=2079
+ok  	github.com/scooter-sensei/clepsydra/go	3600.083s
+[04:13:30] w13/cfuzz: done
+[04:47:37] w13: w13/cfuzz-straggle: go test exit 1
+fuzzconc_test.go:104: 7115 cases from seed 1 in 34m5s (2.3 M ops/s): 4649946737 ops, 1205388539 answers checked (170746307 Saturated, 250617 low behind a live floor, 12062774 low after a loss with the overflow off, 0 off for a key whose identity another shares); cases with ConstantTime 1398, Backgro
+--- FAIL: TestFuzzConcurrent (2045.22s)
+FAIL
+W16 reach: pid=11365 end=1 off=placed drip=true regrow=true push=true w4c=39169 w4d=1281 placed=11 forget=0 kill=0 bump=17195 unpoint=0 promote=9 misscut=1 snap=1195
+FAIL	github.com/scooter-sensei/clepsydra/go	2045.247s
+FAIL
+[04:47:37] w13/cfuzz-straggle: done
+[04:47:37] w13: w13/cfuzz-straggle failed with reach 11: the later legs are not run
+[04:47:37] w13/cfuzz-tags: skipped: caught by w13/cfuzz-straggle
+[04:47:37] w13: step done
+[04:47:37] probe: tags tfdrip,tfregrow,w16,w16placed
+[04:48:08] probe: a: go test exit 0; 45 W12 lines, 45 W15 lines
+swregrow_test.go:1662: W15 done: build=tfregrow leg=a runs=45
+--- PASS: TestShortWindowRegrow (30.41s)
+W16 reach: pid=11741 end=1 off=placed drip=true regrow=true push=false w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	30.425s
+[04:48:08] a: done
+[05:08:04] probe: b: go test exit 0; 117 W12 lines, 81 audits
+swregrow_test.go:1662: W15 done: build=tfregrow leg=b runs=117
+--- PASS: TestShortWindowRegrow (1195.81s)
+W16 reach: pid=11962 end=1 off=placed drip=true regrow=true push=false w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=48 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	1195.834s
+[05:08:04] b: done
+[05:08:59] probe: brace: go test exit 0; 1 W12 lines, 1 audits
+swregrow_test.go:1662: W15 done: build=tfregrow leg=bshared runs=1
+--- PASS: TestShortWindowRegrow (52.78s)
+W16 reach: pid=12421 end=1 off=placed drip=true regrow=true push=false w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=79 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	53.830s
+[05:08:59] brace: done
+[05:26:20] probe: bnocas2: go test exit 0; 54 W12 lines, 54 audits
+swregrow_test.go:1662: W15 done: build=tfregrow leg=bshared runs=54
+--- PASS: TestShortWindowRegrow (1040.60s)
+W16 reach: pid=12663 end=1 off=placed drip=true regrow=true push=false w4c=70 w4d=0 placed=0 forget=0 kill=0 bump=114 unpoint=0 promote=0 misscut=0 snap=3
+ok  	github.com/scooter-sensei/clepsydra/go	1040.624s
+[05:26:20] bnocas2: done
+[05:26:20] probe: step done
+[05:26:20] W16 placed: exit 0

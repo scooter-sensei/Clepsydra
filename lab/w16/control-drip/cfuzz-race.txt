@@ -1,0 +1,7 @@
+W16 start: pid=9661 off=none drip=true regrow=false push=false
+=== RUN   TestFuzzConcurrent
+    fuzzconc_test.go:104: 98 cases from seed 1 in 5m2s (0.2 M ops/s): 69630089 ops, 18067864 answers checked (2969873 Saturated, 4781 low behind a live floor, 16279 low after a loss with the overflow off, 0 off for a key whose identity another shares); cases with ConstantTime 22, Background 14, no stash 11, no overflow 7, small overflow 26, no hot entries 8, few hot entries 24; evictions 3280405, folded 2940444, promoted 241859, waited 337024; W10b: 17191853 answers' Upper checked against the events in their reach (4093559 with an overflow table's part, as the call added it, taken out; 0 over for a key whose identity another shares; 299 set apart, their record taken over by another key's call), 0 over; at rest, 251922 keys' drip logs checked (216581 saying nothing or absent; 0 over for a key whose identity another shares), 0 over; failing answers and logs by kind: high 0, part over Upper 0, low 0, shared low 0, log 0, other 0; W13: no push count (built without tfpush and tfdrip)
+--- PASS: TestFuzzConcurrent (302.32s)
+PASS
+W16 reach: pid=9661 end=1 off=none drip=true regrow=false push=false w4c=2051 w4d=9 placed=0 forget=37 kill=321596 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	303.362s

@@ -1,0 +1,9 @@
+W16 start: pid=14069 off=none drip=true regrow=true push=false
+=== RUN   TestShortWindowRegrow
+    swlag_test.go:415: W12 run: build=tfregrow leg=B seed=9,9 delay=jitter:1000 mode=plain keys=shared rep=0 w1=0.2747744598 es1=15716 xs1=57196 w5=0.0598228985 es5=30705 xs5=513265 w15=0.0508045490 es15=81055 xs15=1595428 w30=0.0444039556 es30=142741 xs30=3214601 w60=0.0242242215 es60=150614 xs60=6217496 mean=0.0908060169 q_none=2501 x_none=0 e_none=0 q_nolog=0 x_nolog=0 e_nolog=0 q_dead=20075 x_dead=1809378 e_dead=49159 q_valid=217424 x_valid=9788608 e_valid=371672 lagged=60380 ovl=4021 ovlu=403 mism=-1
+    swregrow_test.go:1655: W15 audit: build=tfregrow seed=9,9 delay=jitter:1000 mode=plain rep=0 nocas2=false gates=290730 audited=1298703 bad=0
+    swregrow_test.go:1662: W15 done: build=tfregrow leg=bshared runs=1
+--- PASS: TestShortWindowRegrow (38.13s)
+PASS
+W16 reach: pid=14069 end=1 off=none drip=true regrow=true push=false w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=52 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	39.167s

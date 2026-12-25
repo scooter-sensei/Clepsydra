@@ -6767,3 +6767,40 @@ launch; failures with reach 0, read against the code.
   which takes CAS2; `TF_NOCAS2=1` runs take the holds there).
 
 **Before the drip log could ship:** W15's list, unchanged by W16.
+
+### W16's reading (`e6646c1`, run by `lab/w16.sh`, outputs in `lab/w16/`; partial)
+
+Read on the Ryzen host, one launch at a time. Seven of the ten switches were read whole, one was cut, and three have
+not been run. The joiner's output over the ten launch directories that exist is `lab/w16/clauses.txt`.
+
+**Clause 4, the gate, FAILS:** `unpoint` is unreached. Its counter is 0 in every counted check (the control reaches it
+only in its own tests, which the switch launch skips). The rule says unreached fails, so the gate fails whatever the
+remaining guards read.
+
+**Clause 2, the controls, holds:** both controls pass 29 of 29 checks.
+
+**Clause 3:** one head across the launches. `bump`'s later points and the three guards not run are NOT READ.
+
+| switch | caught by | kind | against its prediction |
+|---|---|---|---|
+| `w4c` | the plain and `TF_NOCAS2` suites, the fuzzer under `-race`, W13's legs, race, W11, W7 and fuzzer, leg B under `TF_NOCAS2` (11 checks) | property, sampling, fixed | as predicted, and more checks; `bgc` and the soak blind |
+| `w4d` | W7 (44 counts high) and W13's first fuzzer leg (2 cases push twice) | sampling | as predicted |
+| `placed` | W13's straggler fuzzer leg alone (case 7115) | sampling | as predicted |
+| `forget` | leg B's audits alone (`jitter:1000` 6 bad, `jitter:100` 2 bad under `TF_NOCAS2`) | sampling | as predicted |
+| `kill` | W13's first fuzzer leg alone (case 1139: `Upper` 42 against 36 events on a hot key) | sampling | not as predicted: leg A, the predicted recorded-output catcher, is blind |
+| `unpoint` | nothing: unreached | | as predicted |
+| `bump` | none of the points read (3 suite modes, the fuzzer under `-race`, W13's first leg with reach 17,104) | | cut before its predicted catcher, leg B |
+| `promote`, `misscut`, `snap` | not run | | |
+
+Three notes on reading the map:
+
+- `w4d`'s stop came 22 cases after its first reach: its counter counts differing logs only, the push tally every
+  claim store.
+- `kill`'s catch is a count, not a recorded output: the switch logs a late event at the last touch's quantum while the
+  hot entry counts it at its own unit (`hot.go:212-218`), and `dripCount` counts it twice.
+- `bump` was cut when the host restarted for a system update part-way through W13's straggler leg. The rule bars a
+  rerun of a launch, so its six later points stay NOT READ until a rule of their own.
+
+The remedies the map calls for: a workload that drives `unpoint`'s cut (a hot entry gone while a late event arrives);
+and, since `placed`, `forget` and `kill` are each held by a single sampling check, a fixed interleaving for each would
+hold them without chance. Target 7's status is the user's.

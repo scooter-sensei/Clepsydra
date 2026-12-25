@@ -1,0 +1,8 @@
+W16 start: pid=9162 off=unpoint drip=true regrow=true push=false
+=== RUN   TestStressSoak
+    soak_test.go:193: 24 workers, 5m0s: 49828358 ops, 14950816 counts checked (0 Saturated, 0 low behind a live bucket floor); evictions 1329639, restored 105558, lost 0, promoted 113413, hot refused 0
+    soak_test.go:227: W10b: 14950719 answers' Upper checked against the events in their reach (124211 with an overflow table's part, as the call added it, taken out; 0 over for a key whose identity another of its worker's shares; 97 set apart, their record taken over by another key's call), 0 over, 0 with a part over Upper; at rest, 4950 live keys' drip logs checked (1459 saying nothing or absent; 395 keys past the horizon left out; 0 over for a key whose identity another of its worker's shares), 0 over
+--- PASS: TestStressSoak (300.03s)
+PASS
+W16 reach: pid=9162 end=1 off=unpoint drip=true regrow=true push=false w4c=78 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	301.062s

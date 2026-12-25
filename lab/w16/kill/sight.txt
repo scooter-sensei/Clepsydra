@@ -1,0 +1,114 @@
+W16 start: pid=773 off=kill drip=true regrow=false push=false
+=== RUN   TestDripRegrowNext
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/valid-in-order: ok=true regrow=false log 0xab5 -> 0xb57 want 0xb57, last touch 25469 want 25469, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/valid-gap-11: ok=true regrow=false log 0xab5 -> 0xfff want 0xfff, last touch 26719 want 26719, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/valid-behind-in-unit: ok=true regrow=false log 0xab5 -> 0xd6a want 0xd6a, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/valid-earlier-unit-behind: ok=false regrow=false log 0xab5 -> 0xd6a want 0x0, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/valid-earlier-unit-behind: regrow=false log 0xab5 -> 0xd6a want 0x0, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/bare-marker-gap-0: ok=true regrow=false log 0x1 -> 0x1 want 0x1, last touch 25101 want 25101, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/bare-marker-gap-1: ok=true regrow=false log 0x1 -> 0x1 want 0x1, last touch 25157 want 25157, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/bare-marker-gap-5: ok=true regrow=false log 0x1 -> 0x1 want 0x1, last touch 25782 want 25782, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/bare-marker-gap-10: ok=true regrow=false log 0x1 -> 0x1 want 0x1, last touch 26563 want 26563, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/marker-stays-in-field: ok=true regrow=false log 0x15 -> 0x15 want 0x15, last touch 25313 want 25313, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/marker-reaches-bit-11: ok=true regrow=false log 0x555 -> 0x555 want 0x555, last touch 25101 want 25101, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/marker-passes-bit-11: ok=true regrow=false log 0x2a5 -> 0x2a5 want 0x2a5, last touch 25313 want 25313, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/marker-10-gap-10: ok=true regrow=false log 0x400 -> 0x400 want 0x400, last touch 26563 want 26563, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/regrowing-gap-11: ok=true regrow=false log 0x2b -> 0xfff want 0xfff, last touch 26719 want 26719, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/regrowing-earlier-unit-behind: ok=false regrow=false log 0x2b -> 0x2b want 0x0, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/regrowing-earlier-unit-behind: regrow=false log 0x2b -> 0x2b want 0x0, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/regrowing-behind-in-unit: ok=true regrow=false log 0x2b -> 0x2b want 0x2b, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/nothing-in-order: ok=true regrow=false log 0x0 -> 0x0 want 0x0, last touch 25469 want 25469, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/nothing-gap-11: ok=true regrow=false log 0x0 -> 0xfff want 0xfff, last touch 26719 want 26719, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/nothing-behind-in-unit: ok=true regrow=false log 0x0 -> 0x0 want 0x0, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:140: W15 case TestDripRegrowNext/nothing-earlier-unit-behind: ok=true regrow=false log 0x0 -> 0x0 want 0x0, last touch 25100 want 25100, rest unchanged=true
+    drip_regrow_test.go:152: W15 case TestDripRegrowNext/nothing-restart: ok=true regrow=false log 0x0 want 0x0, last touch 25100 want 25100
+    drip_regrow_test.go:161: W15 case TestDripRegrowNext/nothing-restart-then-push-1: ok=true regrow=false gap 2 log 0x0 want 0x0, last touch 25313 want 25313
+    drip_regrow_test.go:161: W15 case TestDripRegrowNext/nothing-restart-then-push-2: ok=true regrow=false gap 0 log 0x0 want 0x0, last touch 25314 want 25314
+    drip_regrow_test.go:161: W15 case TestDripRegrowNext/nothing-restart-then-push-3: ok=true regrow=false gap 4 log 0x0 want 0x0, last touch 25938 want 25938
+--- FAIL: TestDripRegrowNext (0.00s)
+=== RUN   TestDripRegrowSight
+    drip_regrow_test.go:303: W15 case TestDripRegrowSight/layout: ok=true unit 2500, quanta 550 and 537, K in [56]
+    drip_regrow_test.go:313: W15 case TestDripRegrowSight/dead: ok=true regrow=false log 0x0 want 0x0, last touch 86000 want 86000
+    drip_regrow_test.go:321: W15 case TestDripRegrowSight/push-1: ok=true regrow=false log 0x0 want 0x0 (valid false), last touch 86100 want 86100
+    drip_regrow_test.go:321: W15 case TestDripRegrowSight/push-2: ok=true regrow=false log 0x0 want 0x0 (valid false), last touch 86300 want 86300
+    drip_regrow_test.go:321: W15 case TestDripRegrowSight/push-3: ok=true regrow=false log 0x0 want 0x0 (valid false), last touch 86500 want 86500
+    drip_regrow_test.go:321: W15 case TestDripRegrowSight/push-4: ok=true regrow=false log 0x0 want 0x0 (valid false), last touch 86600 want 86600
+    drip_regrow_test.go:321: W15 case TestDripRegrowSight/push-5: ok=true regrow=false log 0x0 want 0x0 (valid false), last touch 86800 want 86800
+    drip_regrow_test.go:321: W15 case TestDripRegrowSight/push-6: ok=true regrow=false log 0x0 want 0x0 (valid false), last touch 86880 want 86880
+    drip_regrow_test.go:343: W15 case TestDripRegrowSight/in-order: ok=true regrow=false K's log 0x0, R's 0xd55 want 0xd55 (R in [72]), last touches 86880 and 86880 want 86880
+    drip_regrow_test.go:351: W15 case TestDripRegrowSight/count: ok=true regrow=false at 86880 over 250 ms: K's Count 2 want 2, R's 3 want 3 (K {Seen:true Count:2 Upper:8 Saturated:false Restored:false Degraded:false}, R {Seen:true Count:3 Upper:7 Saturated:false Restored:false Degraded:false})
+--- PASS: TestDripRegrowSight (0.00s)
+=== RUN   TestSlotUnitRaces
+=== RUN   TestSlotUnitRaces/stamp
+=== RUN   TestSlotUnitRaces/stamp/cas2
+=== RUN   TestSlotUnitRaces/stamp/hold
+=== RUN   TestSlotUnitRaces/unpoint
+=== RUN   TestSlotUnitRaces/unpoint/cas2
+=== RUN   TestSlotUnitRaces/unpoint/hold
+--- PASS: TestSlotUnitRaces (0.00s)
+    --- PASS: TestSlotUnitRaces/stamp (0.00s)
+        --- PASS: TestSlotUnitRaces/stamp/cas2 (0.00s)
+        --- PASS: TestSlotUnitRaces/stamp/hold (0.00s)
+    --- PASS: TestSlotUnitRaces/unpoint (0.00s)
+        --- PASS: TestSlotUnitRaces/unpoint/cas2 (0.00s)
+        --- PASS: TestSlotUnitRaces/unpoint/hold (0.00s)
+=== RUN   TestShortWindowLagClassify
+    swlag_test.go:117: W12 classify a, touched once at 100000: valid (word0 0x92b3ffc000186a0)
+    swlag_test.go:124: W12 classify b, touched an earlier unit behind at 100000: dead (word0 0x94a60000000186a0)
+    swlag_test.go:126: W12 classify b, 9 quanta on at 101500: dead (word0 0x94a6000000018c7c)
+    swlag_test.go:128: W12 classify b, 11 quanta further at 103219: valid (word0 0x94a63ffc00019333)
+    swlag_test.go:129: W12 classify c, never touched at 100000: none (word0 0x0)
+    swlag_test.go:131: W12 classify d, a horizon on at 160000: valid (word0 0xf7e43ffc000186a0)
+    swlag_test.go:132: W12 classify d, a horizon and a tick on at 160001: none (word0 0xf7e43ffc000186a0)
+--- PASS: TestShortWindowLagClassify (0.00s)
+=== RUN   TestShortWindowRegrowSight
+    swregrow_test.go:815: W15 sight 1: build=tfdrip cls=clean log=0xfb7 model=0xfb7 since=0 hot=false ok=true
+    swregrow_test.go:817: W15 sight 2: build=tfdrip cls=clean log=0xffe model=0xffe since=0 hot=false ok=true
+    swregrow_test.go:819: W15 sight 3a: build=tfdrip cls=off log=0xffe model=0xffe since=0 hot=false ok=true
+    swregrow_test.go:821: W15 sight 3b: build=tfdrip cls=off log=0xff9 model=0xff9 since=0 hot=false ok=true
+    swregrow_test.go:825: W15 sight 3c: build=tfdrip cls=clean log=0x800 model=0x800 since=0 hot=false ok=true
+    swregrow_test.go:827: W15 sight 4a: build=tfdrip cls=dead log=0x0 model=0x0 since=100001 hot=false ok=true
+    swregrow_test.go:829: W15 sight 4b: build=tfdrip cls=dead log=0x0 model=0x0 since=100001 hot=false ok=true
+    swregrow_test.go:831: W15 sight 4c: build=tfdrip cls=clean log=0xfff model=0xfff since=0 hot=false ok=true
+    swregrow_test.go:835: W15 sight 5a: build=tfdrip cls=clean log=0x800 model=0x800 since=0 hot=true ok=true
+    swregrow_test.go:837: W15 sight 5b: build=tfdrip cls=clean log=0x803 model=0x803 since=0 hot=true ok=true
+    swregrow_test.go:839: W15 sight 5c: build=tfdrip cls=dead log=0x0 model=0x0 since=100401 hot=true ok=true
+    swregrow_test.go:845: W15 sight 6: build=tfdrip cls=clean log=0xfff model=0xfff since=0 hot=false ok=true
+    swregrow_test.go:850: W15 sight 7: build=tfdrip cls=clean log=0x800 model=0x800 since=0 hot=false ok=true
+    swregrow_test.go:871: W15 sight 8: build=tfdrip cls=clean log=0xbff model=0xbff since=0 hot=false ok=true
+    swregrow_test.go:872: W15 sight k8: build=tfdrip cls=none log=0x0 model=0x0 since=0 hot=false ok=true
+    swregrow_test.go:883: W15 sight 9a: build=tfdrip cls=dead log=0x0 model=0x0 since=100001 hot=false ok=true
+    swregrow_test.go:885: W15 sight 9b: build=tfdrip cls=dead log=0x0 model=0x0 since=100001 hot=false ok=true
+    swregrow_test.go:887: W15 sight 9c: build=tfdrip cls=dead log=0x0 model=0x0 since=100001 hot=false ok=true
+    swregrow_test.go:889: W15 sight 9d: build=tfdrip cls=dead log=0x0 model=0x0 since=100001 hot=false ok=true
+    swregrow_test.go:891: W15 sight 10a: build=tfdrip cls=dead log=0x0 model=0x0 since=100001 hot=false ok=true
+    swregrow_test.go:893: W15 sight 10b: build=tfdrip cls=dead log=0x0 model=0x0 since=100001 hot=false ok=true
+    swregrow_test.go:895: W15 sight 11a: build=tfdrip cls=dead log=0x0 model=0x0 since=100001 hot=false ok=true
+    swregrow_test.go:897: W15 sight 11b: build=tfdrip cls=dead log=0x0 model=0x0 since=100001 hot=false ok=true
+    swregrow_test.go:899: W15 sight 11c: build=tfdrip cls=dead log=0x0 model=0x0 since=100001 hot=false ok=true
+    swregrow_test.go:902: W15 sight 12: build=tfdrip cls=dead log=0x0 model=0x0 since=101601 hot=false ok=true
+    swregrow_test.go:907: W15 sight 13: build=tfdrip cls=dead log=0x0 model=0x0 since=101632 hot=true ok=true
+    swregrow_test.go:908: W15 sight done: build=tfdrip states=26
+--- PASS: TestShortWindowRegrowSight (0.00s)
+=== RUN   TestShortWindowLagSplitSight
+    swsplit_test.go:403: W12b sight 1: build=tfdrip cls=clean field=0x7b7 model=0x7b7 since=0 hot=false ok=true
+    swsplit_test.go:405: W12b sight 2: build=tfdrip cls=clean field=0x7fe model=0x7fe since=0 hot=false ok=true
+    swsplit_test.go:407: W12b sight 3a: build=tfdrip cls=off field=0x7fe model=0x7fb since=0 hot=false ok=true
+    swsplit_test.go:409: W12b sight 3b: build=tfdrip cls=off field=0x7f9 model=0x7ed since=0 hot=false ok=true
+    swsplit_test.go:413: W12b sight 3c: build=tfdrip cls=clean field=0x0 model=0x0 since=0 hot=false ok=true
+    swsplit_test.go:415: W12b sight 4a: build=tfdrip cls=dead field=0x0 model=0x7ff since=100001 hot=false ok=true
+    swsplit_test.go:417: W12b sight 4b: build=tfdrip cls=dead field=0x0 model=0x5ff since=100001 hot=false ok=true
+    swsplit_test.go:419: W12b sight 4c: build=tfdrip cls=clean field=0x7ff model=0x7ff since=0 hot=false ok=true
+    swsplit_test.go:423: W12b sight 5a: build=tfdrip cls=clean field=0x0 model=0x0 since=0 hot=true ok=true
+    swsplit_test.go:425: W12b sight 5b: build=tfdrip cls=clean field=0x3 model=0x3 since=0 hot=true ok=true
+    swsplit_test.go:427: W12b sight 5c: build=tfdrip cls=dead field=0x0 model=0x3 since=100401 hot=true ok=true
+    swsplit_test.go:433: W12b sight 6: build=tfdrip cls=clean field=0x7ff model=0x7ff since=0 hot=false ok=true
+    swsplit_test.go:438: W12b sight 7: build=tfdrip cls=clean field=0x0 model=0x0 since=0 hot=false ok=true
+    swsplit_test.go:459: W12b sight 8: build=tfdrip cls=clean field=0x3ff model=0x3ff since=0 hot=false ok=true
+    swsplit_test.go:460: W12b sight k8: build=tfdrip cls=none field=0x0 model=0x7ff since=0 hot=false ok=true
+    swsplit_test.go:461: W12b sight done: build=tfdrip states=15
+--- PASS: TestShortWindowLagSplitSight (0.00s)
+FAIL
+W16 reach: pid=773 end=1 off=kill drip=true regrow=false push=false w4c=0 w4d=0 placed=0 forget=19 kill=15 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+FAIL	github.com/scooter-sensei/clepsydra/go	0.025s
+FAIL

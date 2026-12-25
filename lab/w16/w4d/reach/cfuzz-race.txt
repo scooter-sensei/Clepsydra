@@ -1,0 +1,11 @@
+W16 reach: pid=20959 end=0 off=w4d drip=true regrow=true push=false w4c=58 w4d=0 placed=0 forget=0 kill=0 bump=44 unpoint=0 promote=0 misscut=0 snap=73
+W16 reach: pid=20959 end=0 off=w4d drip=true regrow=true push=false w4c=246 w4d=5 placed=0 forget=0 kill=0 bump=86 unpoint=0 promote=0 misscut=0 snap=175
+W16 reach: pid=20959 end=0 off=w4d drip=true regrow=true push=false w4c=254 w4d=5 placed=0 forget=0 kill=0 bump=94 unpoint=0 promote=0 misscut=0 snap=224
+W16 reach: pid=20959 end=0 off=w4d drip=true regrow=true push=false w4c=561 w4d=8 placed=0 forget=0 kill=0 bump=143 unpoint=0 promote=0 misscut=0 snap=280
+W16 reach: pid=20959 end=0 off=w4d drip=true regrow=true push=false w4c=670 w4d=9 placed=0 forget=0 kill=0 bump=143 unpoint=0 promote=0 misscut=0 snap=301
+W16 reach: pid=20959 end=0 off=w4d drip=true regrow=true push=false w4c=896 w4d=13 placed=0 forget=0 kill=0 bump=149 unpoint=0 promote=0 misscut=0 snap=330
+W16 reach: pid=20959 end=0 off=w4d drip=true regrow=true push=false w4c=1387 w4d=15 placed=0 forget=0 kill=0 bump=153 unpoint=0 promote=0 misscut=0 snap=339
+W16 reach: pid=20959 end=0 off=w4d drip=true regrow=true push=false w4c=1661 w4d=16 placed=0 forget=0 kill=0 bump=166 unpoint=0 promote=0 misscut=0 snap=370
+W16 reach: pid=20959 end=0 off=w4d drip=true regrow=true push=false w4c=1693 w4d=16 placed=0 forget=0 kill=0 bump=192 unpoint=0 promote=0 misscut=0 snap=386
+W16 reach: pid=20959 end=0 off=w4d drip=true regrow=true push=false w4c=2174 w4d=17 placed=0 forget=0 kill=0 bump=199 unpoint=0 promote=0 misscut=0 snap=409
+W16 reach: pid=20959 end=1 off=w4d drip=true regrow=true push=false w4c=2198 w4d=17 placed=0 forget=0 kill=0 bump=199 unpoint=0 promote=0 misscut=0 snap=409

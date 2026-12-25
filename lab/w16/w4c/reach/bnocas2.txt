@@ -1,0 +1,16 @@
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=2 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=2 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=3 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=4 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=6 w4d=0 placed=0 forget=0 kill=0 bump=1 unpoint=0 promote=0 misscut=0 snap=0
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=18 w4d=0 placed=0 forget=0 kill=0 bump=10 unpoint=0 promote=0 misscut=0 snap=0
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=35 w4d=0 placed=0 forget=0 kill=0 bump=26 unpoint=0 promote=0 misscut=0 snap=0
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=73 w4d=0 placed=0 forget=0 kill=0 bump=61 unpoint=0 promote=0 misscut=0 snap=0
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=83 w4d=0 placed=0 forget=0 kill=0 bump=78 unpoint=0 promote=0 misscut=0 snap=0
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=86 w4d=0 placed=0 forget=0 kill=0 bump=78 unpoint=0 promote=0 misscut=0 snap=0
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=86 w4d=0 placed=0 forget=0 kill=0 bump=78 unpoint=0 promote=0 misscut=0 snap=0
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=89 w4d=0 placed=0 forget=0 kill=0 bump=78 unpoint=0 promote=0 misscut=0 snap=0
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=89 w4d=0 placed=0 forget=0 kill=0 bump=78 unpoint=0 promote=0 misscut=0 snap=1
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=91 w4d=0 placed=0 forget=0 kill=0 bump=78 unpoint=0 promote=0 misscut=0 snap=1
+W16 reach: pid=12173 end=0 off=w4c drip=true regrow=true push=false w4c=91 w4d=0 placed=0 forget=0 kill=0 bump=79 unpoint=0 promote=0 misscut=0 snap=2
+W16 reach: pid=12173 end=1 off=w4c drip=true regrow=true push=false w4c=91 w4d=0 placed=0 forget=0 kill=0 bump=79 unpoint=0 promote=0 misscut=0 snap=2

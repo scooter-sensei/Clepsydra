@@ -1,0 +1,37 @@
+W16 gofmt: clean
+W16 vet: tags=[] exit=0
+W16 vet: tags=[tfpush] exit=0
+W16 vet: tags=[tfdrip] exit=0
+W16 vet: tags=[tfdrip,tfregrow] exit=0
+W16 vet: tags=[tfdrip,tfpush] exit=0
+W16 vet: tags=[tfdrip,tfpush,tfregrow] exit=0
+W16 vet: tags=[tfdrip,w16] exit=0
+W16 vet: tags=[tfdrip,tfpush,w16] exit=0
+W16 vet: tags=[tfdrip,tfregrow,w16] exit=0
+W16 vet: tags=[tfdrip,tfregrow,tfpush,w16] exit=0
+W16 vet: tags=[tfdrip,tfregrow,w16,w16w4c] exit=0
+W16 vet: tags=[tfdrip,tfpush,tfregrow,w16,w16w4c] exit=0
+W16 vet: tags=[tfdrip,tfregrow,w16,w16w4d] exit=0
+W16 vet: tags=[tfdrip,tfpush,tfregrow,w16,w16w4d] exit=0
+W16 vet: tags=[tfdrip,tfregrow,w16,w16placed] exit=0
+W16 vet: tags=[tfdrip,tfpush,tfregrow,w16,w16placed] exit=0
+W16 vet: tags=[tfdrip,tfregrow,w16,w16bump] exit=0
+W16 vet: tags=[tfdrip,tfpush,tfregrow,w16,w16bump] exit=0
+W16 vet: tags=[tfdrip,tfregrow,w16,w16unpoint] exit=0
+W16 vet: tags=[tfdrip,tfpush,tfregrow,w16,w16unpoint] exit=0
+W16 vet: tags=[tfdrip,tfregrow,w16,w16promote] exit=0
+W16 vet: tags=[tfdrip,tfpush,tfregrow,w16,w16promote] exit=0
+W16 vet: tags=[tfdrip,tfregrow,w16,w16misscut] exit=0
+W16 vet: tags=[tfdrip,tfpush,tfregrow,w16,w16misscut] exit=0
+W16 vet: tags=[tfdrip,tfregrow,w16,w16snap] exit=0
+W16 vet: tags=[tfdrip,tfpush,tfregrow,w16,w16snap] exit=0
+W16 vet: tags=[tfdrip,w16,w16forget] exit=0
+W16 vet: tags=[tfdrip,tfpush,w16,w16forget] exit=0
+W16 vet: tags=[tfdrip,w16,w16kill] exit=0
+W16 vet: tags=[tfdrip,tfpush,w16,w16kill] exit=0
+W16 refusal: tags=[tfregrow] exit=1 messages=[undefined: tfregrow_needs_tfdrip] want=[undefined: tfregrow_needs_tfdrip] as wanted
+W16 refusal: tags=[tfdrip,tfregrow,w16,w16bump,w16snap] exit=1 messages=[w16Off redeclared in this block] want=[w16Off redeclared in this block] as wanted
+W16 refusal: tags=[tfdrip,tfregrow,w16bump] exit=1 messages=[undefined: w16_switch_needs_w16] want=[undefined: w16_switch_needs_w16] as wanted
+W16 refusal: tags=[w16,w16w4c] exit=1 messages=[undefined: w16_switch_needs_tfdrip] want=[undefined: w16_switch_needs_tfdrip] as wanted
+W16 refusal: tags=[tfdrip,w16,w16bump] exit=1 messages=[undefined: w16_switch_needs_tfregrow] want=[undefined: w16_switch_needs_tfregrow] as wanted
+W16 refusal: tags=[tfdrip,tfregrow,w16,w16kill] exit=1 messages=[undefined: w16_switch_runs_under_tfdrip_alone] want=[undefined: w16_switch_runs_under_tfdrip_alone] as wanted

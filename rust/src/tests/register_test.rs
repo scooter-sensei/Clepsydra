@@ -1,9 +1,13 @@
 //! register_test.go.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering::SeqCst;
+use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::time::Duration;
 
 use super::check::*;
 use super::gorand::Rand;
+use super::helpers::*;
 use crate::hot::is_hot;
 use crate::register::*;
 use crate::slots::*;
@@ -193,4 +197,121 @@ fn TestRegisterLayoutLiterals() {
             }
         }
     }
+}
+
+/// TestFullBucketRace: threads that count one key at once, in one unit, into
+/// a register whose newest bucket is full and which can't be promoted, lose
+/// no event, and each finds its touch in the slot when it returns, the last
+/// touch no older than its own and the saturated bit set: bump writes both
+/// words in one step.
+#[test]
+fn TestFullBucketRace() {
+    let t = T::new("TestFullBucketRace");
+    const WORKERS: u64 = 4;
+    const EACH: u64 = 250;
+    let rounds = if short() { 300 } else { 3000 };
+    for round in 0..rounds {
+        let f = match Filter::new(Config { capacity: 64, horizon: Duration::from_secs(60), hot: -1, ..Config::default() }) {
+            Ok(f) => f,
+            Err(e) => fatalf!(t, "{e}"),
+        };
+        let t0 = 100 * f.unit;
+        if f.unit <= WORKERS * EACH + SAT_PER_UNIT + 1 {
+            fatalf!(t, "unit of {} ticks: too short for the round", f.unit);
+        }
+        const H: u64 = 0x9e3779b97f4a7c15;
+        for _ in 0..SAT_PER_UNIT {
+            f.touch_at(H, 0, t0);
+        }
+        let (i, _, _) = f.lookup_stable(H, fingerprint(H), tag(H), false);
+        if i < 0 {
+            fatalf!(t, "the key has no slot");
+        }
+        let (clock, behind) = (AtomicU64::new(t0), AtomicU64::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..WORKERS {
+                s.spawn(|| {
+                    for _ in 0..EACH {
+                        let now = clock.fetch_add(1, SeqCst) + 1;
+                        f.touch_at(H, 0, now);
+                        let w0 = ld(f.w(i));
+                        if (w0 & TS_MASK) < now || (w0 & SAT_BIT) == 0 {
+                            behind.fetch_add(1, SeqCst);
+                        }
+                    }
+                });
+            }
+        });
+        let (w0, w1) = (ld(f.w(i)), ld(f.w(i + 1)));
+        let sum: u64 = unpack(w1 & REG_MASK).iter().sum();
+        let (clock, behind) = (clock.load(SeqCst), behind.load(SeqCst));
+        if sum != SAT_PER_UNIT + WORKERS * EACH || (w0 & TS_MASK) != clock || (w0 & SAT_BIT) == 0 || behind != 0 {
+            fatalf!(
+                t,
+                "round {round}: {sum} events of {}, last touch {} of {clock}, saturated bit {}, {behind} touches not in the slot when they returned",
+                SAT_PER_UNIT + WORKERS * EACH,
+                w0 & TS_MASK,
+                (w0 & SAT_BIT) != 0
+            );
+        }
+    }
+}
+
+/// TestCountMovesWithLastTouch: a touch inside the last touch's unit moves
+/// word0 (the last touch, the drip log's push) and the count by one swap
+/// (claims A50). One thread touches K at a new tick each time; another reads
+/// word0, word1 and word0 again: ticks don't repeat, so equal word0s were
+/// there with that word1, whose newest bucket must count every touch of the
+/// unit up to word0's tick. A word0 written ahead of its count shows as a
+/// count one short.
+#[test]
+fn TestCountMovesWithLastTouch() {
+    let t = T::new("TestCountMovesWithLastTouch");
+    realign_modes(|mode| {
+        let f = new_minute_filter(1000);
+        let k = mix64(1);
+        let start = f.unit * 40;
+        f.touch_at(k, 0, start);
+        let i = f.locate(k, fingerprint(k), tag(k));
+        const PER_UNIT: u64 = 24; // below a bucket's and a promotion's limit
+        let done = AtomicBool::new(false);
+        let (mut pairs, mut bad, mut first) = (0u64, 0u64, String::new());
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let _done = Defer(|| done.store(true, SeqCst));
+                for u in 0..20_000 {
+                    for j in 0..PER_UNIT {
+                        f.touch_at(k, 0, start + (u + 1) * f.unit + j);
+                    }
+                }
+            });
+            while !done.load(SeqCst) {
+                let a = ld(f.w(i));
+                let w1 = ld(f.w(i + 1));
+                if ld(f.w(i)) != a || (w1 >> TAG_SHIFT) != tag(k) || is_hot(w1) {
+                    continue;
+                }
+                let j = (a & TS_MASK) % f.unit;
+                if (a & TS_MASK) < start + f.unit || j == 0 {
+                    continue; // a unit's first touch stamps and realigns
+                }
+                pairs += 1;
+                let n = w1 & ((1 << BUCKET_BITS0) - 1);
+                if n != j + 1 {
+                    bad += 1;
+                    if bad == 1 {
+                        first = format!("; first: last touch {}, touch {} of its unit, word1 {w1:#x} counts {n}", a & TS_MASK, j + 1);
+                    }
+                }
+            }
+        });
+        logf!(t, "{mode}: {pairs} pairs read, {bad} bad");
+        if pairs < 1000 {
+            logf!(t, "--- SKIP: {mode}: only {pairs} pairs read");
+            return;
+        }
+        if bad > 0 {
+            errorf!(t, "{mode}: {bad} of {pairs} pairs hold a last touch without its count{first}");
+        }
+    });
 }

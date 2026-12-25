@@ -13,21 +13,32 @@ use crate::hooks::{self, Hook};
 use crate::slots::*;
 use crate::{Filter, Result};
 
-/// TestCountAcrossSameTagHandOver (claims A29): K's touch at the tick of its
-/// last checks K's slot, then, before its count's CAS, an insert of K2, whose
-/// tag is K's, evicts K (one event, the lightest of the 8 slots) and takes
-/// its slot with a fresh register bit-identical to K's. The CAS from K's
-/// register then succeeds, into K2's: before, K's history went to the stash
-/// without the touch (case 12598's kind).
+/// TestCountAcrossSameTagHandOver (claims A29): K's second touch checks K's
+/// slot, then, before its count's swap, an insert of K2, whose tag is K's,
+/// evicts K (one event, the lightest of the 8 slots) and takes its slot with
+/// a fresh register bit-identical to K's. The count's swap compares word0 as
+/// well as word1, so it fails on K2's word0, and K's touch counts in K's own
+/// history: each key reads exactly its own touches. Before, the count was a
+/// CAS of word1 alone, which went into K2's register, and K2 read one high
+/// (case 12598's kind; R1's case 1290). At K's last tick, and at a later tick
+/// of the same unit, where the swap also moves K's last touch.
 #[test]
 fn TestCountAcrossSameTagHandOver() {
     let t = T::new("TestCountAcrossSameTagHandOver");
+    for later in [false, true] {
+        let name = if later { "later-tick" } else { "same-tick" };
+        realign_modes(|mode| count_across_same_tag_hand_over(&t, &format!("{name}/{mode}"), later));
+    }
+}
+
+fn count_across_same_tag_hand_over(t: &T, mode: &str, later: bool) {
     let f = Arc::new(new_minute_filter(4));
     if f.lines != 2 {
-        fatalf!(t, "lines {}, want 2", f.lines);
+        fatalf!(t, "{mode}: lines {}, want 2", f.lines);
     }
     const T0: u64 = 60_000;
     const TG: u64 = 0x5a5;
+    let t1 = if later { T0 + 1 } else { T0 }; // the same unit
     let fps = two_line_fps(&f, 0, 0x1100, 9);
     for j in 0..7u64 {
         // two events each
@@ -38,8 +49,8 @@ fn TestCountAcrossSameTagHandOver() {
     let (k, k2) = (key_at(&f, 1, fps[7], TG), key_at(&f, 0, fps[8], TG));
     f.touch_at(k, 0, T0);
     let ks = slots_of(&f, k);
-    if ks.len() != 1 || f.occupancy(T0) != 8 {
-        fatalf!(t, "setup: K in {}, occupancy {}", gov(&ks), f.occupancy(T0));
+    if ks.len() != 1 || f.occupancy(T0) != 8 || f.unit_of(t1) != f.unit_of(T0) {
+        fatalf!(t, "{mode}: setup: K in {}, occupancy {}", gov(&ks), f.occupancy(T0));
     }
     let (i, kw1) = (ks[0], ld(f.w(ks[0] + 1)));
     let (fired, same) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
@@ -55,18 +66,18 @@ fn TestCountAcrossSameTagHandOver() {
             same.store(sl.len() == 1 && sl[0] == i && ld(f.w(i + 1)) == kw1, SeqCst);
         }
     });
-    f.touch_at(k, 0, T0);
+    f.touch_at(k, 0, t1);
     drop(hook);
     if !fired.load(SeqCst) || !same.load(SeqCst) {
-        fatalf!(t, "K2 did not take K's slot with K's word1 ({kw1:#x}) during K's count");
+        fatalf!(t, "{mode}: K2 did not take K's slot with K's word1 ({kw1:#x}) during K's count");
     }
-    let r = f.count_at(k, f.horizon, T0);
-    if r.upper < 2 && !r.saturated {
-        fatalf!(t, "K reads {} after 2 touches", show(&r));
+    let r = f.count_at(k, f.horizon, t1);
+    if r.count != 2 || r.upper != 2 {
+        fatalf!(t, "{mode}: K reads {} after 2 touches", show(&r));
     }
-    let r = f.count_at(k2, f.horizon, T0);
-    if r.upper < 1 {
-        fatalf!(t, "K2 reads {} after 1 touch", show(&r));
+    let r = f.count_at(k2, f.horizon, t1);
+    if r.count != 1 || r.upper != 1 {
+        fatalf!(t, "{mode}: K2 reads {} after 1 touch", show(&r));
     }
 }
 
@@ -486,14 +497,15 @@ fn read_across_same_tag_hand_over(t: &T, mode: &str) {
     }
 }
 
-/// TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count lands in
-/// K2's register, as in TestCountAcrossSameTagHandOver; then, before K's
-/// touch reads word0 again, a touch of K2 10 units on holds the slot
-/// (realign) for 20 ms. word0 is K2's and word1 busy: the touch must wait out
-/// the hold, which puts back a register of K's tag, and count afresh. Reading
-/// the busy word1 as another tag, K would read one low. With realign's
-/// 16-byte CAS there is no hold: K's touch finds K2's realign done, with K's
-/// tag in word1.
+/// TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count meets K2 in
+/// K's slot with K's register bit for bit, as in
+/// TestCountAcrossSameTagHandOver; then, before K's swap, a touch of K2 10
+/// units on takes the slot (realign: word1 busy under a hold for 20 ms, or one
+/// 16-byte swap). K's swap fails on the slot's words, and K's touch looks
+/// again, waiting out the hold (which counts as a move of K's stripe, the tag
+/// being K's), and counts in K's own history: K reads its 2 and K2 its 2.
+/// Before, the count's CAS went into K2's register, and the touch then had to
+/// wait out the hold to tell where it had gone.
 #[test]
 fn TestCountIntoHeldSameTagSlotLooksAgain() {
     let t = T::new("TestCountIntoHeldSameTagSlotLooksAgain");
@@ -528,7 +540,7 @@ fn count_into_held_same_tag_slot(t: &T, mode: &str) {
     let h1 = set_hook(&hooks::STAMPED, {
         let (in_hold, held, release) = (in_hold.clone(), held.clone(), release.clone());
         move |()| {
-            // K2's realign, word1 busy
+            // K2's realign: word1 busy, or its swap done
             if in_hold.compare_exchange(false, true, SeqCst, SeqCst).is_ok() {
                 held.close();
                 release.wait();
@@ -536,7 +548,7 @@ fn count_into_held_same_tag_slot(t: &T, mode: &str) {
         }
     });
     let h2 = set_hook(&hooks::BUMPING, {
-        let (f, stage) = (f.clone(), stage.clone());
+        let (f, stage, held, release, done) = (f.clone(), stage.clone(), held.clone(), release.clone(), done.clone());
         move |j| {
             if stage.load(SeqCst) == 0 && j == i {
                 stage.store(1, SeqCst);
@@ -544,43 +556,39 @@ fn count_into_held_same_tag_slot(t: &T, mode: &str) {
                 let sl = slots_of(&f, k2);
                 if sl.len() == 1 && sl[0] == i && ld(f.w(i + 1)) == kw1 {
                     stage.store(2, SeqCst);
+                    let (f, done) = (f.clone(), done.clone());
+                    std::thread::spawn(move || {
+                        f.touch_at(k2, 0, t1);
+                        done.close();
+                    });
+                    held.wait();
+                    let release = release.clone();
+                    std::thread::spawn(move || {
+                        // time.AfterFunc
+                        std::thread::sleep(ms(20));
+                        release.close();
+                    });
                 }
             }
         }
     });
-    let h3 = set_hook(&hooks::BUMPED, {
-        let (f, stage, held, release, done) = (f.clone(), stage.clone(), held.clone(), release.clone(), done.clone());
-        move |j| {
-            if stage.load(SeqCst) == 2 && j == i {
-                stage.store(3, SeqCst);
-                let (f, done) = (f.clone(), done.clone());
-                std::thread::spawn(move || {
-                    f.touch_at(k2, 0, t1);
-                    done.close();
-                });
-                held.wait();
-                let release = release.clone();
-                std::thread::spawn(move || {
-                    // time.AfterFunc
-                    std::thread::sleep(ms(20));
-                    release.close();
-                });
-            }
-        }
-    });
     f.touch_at(k, 0, T0);
-    drop((h2, h3));
+    drop(h2);
     let st = stage.load(SeqCst);
-    if st != 3 {
-        fatalf!(t, "{mode}: stage {st}: K's count did not land in K2's slot");
+    if st != 2 {
+        fatalf!(t, "{mode}: stage {st}: K2 did not take K's slot with K's word1 during K's count");
     }
     if !done.wait_timeout(secs(5)) {
         fatalf!(t, "{mode}: K2's touch did not return");
     }
     drop(h1);
-    let r = f.count_at(k, f.horizon, T0);
-    if r.upper < 2 && !r.saturated {
+    let r = f.count_at(k, f.horizon, t1);
+    if r.count != 2 || r.upper != 2 {
         fatalf!(t, "{mode}: K reads {} after 2 touches", show(&r));
+    }
+    let r = f.count_at(k2, f.horizon, t1);
+    if r.upper != 2 {
+        fatalf!(t, "{mode}: K2 reads {} after 2 touches", show(&r));
     }
 }
 

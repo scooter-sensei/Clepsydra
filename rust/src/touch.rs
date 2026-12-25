@@ -10,7 +10,7 @@ use crate::cpu;
 use crate::ct::OP_COUNT;
 use crate::cuckoo::MISS_PLACED;
 use crate::decay::DECAY_EVERY;
-use crate::drip::{DRIP_ON, REGROW_ON, drip_of};
+use crate::drip::{DRIP_ON, drip_of};
 use crate::filter::{Core, check_tick};
 use crate::hooks;
 use crate::hot::is_hot;
@@ -247,7 +247,8 @@ impl Core {
         let (fp, tg) = (fingerprint(h), tag(h));
         let stripe = (h >> (64 - CLAIM_STRIPE_BITS)) as usize;
         let mut held: Option<MutexGuard<'_, ()>> = None; // ConstantTime: h's stripe, while held
-        // this touch's event is in its slot's drip log (W4c; or in the history miss placed: W4e). W13's tally
+        // this touch's event is in its key's drip log and maybe not counted yet (W4c, bump; or in the history
+        // miss placed: W4e). W13's tally
         // of the touch's stores (Go's pt, tfpush) stays in Go.
         let mut pushed = false;
         let mut first = true;
@@ -372,23 +373,13 @@ impl Core {
                     if !self.stamp(i, w0, old, tg, now) {
                         continue;
                     }
-                } else {
-                    let n0 = self.next0(w0, now);
-                    if !(pushed && now <= last) && n0 != w0 && !cas(self.w(i), w0, n0) {
-                        continue; // (a touch that pushed its event and starts over pushes it again only into a history from before it: W4c)
-                    }
-                }
-                pushed = true;
-                if nu > lu {
+                    pushed = true;
                     hooks::STAMPED.run(());
                 }
-                (w1, rf, over, ok) = self.bump(i, fpd, tg, now, nu, last, lu);
+                (w1, rf, over, ok) = self.bump(i, fpd, tg, now, nu, last, lu, &mut pushed); // and the last touch, in the same unit
             }
             if !ok {
                 continue; // the slot was handed to another key, or moved on, meanwhile; look again
-            }
-            if DRIP_ON && !REGROW_ON && rf > now && self.unit_of(rf) > nu {
-                self.drip_forget(i, fpd); // counted at a later unit than its own (W4b)
             }
             let mut sat = over || (w0 & SAT_BIT) != 0; // an overflowing count wrote the bit with its register
             if !over && sat {
@@ -472,9 +463,8 @@ impl Core {
     /// then word1 is published; while word1 is busy, a lookup that misses the
     /// slot looks again: the hold counts as a move of the key's stripe. A
     /// count that overflows sets the saturated bit before word1 is published,
-    /// while no hand-off can take the slot (by an OR: a touch's CAS of the
-    /// last touch may move word0 meanwhile). ok is false if the slot changed
-    /// meanwhile.
+    /// while no hand-off can take the slot (by an OR). ok is false if the
+    /// slot changed meanwhile.
     ///
     /// Returns (w1, over, ok).
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
@@ -523,7 +513,7 @@ impl Core {
     /// move is counted, and a touch whose two loads straddle the CAS fails
     /// its own CAS from what it read. The CAS compares word0 too: a slot
     /// handed meanwhile to a key of old's tag can hold old bit for bit
-    /// (promote). A promotion takes its entry first and publishes it by the
+    /// (bump). A promotion takes its entry first and publishes it by the
     /// same CAS, and closes it again if the CAS fails. A count that overflows
     /// writes the saturated bit in the same CAS.
     #[cfg(all(test, target_arch = "x86_64"))] // cas2_test's, as Go's cas2_amd64_test.go

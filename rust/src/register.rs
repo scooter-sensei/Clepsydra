@@ -1,4 +1,4 @@
-//! register.go: the velocity register, bump, unpoint, strayed, mass,
+//! register.go: the velocity register, bump, unpoint, mass,
 //! estimate.
 //!
 //! Velocity register: 7 counters packed into the low 48 bits of word1.
@@ -22,7 +22,7 @@ use std::sync::atomic::Ordering::SeqCst;
 
 use crate::Result;
 use crate::cpu::{self, mul_hi};
-use crate::drip::{DRIP_ON, DRIP_V, REGROW_ON, drip_cut, drip_of};
+use crate::drip::{DRIP_ON, DRIP_V, DRIP_WORD, REGROW_ON, drip_cut, drip_of};
 use crate::filter::Core;
 use crate::hooks;
 use crate::hot::{SAT_NONE, View, is_hot};
@@ -253,59 +253,85 @@ impl Core {
 
     /// bump counts one event at now in the register of the slot at word
     /// index i, which must still hold the caller's key: word0's fingerprint
-    /// and displaced bit fpd, word1's tag tg. It reports false if the slot
+    /// and displaced bit fpd, word1's tag tg. It moves word0's last touch to
+    /// now if now is later, in the same step. It reports false if the slot
     /// has been handed to another key since the caller found it. word0 is
     /// checked after word1 is read: a hand-over makes word1 busy before it
     /// changes word0, so an old value that passes both checks belonged to the
-    /// caller's key when word0 was read. The CAS that counts comes after, and
-    /// compares word1 alone: a slot handed meanwhile to a key with the same
-    /// tag can hold a register bit-identical to the one read (two keys' first
-    /// events in one unit), and the CAS then counts there. word0, read again
-    /// after it, and word1 tell (strayed): bump then reports false, and the
-    /// caller counts the event for its key afresh (the other key reads one
-    /// high). Before, the event was the key's no more (claims A29). A key
-    /// whose register would overflow is promoted to a hot entry instead
-    /// (hot.rs); a promoted key's events go to its entry and word1 stays as
-    /// it is.
+    /// caller's key when word0 was read. The count is a swap of both words
+    /// from the two values read: by one 16-byte CAS, or else under a hold of
+    /// word1 with word0 compared under it. A slot handed meanwhile to a key
+    /// with the same tag can hold a register bit-identical to the one read
+    /// (two keys' first events in one unit), and a swap that compared word1
+    /// alone would count there. Before, it did, and word0 read again after it
+    /// told only roughly: the other key read one high, and a second hand-over
+    /// within the touch left one key a count high or low (claims A29). With
+    /// the last touch's move in the same swap, a touch at a later tick still
+    /// writes once (two 8-byte CASes before). A register that can't count the
+    /// event (full in every bucket) leaves word1 as it is, and the swap still
+    /// compares it. A key whose register would
+    /// overflow is promoted to a hot entry instead (hot.rs), published by the
+    /// same swap; a promoted key's events go to its entry, which checks its
+    /// owner's identity, and word1 stays as it is.
     ///
-    /// A count that overflows while the slot has no saturated bit writes the
-    /// bit in its own step, from both words read: one 16-byte CAS, or a hold
-    /// of word1 (swapHeld), also when the register can't count it (full in
-    /// every bucket) and word1 stays as it is: set by a CAS of word0 alone,
-    /// the bit could go beside the hot entry of a promotion that had copied
-    /// the register without it, and nothing told of the event. A move or an
-    /// eviction takes a slot only by CASes from the two words it copied, so no
-    /// copy holds the spilled register without the bit, and the step can't
-    /// count in another key's register (no strayed). Before, touch set the bit
-    /// after the count, on whatever the slot held by then: a move or an
-    /// eviction between the two took the key's words without it, and a window
-    /// that missed the spill read Saturated false, Upper below the truth.
+    /// A count that overflows writes the saturated bit by the same swap, also
+    /// when the register can't count it (full in every bucket) and word1 stays as
+    /// it is: set by a CAS of word0 alone, the bit could go beside the hot entry
+    /// of a promotion that had copied the register without it, and nothing told
+    /// of the event. A move or an eviction takes a slot only by CASes from the two
+    /// words it copied, so no copy holds the spilled register without the bit.
+    /// Before, touch set the bit after the count, on whatever the slot held by
+    /// then: a move or an eviction between the two took the key's words without
+    /// it, and a window that missed the spill read Saturated false, Upper below
+    /// the truth.
     ///
     /// The register's epoch is read against word0's last touch as loaded
-    /// here, after word1 (ref, returned), not the caller's: a realign since
-    /// the caller's read moved both, and a pair loaded across one fails the
-    /// CAS. now's unit is at most ref's (a later unit goes through realign).
-    /// nu is now's unit, last and lu the caller's last touch and its unit:
-    /// ref is usually one of the two.
+    /// here, after word1 (ref, returned as the last touch the swap leaves),
+    /// not the caller's: a realign since the caller's read moved both, and a
+    /// pair loaded across one fails the swap. now's unit is at most ref's (a
+    /// later unit goes through realign). nu is now's unit, last and lu the
+    /// caller's last touch and its unit: ref is usually one of the two.
+    ///
+    /// The drip log's push goes in by the same swap (next0, which also restarts
+    /// or kills the log if the event is an earlier unit behind the last touch
+    /// the count lands beside), so no copy holds the one without the other.
+    /// Before, touch pushed by a CAS of word0 and counted after it: a touch
+    /// between the two could take the slot to a later unit, and the log was
+    /// then cut or cleared in one more step. Only a hot key's push goes in
+    /// before its count, which is in the entry; and a history that miss
+    /// installs with the push can lose its entry before the count (W4e).
+    /// pushed says that this touch's push is in, across bump's attempts and
+    /// touch's: it is pushed again only into a history from before it (W4c).
+    /// Such a push may meet its count at a later unit: the log is then cut
+    /// (W15) or cleared (W4b) with the count, or, where the entry or unpoint
+    /// counts, cleared after it (drip_late).
     ///
     /// Returns (w1, ref, overflow, ok).
     #[inline]
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
-    pub(crate) fn bump(&self, i: isize, fpd: u64, tg: u64, now: u64, nu: i64, last: u64, lu: i64) -> (u64, u64, bool, bool) {
+    pub(crate) fn bump(&self, i: isize, fpd: u64, tg: u64, now: u64, nu: i64, last: u64, lu: i64, pushed: &mut bool) -> (u64, u64, bool, bool) {
         loop {
             let old = ld(self.w(i + 1));
-            let w0 = ld(self.w(i));
+            let mut w0 = ld(self.w(i));
             if (old >> TAG_SHIFT) != tg || (w0 >> 47) != fpd {
                 return (0, 0, false, false);
             }
-            let rf = w0 & TS_MASK;
+            let mut rf = w0 & TS_MASK;
+            let held = DRIP_ON && *pushed && now <= rf;
+            let mut n0 = if held { w0 } else { self.next0(w0, now) }; // word0 after the touch
             if is_hot(old) {
+                if n0 != w0 && !cas(self.w(i), w0, n0) {
+                    continue; // the last touch and the push first: the count goes to the entry
+                }
+                *pushed = true;
+                (w0, rf) = (n0, n0 & TS_MASK);
                 let id = self.slot_id((i as u64) / WORDS_PER_LINE, w0, old);
                 hooks::HOT_ADDING.run(i);
                 if self.hot_add(old, id, now, i, fpd) {
                     if now < rf {
                         self.hot_lower(old, id, now);
                     }
+                    self.drip_late(i, fpd, rf, now, nu);
                     return (old, rf, false, true);
                 }
                 if ld(self.w(i + 1)) != old {
@@ -316,6 +342,7 @@ impl Core {
                 hooks::UNPOINTING.run(i);
                 let (nw, rf, ok) = self.unpoint(i, w0, old, fpd, tg, now, nu, id);
                 if ok {
+                    self.drip_late(i, fpd, rf, now, nu);
                     return (nw, rf, false, true);
                 }
                 continue; // a word changed, or the entry is the key's again: look again
@@ -323,50 +350,55 @@ impl Core {
             let ref_u = if rf == last {
                 lu
             } else if rf == now {
-                nu // the caller's own CAS
+                nu
             } else {
                 self.unit_of(rf)
             };
-            let (nw, over) = self.next_reg_u(old, tg, rf, now, ref_u, nu, false);
+            let (mut nw, mut over) = self.next_reg_u(old, tg, rf, now, ref_u, nu, false);
+            let mut ver = 0u64; // the entry of a promotion, locked until word1 points to it
             if over {
-                let (pw, ok) = self.promote(i, w0, old, tg, rf, now);
-                if ok {
-                    return (pw, rf, false, true);
+                let (pw, x) = self.hot_entry_for(i, w0, old, tg, rf, now);
+                if pw != 0 {
+                    (nw, over, ver) = (pw, false, x);
                 }
+            }
+            if held && ref_u > nu {
+                // The event is in the log at its own tick, pushed by an
+                // earlier attempt, and counts here at a later unit: the log
+                // goes in cut (W15), or saying nothing (W4b). A push made here
+                // does as much itself (next0).
+                n0 = if REGROW_ON { drip_cut(w0) } else { w0 & !DRIP_WORD };
+            }
+            if over {
+                n0 |= SAT_BIT; // with the count it marks
             }
             hooks::BUMPING.run(i);
-            // Word0's part of the count goes in with it: the saturated bit if it
-            // overflowed, and, counted at a later unit than the event's, which
-            // the drip log holds at its own tick, the log cut to the bare
-            // marker (W15). So no copy of the slot carries the count without
-            // them.
-            let mut n0 = w0;
-            if REGROW_ON && ref_u > nu {
-                n0 = drip_cut(w0);
+            let swapped = (nw == old && n0 == w0) || self.swap2(i, w0, old, n0, nw, tg); // (nothing to write)
+            if ver != 0 {
+                self.hot_end(nw, ver, !swapped); // given back if never published
             }
-            if over {
-                n0 |= SAT_BIT;
-            }
-            if n0 != w0 {
-                if !self.swap2(i, w0, old, n0, nw, tg) {
-                    continue;
+            if swapped {
+                if ver != 0 {
+                    inc(&self.promoted);
                 }
+                *pushed = true;
                 if nw != old {
                     hooks::BUMPED.run(i);
                 }
-                // No strayed recheck: word0 was compared with the count.
-                return (nw, rf, over, true);
+                return (nw, n0 & TS_MASK, over, true);
             }
-            if nw == old {
-                return (nw, rf, over, true);
-            }
-            if cas(self.w(i + 1), old, nw) {
-                hooks::BUMPED.run(i);
-                if (ld(self.w(i)) >> 47) != fpd && self.strayed(i, tg) {
-                    return (0, 0, false, false); // the count went to another key: count afresh
-                }
-                return (nw, rf, over, true);
-            }
+        }
+    }
+
+    /// dripLate makes the drip log say nothing after a count at a later unit
+    /// than its event's (rf, the last touch it was counted beside, is in a
+    /// later unit than now, in nu) that word0's push could not go in with: a
+    /// hot entry's, or unpoint's. Under tfregrow the entry counts an event at
+    /// its own unit, and unpoint cuts the log with its register (W15).
+    #[inline]
+    pub(crate) fn drip_late(&self, i: isize, fpd: u64, rf: u64, now: u64, nu: i64) {
+        if DRIP_ON && !REGROW_ON && rf > now && self.unit_of(rf) > nu {
+            self.drip_forget(i, fpd); // (W4b)
         }
     }
 
@@ -385,9 +417,9 @@ impl Core {
     /// misses the key meanwhile looks again), then word0 is compared and
     /// replaced, then nw is published. A CAS from old can take a slot handed
     /// to another key of tag tg whose register is old bit for bit: word0 then
-    /// differs, and old goes back as it was. Under the hold word0 can still
-    /// change (a touch's CAS of the last touch, clearSat): a swap that fails
-    /// on it is looked at again by the caller.
+    /// differs, and old goes back as it was. Under the hold only clearSat
+    /// changes word0 (its bit): a swap that fails on it is looked at again by
+    /// the caller.
     pub(crate) fn swap_held(&self, i: isize, w0: u64, old: u64, n0: u64, nw: u64, tg: u64) -> bool {
         let m = self.move_of(tg);
         inc(&m.begun);
@@ -396,6 +428,7 @@ impl Core {
             return false;
         }
         if !cas(self.w(i), w0, n0) {
+            // n0 == w0 compares
             st(self.w(i + 1), old);
             inc(&m.done);
             return false;
@@ -470,13 +503,11 @@ impl Core {
     /// cut, or one that says nothing, is left as it is. False: word0 is
     /// another key's, and the caller puts word1 back. The loop ends: while
     /// word1 is busy no new touch finds the slot (find matches word1's tag)
-    /// and bump refuses it, so the only writers of word0 meanwhile are the
-    /// touches that read the slot before the hold, each once and none into
-    /// another unit (a push, whose count then fails on the busy word1 and
-    /// whose next lookup waits the hold out, after which W4c's gate keeps it
-    /// from pushing again; or bump's cut where the count changes nothing),
-    /// and clear_sat clearing the saturated bit, once. Each failed CAS is one
-    /// of those writes.
+    /// and bump refuses it, and a count, a stamp or clear_sat compares word1
+    /// with word0, so the only writers of word0 meanwhile are the touches that
+    /// read a hot entry's pointer here before the hold, each once and none
+    /// into another unit (bump's push, which goes in before the entry counts).
+    /// Each failed CAS is one of those writes.
     pub(crate) fn cut_word0(&self, i: isize, fpd: u64) -> bool {
         loop {
             let w0 = ld(self.w(i));
@@ -489,31 +520,6 @@ impl Core {
             if cas(self.w(i), w0, drip_cut(w0)) {
                 return true;
             }
-        }
-    }
-
-    /// strayed reports whether bump's count, a CAS of slot i's word1 (word
-    /// index) from a register of the key with tag tg, may have gone to
-    /// another key: the caller has read word0 after the CAS, and it is no
-    /// longer the key's. Either the slot changed hands before the CAS, to a
-    /// key whose register was bit-identical to the one read, so of tag tg,
-    /// and the count went to that key; or it changed hands after, and the
-    /// count went with the key's history (to the stash, or the key's new
-    /// slot), and the slot now holds a key of another tag (but one time in
-    /// 4096). word1 tells them apart once any hold of the slot is over: a
-    /// holder may put back the register it took (realign, the sweep, an
-    /// install that lost word0), so strayed waits out a busy word1 (holds
-    /// never wait on touches) and decides on the load it waited on. A later
-    /// hand-over to a key of tag tg reads as the first case, and the event is
-    /// counted twice (the key reads one high); a same-tag key handed on to a
-    /// key of another tag within the touch's window, as the second (one low).
-    pub(crate) fn strayed(&self, i: isize, tg: u64) -> bool {
-        loop {
-            let w1 = ld(self.w(i + 1));
-            if (w1 >> TAG_SHIFT) != TAG_BUSY {
-                return w1 != 0 && (w1 >> TAG_SHIFT) == tg; // 0: a free slot (0 is also a tag)
-            }
-            std::thread::yield_now();
         }
     }
 

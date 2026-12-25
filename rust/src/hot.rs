@@ -467,53 +467,17 @@ impl Core {
         (v, ok)
     }
 
-    /// promote moves the register of the key in slot i (word index; w0 and
-    /// old: its words, last: its lastTouch before this touch) to a hot entry
-    /// with this touch counted, instead of letting the touch spill. It
-    /// returns the slot's new word1, or ok false if no entry is free, a word
-    /// changed meanwhile, or the slot is another key's (claims A29).
-    pub(crate) fn promote(&self, i: isize, w0: u64, old: u64, tg: u64, last: u64, now: u64) -> (u64, bool) {
-        let (w1, ver) = self.hot_entry_for(i, w0, old, tg, last, now);
-        if w1 == 0 {
-            return (0, false);
-        }
-        // Published under a hold, counted as a move, not by a CAS from old: a
-        // slot handed to a key with old's tag can hold old bit for bit, and
-        // would point to this key's entry. Under the hold, word0 says whose
-        // the slot is. It must also have the saturated bit and the unit that
-        // the entry was copied with: a full register is the same old in the
-        // next unit, once that has filled it again, and the entry would date
-        // its counts a unit back; and a touch that could not count in old,
-        // with no entry free, has set the bit instead.
-        let m = self.move_of(tg);
-        inc(&m.begun);
-        let _done = Defer(|| inc(&m.done));
-        if !cas(self.w(i + 1), old, BUSY) {
-            self.hot_end(w1, ver, true); // never published
-            return (0, false);
-        }
-        let a = ld(self.w(i));
-        if a != w0 && ((a >> 46) != (w0 >> 46) || self.unit_of(a & TS_MASK) != self.unit_of(last)) {
-            st(self.w(i + 1), old);
-            self.hot_end(w1, ver, true);
-            return (0, false);
-        }
-        if crate::drip::REGROW_ON && self.unit_of(now) < self.unit_of(last) && !self.cut_word0(i, w0 >> 47) {
-            // The entry counts the event at the last touch's unit, not its own:
-            // the log is cut before the pointer is published (W15).
-            st(self.w(i + 1), old);
-            self.hot_end(w1, ver, true);
-            return (0, false);
-        }
-        st(self.w(i + 1), w1);
-        self.hot_end(w1, ver, false);
-        inc(&self.promoted);
-        (w1, true)
-    }
+    // A promotion moves the register of the key in slot i to a hot entry with
+    // the touch counted, instead of letting the touch spill: hotEntryFor takes
+    // the entry, locked, and the touch's own swap of both words publishes its
+    // pointer (bump, realign2U), and then unlocks it, or gives it back if the
+    // swap fails (hotEnd). Not by a CAS of word1 from the register: a slot
+    // handed to a key with its tag can hold it bit for bit, and would point to
+    // this key's entry (claims A29).
 
-    /// promoteHeld is promote for a touch that holds slot i's word1 busy
-    /// (realign), which publishes w1 itself and then unlocks its entry
-    /// (hotEnd).
+    /// promoteHeld is a promotion for a touch that holds slot i's word1 busy
+    /// (realign without a 16-byte CAS), which publishes w1 itself and then
+    /// unlocks its entry (hotEnd).
     ///
     /// Returns (w1, ver).
     pub(crate) fn promote_held(&self, i: isize, w0: u64, old: u64, tg: u64, last: u64, now: u64) -> (u64, u64) {

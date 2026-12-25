@@ -211,7 +211,12 @@ pub(crate) const RG_LINE: u64 = 7;
 const RG_LOG_D: u64 = DRIP_V | 0x7f7;
 /// Then A's gap of 4: four ones, D's zero at bit 4, D's three ones, L0's zero
 /// at bit 8, two ones of the cut code.
-pub(crate) const RG_LOG_A: u64 = DRIP_V | 0x6ef;
+const RG_LOG_A: u64 = DRIP_V | 0x6ef;
+/// A's gap of 7 from L0, while D's count has not landed: seven ones and a
+/// zero on the fresh log, or on the bare marker. D's push goes in with its
+/// count (claims A50), so nothing of it is there yet.
+pub(crate) const RG_RACE_A: u64 = DRIP_V | 0x77f;
+const RG_RACE_GROW_A: u64 = 0x17f;
 /// The bare marker after D's gap of 3 (0x17, the marker at bit 4) and A's of
 /// 4: the marker at bit 9 = q(A) - q(L0) + 2, D's zero at bit 4.
 const RG_GROW_A: u64 = 0x2ef;
@@ -268,17 +273,10 @@ fn rg_answers(f: &Filter, h: u64) -> Vec<Result> {
     out
 }
 
-/// rgAnswersCase logs a race's answers check. Without gap every answer must
-/// equal the sequential order's. With gap (tfdrip, where W4e's library
-/// leaves the raced log valid and holding D's event, beside the sequential
-/// order's dead log) it checks the worked answer at A's tick and 100 ms. The
-/// raced log places D's event at quantum 557, before the window, and spreads
-/// D's count, in unit 35's bucket 0, below the log's bound (quantum 553's
-/// start), so at the bucket's start, before the window too: A's event alone,
-/// Count 1. The dead log leaves the register: bucket 0 (A and D, no onset),
-/// cut at 87,600: 1 + (87,700-87,600)/(87,700-87,500) = 1.5, Count 2.
+/// rgAnswersCase logs a race's answers check: every answer must equal the
+/// sequential order's.
 #[track_caller]
-fn rg_answers_case(t: &T, test: &str, raced: &[Result], seq: &[Result], gap: bool) {
+fn rg_answers_case(t: &T, test: &str, raced: &[Result], seq: &[Result]) {
     let (mut diff, mut first) = (0, None);
     for x in 0..raced.len() {
         if x >= seq.len() || raced[x] != seq[x] {
@@ -297,23 +295,6 @@ fn rg_answers_case(t: &T, test: &str, raced: &[Result], seq: &[Result], gap: boo
             gov_result(&raced[x]),
             gov_result(&seq[x])
         );
-    }
-    if gap {
-        w15_case(
-            t,
-            test,
-            "answers",
-            raced[0].count == 1 && seq[0].count == 2,
-            &format!(
-                "the gap at {}, {} ms: raced Count {} want 1, sequential {} want 2; {diff} of {} answers differ{place}",
-                RG_ATS[0],
-                RG_WINDOWS[0],
-                raced[0].count,
-                seq[0].count,
-                raced.len()
-            ),
-        );
-        return;
     }
     w15_case(t, test, "answers", diff == 0 && raced.len() == seq.len(), &format!("{diff} of {} answers differ{place}", raced.len()));
 }
@@ -441,16 +422,15 @@ fn TestDripRegrowSight() {
     );
 }
 
-/// TestDripRegrowRace: the race W4b's dripForget mends, with the cut now
-/// made with the count. K, a register key, is touched by D in its last
-/// touch's unit; in D's count (testHookBumping, on its first call) a touch A
-/// in the next unit realigns K, so that D's event stays in the field (the
-/// zero of A's code) and D's count, failing on A's word1, is retried with ref
-/// at A's tick and lands at A's unit. The raced slot's words and answers must
-/// equal the sequential order's (A, then D an earlier unit behind), as
+/// TestDripRegrowRace: the race W4b's dripForget mended, with the push and
+/// the cut now made with the count. K, a register key, is touched by D in its
+/// last touch's unit; in D's count (testHookBumping, on its first call) a
+/// touch A in the next unit realigns K, with nothing of D's event in word0,
+/// and D's count, failing on A's words, is retried with ref at A's tick and
+/// lands at A's unit, its push with it. The raced slot's words and answers
+/// must equal the sequential order's (A, then D an earlier unit behind), as
 /// TestSlotUnitRaces requires, and the log must be the bare marker under
-/// tfregrow (the cut came with the count), nothing under tfdrip (W4e's kill,
-/// dripForget's in the race, next0's in the sequential order). Run on
+/// tfregrow, nothing under tfdrip (next0's, in the count's own swap). Run on
 /// new_minute_filter's plain paths (under ConstantTime D would hold its
 /// stripe and A's touch inside the hook would wait for it), under
 /// realign_modes (A's realign, and the cut, by CAS2 and by the hold).
@@ -461,11 +441,8 @@ fn TestDripRegrowSight() {
 ///     and the log is still regrowing (tfregrow; tfdrip has none);
 ///   - promote: inside the hook A and 30 more touches at A's tick fill bucket
 ///     0 (31 events), so that D's retried count overflows and promotes K
-///     (promote's cut, both builds). The 30 gap-0 pushes shift D's event out
-///     of the field, but the log stays valid (dripV|0), and must still be cut.
-///
-/// Without bump's cut the valid and regrowing logs keep D's event beside its
-/// count at unit 35; without promote's the promoted log stays dripV|0.
+///     (both builds). The log is valid (dripV|0) before D's count, and must
+///     be cut with it.
 #[test]
 fn TestDripRegrowRace() {
     let t = T::new("TestDripRegrowRace");
@@ -572,7 +549,7 @@ fn drip_regrow_race(t: &T, test: &str, variant: &str) {
     f.touch_at(k, 0, RG_D); // D
     drop(guard);
 
-    let want_a = if late { RG_GROW_A } else { RG_LOG_A };
+    let want_a = if late { RG_RACE_GROW_A } else { RG_RACE_A };
     let (a_calls, a_w0) = (st.a_calls.load(SeqCst), st.a_w0.load(SeqCst));
     w15_case(
         t,
@@ -580,7 +557,7 @@ fn drip_regrow_race(t: &T, test: &str, variant: &str) {
         "inhook",
         a_calls == 1 && (a_w0 & TS_MASK) == RG_A && drip_of(a_w0) == want_a,
         &format!(
-            "after A's touch: hook calls {a_calls} want 1, last touch {} want {RG_A}, log {:#x} want {want_a:#x} (D's zero at bit 4; the field's top bit {})",
+            "after A's touch: hook calls {a_calls} want 1, last touch {} want {RG_A}, log {:#x} want {want_a:#x} (nothing of D's; the field's top bit {})",
             a_w0 & TS_MASK,
             drip_of(a_w0),
             63 - i64::from((drip_of(a_w0) & DRIP_MASK).leading_zeros())
@@ -613,9 +590,9 @@ fn drip_regrow_race(t: &T, test: &str, variant: &str) {
             t,
             test,
             "promoted",
-            calls == 31 && f.promoted() == 1 && is_hot(w1) && (w1 >> TAG_SHIFT) == tag(k),
+            calls == 32 && f.promoted() == 1 && is_hot(w1) && (w1 >> TAG_SHIFT) == tag(k),
             &format!(
-                "after D: hook calls {calls} want 31 (the retried count promotes before the hook), promoted {} want 1, word1 {w1:#x} hot {}",
+                "after D: hook calls {calls} want 32 (the retried count, which promotes, the last), promoted {} want 1, word1 {w1:#x} hot {}",
                 f.promoted(),
                 is_hot(w1)
             ),
@@ -632,8 +609,8 @@ fn drip_regrow_race(t: &T, test: &str, variant: &str) {
         fs.len() == 1 && fs[0] == i && w0 == sw0 && w1 == sw1,
         &format!("K in {}, raced {w0:#x} {w1:#x}, sequential {sw0:#x} {sw1:#x}", gov(&fs)),
     );
-    // W4e: dripForget makes the raced log say nothing, as next0 does the
-    // sequential one; under tfregrow the bare marker: the cut came with D's count
+    // says nothing: next0 at D's retried count, as in the sequential order;
+    // under tfregrow the bare marker: the cut came with D's count
     let want_log: u64 = if REGROW_ON { 1 } else { 0 };
     w15_case(
         t,
@@ -642,7 +619,7 @@ fn drip_regrow_race(t: &T, test: &str, variant: &str) {
         drip_of(w0) == want_log && (w0 & TS_MASK) == RG_A,
         &format!("regrow={REGROW_ON} log {:#x} want {want_log:#x}, last touch {} want {RG_A}", drip_of(w0), w0 & TS_MASK),
     );
-    rg_answers_case(t, test, &rg_answers(&f, k), &seq, false);
+    rg_answers_case(t, test, &rg_answers(&f, k), &seq);
 }
 
 /// TestDripRegrowMoved: the first gap's sight. The valid race above, and in
@@ -651,15 +628,11 @@ fn drip_regrow_race(t: &T, test: &str, variant: &str) {
 /// own code (claimAt's relocate). The layout is TestCountThenMoveCountsOnce's:
 /// N's two lines full and K's other line empty, K first in N's first line,
 /// so that relocate picks it (testHookPicked); the filler keys live at A's
-/// tick. N, the slot's new occupant, is of another tag, so that bump's check
-/// after a CAS of word1 (strayed) does not count D again. The key's words at
-/// its new slot and its answers must equal the sequential order's (A, D an
-/// earlier unit behind, the same insert). Under tfdrip it asserts the gap as
-/// W4e's library has it: dripForget finds N's word0 and returns, and the
-/// copy keeps D's event, valid, beside the sequential order's dead log.
-/// Under tfregrow the count and the cut go in by one atomic step, so the
-/// copy carries both; without bump's cut it carries the count with D's
-/// event.
+/// tick. The key's words at its new slot and its answers must equal the
+/// sequential order's (A, D an earlier unit behind, the same insert): the
+/// count, the push and what it does to the log go in by one swap, so the copy
+/// carries all of it. Before, under tfdrip, dripForget came after the count,
+/// found N's word0 and returned, and the copy kept D's event, valid.
 #[test]
 fn TestDripRegrowMoved() {
     let t = T::new("TestDripRegrowMoved");
@@ -782,9 +755,9 @@ fn drip_regrow_moved(t: &T, test: &str) {
         t,
         test,
         "inhook",
-        a_calls == 1 && (a_w0 & TS_MASK) == RG_A && drip_of(a_w0) == RG_LOG_A,
+        a_calls == 1 && (a_w0 & TS_MASK) == RG_A && drip_of(a_w0) == RG_RACE_A,
         &format!(
-            "after A's touch: hook calls {a_calls} want 1, last touch {} want {RG_A}, log {:#x} want {RG_LOG_A:#x} (D's zero at bit 4)",
+            "after A's touch: hook calls {a_calls} want 1, last touch {} want {RG_A}, log {:#x} want {RG_RACE_A:#x} (nothing of D's)",
             a_w0 & TS_MASK,
             drip_of(a_w0)
         ),
@@ -809,10 +782,7 @@ fn drip_regrow_moved(t: &T, test: &str) {
         kj = ks[0];
         (w0, w1) = rg_words(&f, kj);
     }
-    let mut logs = drip_of(w0) == drip_of(sw0);
-    if !REGROW_ON {
-        logs = drip_of(w0) == RG_LOG_A && drip_of(sw0) == 0; // the gap: the copy keeps D's event, valid, beside a dead log
-    }
+    let logs = drip_of(w0) == drip_of(sw0);
     w15_case(
         t,
         test,
@@ -824,8 +794,8 @@ fn drip_regrow_moved(t: &T, test: &str) {
             drip_of(sw0)
         ),
     );
-    // W4e: the copy keeps D's event; under tfregrow the copy carries the cut with the count
-    let want_log = if REGROW_ON { 1 } else { RG_LOG_A };
+    // the copy carries the log that says nothing, or the bare marker, with the count
+    let want_log: u64 = if REGROW_ON { 1 } else { 0 };
     w15_case(
         t,
         test,
@@ -833,7 +803,7 @@ fn drip_regrow_moved(t: &T, test: &str) {
         kj >= 0 && drip_of(w0) == want_log && (w0 & TS_MASK) == RG_A,
         &format!("regrow={REGROW_ON} the copy's log {:#x} want {want_log:#x}, last touch {} want {RG_A}", drip_of(w0), w0 & TS_MASK),
     );
-    rg_answers_case(t, test, &rg_answers(&f, k), &seq, !REGROW_ON);
+    rg_answers_case(t, test, &rg_answers(&f, k), &seq);
 }
 
 /// TestDripRegrowRecall: the second gap's sight. K, a register key, and a
@@ -841,21 +811,19 @@ fn drip_regrow_moved(t: &T, test: &str) {
 /// first call) a touch A, 4 quanta after T, moves K into the next unit, and
 /// an insert of N, of another tag, evicts K to the stash with the tree's own
 /// eviction (TestCountAcrossSameTagHandOver's layout: two lines, 8 slots).
-/// T's count then fails, T looks again, and miss recalls K through its W4d
-/// branch (pushed, T's tick behind the recalled last touch), counts T at A's
-/// unit and installs K, evicting the lightest key, N with one event. The
-/// other keys carry 4 events, so that in the sequential order (A, T an
-/// earlier unit behind, N's insert) the eviction takes K (3 events), not a
-/// tie broken by age. K's state as f.read gives it (the table in the race,
-/// the stash in the sequential order) must be equal field by field (last
-/// touch, the log's 12 bits, word1, the saturated bit; the raw words could
-/// differ in the displaced bit and the slot), and its answers equal. Under
-/// tfdrip it asserts the gap: the installed log keeps T's event at its own
-/// quantum. Under tfregrow the W4d branch's cut and next0's restart leave the
-/// same field, so the path's preconditions are checked too: T's push in
-/// word0 inside the hook, K evicted by N's insert, testHookVictim's two
-/// calls, N evicted by T's install and Restored rising by one. Without
-/// miss's cut the installed log keeps T's event. Plain mode.
+/// T's count then fails, T looks again, and miss recalls K, counts T at A's
+/// unit with its one push and installs K, evicting the lightest key, N with
+/// one event. The other keys carry 4 events, so that in the sequential order
+/// (A, T an earlier unit behind, N's insert) the eviction takes K (3 events),
+/// not a tie broken by age. K's state as f.read gives it (the table in the
+/// race, the stash in the sequential order) must be equal field by field
+/// (last touch, the log's 12 bits, word1, the saturated bit; the raw words
+/// could differ in the displaced bit and the slot), and its answers equal.
+/// The path's preconditions are checked too: nothing of T's in word0 inside
+/// the hook, K evicted by N's insert, testHookVictim's two calls, N evicted
+/// by T's install and Restored rising by one. Before, T's push went in ahead
+/// of its count, and under tfdrip the installed log kept T's event at its own
+/// quantum. Plain mode.
 #[test]
 fn TestDripRegrowRecall() {
     let t = T::new("TestDripRegrowRecall");
@@ -892,7 +860,7 @@ fn TestDripRegrowRecall() {
             if j != i || bumping.fetch_add(1, SeqCst) + 1 != 1 {
                 return;
             }
-            let hw0 = ld(f.w(i)); // T's push
+            let hw0 = ld(f.w(i)); // T's push isn't in yet
             f.touch_at(k, 0, RG_A); // A: realigns K into unit 35
             let e0 = f.evictions();
             f.touch_at(n, 0, RG_A); // N's insert evicts K, the lightest (2 events)
@@ -911,21 +879,22 @@ fn TestDripRegrowRecall() {
     w15_case(
         &t,
         test,
-        "pushed",
-        b == 1 && (hw0 & TS_MASK) == RG_D && drip_of(hw0) == RG_LOG_D,
+        "unpushed",
+        b == 1 && (hw0 & TS_MASK) == RG_L0 && drip_of(hw0) == (DRIP_V | DRIP_MASK),
         &format!(
-            "hook calls {b} want 1; in it word0's last touch {} want T's {RG_D}, log {:#x} want {RG_LOG_D:#x} (T's push)",
+            "hook calls {b} want 1; in it word0's last touch {} want L0's {RG_L0}, log {:#x} want {:#x} (nothing of T's)",
             hw0 & TS_MASK,
-            drip_of(hw0)
+            drip_of(hw0),
+            DRIP_V | DRIP_MASK
         ),
     );
     w15_case(
         &t,
         test,
         "evicted",
-        ev_n == 1 && vic_n == 1 && hk.is_empty() && hn.len() == 1 && hsrc == SRC_STASH && (hs0 & TS_MASK) == RG_A && drip_of(hs0) == RG_LOG_A,
+        ev_n == 1 && vic_n == 1 && hk.is_empty() && hn.len() == 1 && hsrc == SRC_STASH && (hs0 & TS_MASK) == RG_A && drip_of(hs0) == RG_RACE_A,
         &format!(
-            "N's insert: evictions +{ev_n} want +1, victims {vic_n} want 1, K in {} want none, N in {}; K read from {hsrc} want the stash ({SRC_STASH}), last touch {} want {RG_A}, log {:#x} want {RG_LOG_A:#x} (A's push, T's zero at bit 4)",
+            "N's insert: evictions +{ev_n} want +1, victims {vic_n} want 1, K in {} want none, N in {}; K read from {hsrc} want the stash ({SRC_STASH}), last touch {} want {RG_A}, log {:#x} want {RG_RACE_A:#x} (A's push alone)",
             gov(&hk),
             gov(&hn),
             hs0 & TS_MASK,
@@ -949,10 +918,7 @@ fn TestDripRegrowRecall() {
         ),
     );
     let (rw0, rw1, rsrc) = f.read(k, RG_A, -1);
-    let mut logs = drip_of(rw0) == drip_of(sw0);
-    if !REGROW_ON {
-        logs = drip_of(rw0) == RG_LOG_A && drip_of(sw0) == 0; // the gap: the installed log keeps T's event at its quantum
-    }
+    let logs = drip_of(rw0) == drip_of(sw0);
     w15_case(
         &t,
         test,
@@ -968,8 +934,8 @@ fn TestDripRegrowRecall() {
             (sw0 & SAT_BIT) != 0
         ),
     );
-    // W4e: the installed log keeps T's event; under tfregrow the W4d branch's cut
-    let want_log = if REGROW_ON { 1 } else { RG_LOG_A };
+    // next0's, in miss: T's one push
+    let want_log: u64 = if REGROW_ON { 1 } else { 0 };
     w15_case(
         &t,
         test,
@@ -977,10 +943,10 @@ fn TestDripRegrowRecall() {
         drip_of(rw0) == want_log && (rw0 & TS_MASK) == RG_A,
         &format!("regrow={REGROW_ON} log {:#x} want {want_log:#x}, last touch {} want {RG_A}", drip_of(rw0), rw0 & TS_MASK),
     );
-    rg_answers_case(&t, test, &rg_answers(&f, k), &seq, !REGROW_ON);
+    rg_answers_case(&t, test, &rg_answers(&f, k), &seq);
 }
 
-/// What TestDripRegrowRecall's hook saw: T's push (hw0), K's words read
+/// What TestDripRegrowRecall's hook saw: word0 before T's push (hw0), K's words read
 /// after N's insert (hs0, from hsrc), the insert's evictions and victims,
 /// the evictions after the hook, and K's and N's slots.
 #[derive(Clone, Default)]

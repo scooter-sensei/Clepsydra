@@ -65,10 +65,11 @@ impl<A: 'static> Hook<A> {
 // marks a waiting key's wait-room entry busy, before it installs the key;
 // SWEEPING after the decay sweep's first write to an expired slot, before its
 // last; INSTALLING after an install takes slot i's word1 busy, before its
-// word0; BUMPING after bump checks slot i's words, before its count's CAS;
-// BUMPED after that CAS succeeds, before bump reads word0 again; OPEN_SEEN
-// after an insert reads slot i's word0 free or expired, before its word1;
-// SWEEP_SEEN after the decay sweep reads slot i's word0, before its word1;
+// word0; BUMPING after bump checks slot i's words, before its count's swap
+// (or the hold that makes it); BUMPED after that swap succeeds, before bump
+// returns; OPEN_SEEN after an insert reads slot i's word0 free or expired,
+// before its word1; SWEEP_SEEN after the decay sweep reads slot i's word0,
+// before its word1;
 // SWEEP_READ after it reads word1, before its hold; HOT_ADDING after bump
 // checks slot i's words and finds a hot pointer, before it adds to the entry;
 // STAMPING after a hot key's touch into a later unit reads word0 and the

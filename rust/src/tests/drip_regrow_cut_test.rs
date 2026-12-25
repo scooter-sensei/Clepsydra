@@ -234,8 +234,8 @@ fn TestDripRegrowHoldLoop() {
 /// TestDripRegrowRead: the reader's snapshot, read by its sight.
 /// TestDripRegrowRace's valid variant, with D's touch in a thread of its
 /// own, parked inside its BUMPING hook after A's touch: A has realigned K
-/// into unit 35 (the log RG_LOG_A, D's zero at bit 4) and D's retried count
-/// is still to come. The test thread then reads K through f.read (count_at's
+/// into unit 35 (the log RG_RACE_A, nothing of D's) and D's retried count is
+/// still to come. The test thread then reads K through f.read (count_at's
 /// path); in the reader's first SLOT_READ call, between its loads of word0
 /// and word1, it loads word0 (what the reader loaded: D is parked), lets D go
 /// on and waits until D's touch has returned. D's count lands at A's unit
@@ -244,9 +244,8 @@ fn TestDripRegrowHoldLoop() {
 /// the reader. The reader's word1 is then D's count and its re-read of word0
 /// the cut log, in the same unit: the snapshot tries again and returns the
 /// slot's words as they rest. Preconditions: layout; parked; handshake;
-/// retried. Outcomes: straddle (at the hook word0 holds a valid log with a
-/// zero at bit g = q(A) - q(D) = 4 and g ones below it, and at rest the bare
-/// marker, both at A's tick); pairing (the two words read equal the slot's
+/// retried. Outcomes: straddle (at the hook word0 holds A's valid log, and
+/// at rest the bare marker, both at A's tick); pairing (the two words read equal the slot's
 /// at rest). The reader's hook calls (hookcalls) are reported, not judged.
 /// Both realign_modes.
 #[test]
@@ -329,9 +328,9 @@ fn drip_regrow_read(t: &T, test: &str) {
         t,
         test,
         "parked",
-        a_calls == 1 && (a_w0 & TS_MASK) == RG_A && drip_of(a_w0) == RG_LOG_A && (a_w1 >> TAG_SHIFT) == tag(k) && !is_hot(a_w1),
+        a_calls == 1 && (a_w0 & TS_MASK) == RG_A && drip_of(a_w0) == RG_RACE_A && (a_w1 >> TAG_SHIFT) == tag(k) && !is_hot(a_w1),
         &format!(
-            "after A's touch, D in its count: hook calls {a_calls} want 1, last touch {} want {RG_A}, log {:#x} want {RG_LOG_A:#x}, word1 {a_w1:#x} (K's tag {}, hot {})",
+            "after A's touch, D in its count: hook calls {a_calls} want 1, last touch {} want {RG_A}, log {:#x} want {RG_RACE_A:#x}, word1 {a_w1:#x} (K's tag {}, hot {})",
             a_w0 & TS_MASK,
             drip_of(a_w0),
             (a_w1 >> TAG_SHIFT) == tag(k),
@@ -384,11 +383,8 @@ fn drip_regrow_read(t: &T, test: &str) {
 
     let fs = slots_of(&f, k);
     let (w0, w1) = rg_words(&f, i);
-    let g = (rg_quantum(RG_A) - rg_quantum(RG_D)) as u64; // 561 - 557 = 4: D's code in A's log
     let h0 = hw0.load(SeqCst);
-    let d = drip_of(h0);
-    let low = (1u64 << g) - 1;
-    let at_hook = (d & DRIP_V) != 0 && (1..=10).contains(&g) && (d >> g) & 1 == 0 && (d & low) == low && (h0 & TS_MASK) == RG_A;
+    let at_hook = drip_of(h0) == RG_RACE_A && (h0 & TS_MASK) == RG_A;
     let at_rest = drip_of(w0) == 1 && (w0 & TS_MASK) == RG_A;
     w15_case(
         t,
@@ -396,10 +392,8 @@ fn drip_regrow_read(t: &T, test: &str) {
         "straddle",
         at_hook && at_rest,
         &format!(
-            "at the hook log {d:#x} (valid {}, bit {g} is {}, the {g} bits below it {:#x} want {low:#x}), last touch {}; at rest log {:#x} want 1 (the bare marker), last touch {}; want A's tick {RG_A}; hookcalls {hc} (reported, not judged)",
-            (d & DRIP_V) != 0,
-            (d >> g) & 1,
-            d & low,
+            "at the hook log {:#x} want {RG_RACE_A:#x} (A's), last touch {}; at rest log {:#x} want 1 (the bare marker), last touch {}; want A's tick {RG_A}; hookcalls {hc} (reported, not judged)",
+            drip_of(h0),
             h0 & TS_MASK,
             drip_of(w0),
             w0 & TS_MASK

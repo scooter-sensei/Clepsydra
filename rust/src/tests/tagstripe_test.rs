@@ -181,6 +181,171 @@ fn TestCountThenMoveCountsOnce() {
     }
 }
 
+/// newSpillFilter is newMinuteFilter without hot entries: a count that
+/// overflows its register spills (an older bucket takes the event) and sets
+/// the saturated bit, rather than promoting the key.
+fn new_spill_filter(capacity: i64) -> Filter {
+    let clock = TestClock::new(1);
+    Filter::with(crate::Config { capacity, horizon: MINUTE, resolution: ms(1), clock: clock.func(), hot: -1, ..crate::Config::default() }, |c| {
+        (c.ct, c.bg) = (false, false);
+    })
+    .unwrap_or_else(|e| panic!("New: {e}"))
+}
+
+/// TestOverflowThenMoveKeepsSaturated: K's 32nd event in one unit spills, and
+/// right after the count an insert of N moves K to its other line and takes
+/// its slot (as TestCountThenMoveCountsOnce). The saturated bit must go with
+/// K's copy, so the count writes it in the same step as the register. Set
+/// after the count, on the slot K was found in, it found N there and stored
+/// nothing: K's copy had the spilled register without the bit, and a window
+/// that misses the spill's bucket read Saturated false, Upper below the truth.
+#[test]
+fn TestOverflowThenMoveKeepsSaturated() {
+    let t = T::new("TestOverflowThenMoveKeepsSaturated");
+    realign_modes(|mode| overflow_then_move_keeps_saturated(&t, mode));
+}
+
+fn overflow_then_move_keeps_saturated(t: &T, mode: &str) {
+    let f = Arc::new(new_spill_filter(1000));
+    const P: u64 = 7;
+    const T0: u64 = 61_000; // mid-unit (units of 2,500 ticks): a 1-tick window reaches bucket 0 alone
+    let fk = two_line_fps(&f, P, 0x7100, 1)[0];
+    let a = f.alt(P, fk);
+    let mut fn_ = 0u64;
+    for c in two_line_fps(&f, P, 0x7200, 64) {
+        if f.alt(P, c) != a {
+            fn_ = c;
+            break;
+        }
+    }
+    let b = f.alt(P, fn_);
+    let k = key_at(&f, P, fk, 0x5a5);
+    for _ in 0..31 {
+        f.touch_at(k, 0, T0); // bucket 0 full, no overflow yet
+    }
+    for (j, l) in [P, P, P, b, b, b, b].into_iter().enumerate() {
+        // N's lines full, K's other line empty
+        let h = key_at(&f, l, 0x7300 + j as u64, 0x100 + j as u64);
+        f.touch_at(h, 0, T0);
+        f.touch_at(h, 0, T0);
+    }
+    let n = key_at(&f, P, fn_, 0x5a6);
+    let ks = slots_of(&f, k);
+    if ks.len() != 1 || ks[0] != (P * WORDS_PER_LINE) as isize || f.occupancy(T0) != 8 {
+        fatalf!(t, "{mode}: setup: K in {}, occupancy {}", gov(&ks), f.occupancy(T0));
+    }
+    let r0 = f.count_at(k, 1, T0);
+    if r0.saturated || r0.upper < 31 {
+        fatalf!(t, "{mode}: setup: K reads {} after 31 touches", show(&r0));
+    }
+    let i = ks[0];
+    let (fired, moved) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let hook = set_hook(&hooks::BUMPED, {
+        let (f, fired, moved) = (f.clone(), fired.clone(), moved.clone());
+        move |j| {
+            if fired.load(SeqCst) || j != i {
+                return;
+            }
+            fired.store(true, SeqCst);
+            f.touch_at(n, 0, T0);
+            let (sn, sk) = (slots_of(&f, n), slots_of(&f, k));
+            moved.store(sn.len() == 1 && sn[0] == i && sk.len() == 1 && sk[0] as u64 / WORDS_PER_LINE == a, SeqCst);
+        }
+    });
+    let rt = f.touch_at(k, 1, T0); // the 32nd event: spills
+    drop(hook);
+    if !fired.load(SeqCst) || !moved.load(SeqCst) {
+        fatalf!(t, "{mode}: N did not move K out of its slot after K's count");
+    }
+    if !rt.saturated {
+        errorf!(t, "{mode}: the overflowing touch answered {}: not Saturated", show(&rt));
+    }
+    let sk = slots_of(&f, k);
+    if ld(f.w(sk[0])) & SAT_BIT == 0 {
+        errorf!(t, "{mode}: K's copy (slot {}) has no saturated bit", sk[0]);
+    }
+    if ld(f.w(i)) & SAT_BIT != 0 {
+        errorf!(t, "{mode}: N's slot {i} has the saturated bit");
+    }
+    let r = f.count_at(k, 1, T0);
+    if !r.saturated && r.upper < 32 {
+        errorf!(t, "{mode}: K reads {} over 1 tick after 32 events in it: Saturated false, Upper below the truth", show(&r));
+    }
+}
+
+/// TestOverflowThenEvictionKeepsSaturated: as
+/// TestOverflowThenMoveKeepsSaturated, but right after K's overflowing count
+/// an insert of K2, of another tag, evicts K (the lightest of the 8 slots) to
+/// the stash and takes its slot (as TestCountThenEvictionCountsOnce). The
+/// stash's copy must have the bit: K's count from the stash, and, after K's
+/// touch a unit later restores it (an unspilled count, which keeps a bit only
+/// from the copy), a count over a window that reaches K's two units but not
+/// the unit the spill went to.
+#[test]
+fn TestOverflowThenEvictionKeepsSaturated() {
+    let t = T::new("TestOverflowThenEvictionKeepsSaturated");
+    realign_modes(|mode| overflow_then_eviction_keeps_saturated(&t, mode));
+}
+
+fn overflow_then_eviction_keeps_saturated(t: &T, mode: &str) {
+    let f = Arc::new(new_spill_filter(4));
+    if f.lines != 2 {
+        fatalf!(t, "{mode}: lines {}, want 2", f.lines);
+    }
+    const T0: u64 = 61_000; // mid-unit 24 (units of 2,500 ticks)
+    const T1: u64 = 64_000; // unit 25: K's unit-24 bucket moves whole to bucket 1, the spill to bucket 2
+    let fps = two_line_fps(&f, 0, 0x1100, 9);
+    for j in 0..7u64 {
+        let h = key_at(&f, j % 2, fps[j as usize], 0x100 + j);
+        for _ in 0..40 {
+            f.touch_at(h, 0, T0); // heavier than K
+        }
+    }
+    let (k, k2) = (key_at(&f, 1, fps[7], 0x5a5), key_at(&f, 0, fps[8], 0x5a6));
+    for _ in 0..31 {
+        f.touch_at(k, 0, T0); // bucket 0 full, no overflow yet
+    }
+    let ks = slots_of(&f, k);
+    if ks.len() != 1 || f.occupancy(T0) != 8 {
+        fatalf!(t, "{mode}: setup: K in {}, occupancy {}", gov(&ks), f.occupancy(T0));
+    }
+    let i = ks[0];
+    let (fired, taken) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let hook = set_hook(&hooks::BUMPED, {
+        let (f, fired, taken) = (f.clone(), fired.clone(), taken.clone());
+        move |j| {
+            if fired.load(SeqCst) || j != i {
+                return;
+            }
+            fired.store(true, SeqCst);
+            f.touch_at(k2, 0, T0);
+            let sl = slots_of(&f, k2);
+            taken.store(sl.len() == 1 && sl[0] == i && slots_of(&f, k).is_empty(), SeqCst);
+        }
+    });
+    f.touch_at(k, 1, T0); // the 32nd event: spills
+    drop(hook);
+    if !fired.load(SeqCst) || !taken.load(SeqCst) {
+        fatalf!(t, "{mode}: K2 did not evict K and take its slot after K's count");
+    }
+    let r0 = f.count_at(k, 1, T0);
+    if !r0.saturated && r0.upper < 32 {
+        errorf!(t, "{mode}: from the stash, K reads {} over 1 tick after 32 events in it", show(&r0));
+    }
+    f.touch_at(k, 0, T1); // restores K
+    let sk = slots_of(&f, k);
+    if sk.len() != 1 {
+        fatalf!(t, "{mode}: K in {} after its restoring touch", gov(&sk));
+    }
+    if ld(f.w(sk[0])) & SAT_BIT == 0 {
+        errorf!(t, "{mode}: K, restored to slot {}, has no saturated bit", sk[0]);
+    }
+    let r = f.count_at(k, T1 - 60_500, T1); // [60500, 64000]: K's units 24 and 25, not 23
+    if !r.saturated && r.upper < 33 {
+        errorf!(t, "{mode}: restored, K reads {} after 33 events in the window", show(&r));
+    }
+}
+
 /// TestCountIntoHeldSameTagSlotLooksAgain (claims A29): K's count lands in
 /// K2's register, as in TestCountAcrossSameTagHandOver; then, before K's
 /// touch reads word0 again, a touch of K2 10 units on holds the slot

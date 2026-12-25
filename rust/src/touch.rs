@@ -389,9 +389,9 @@ impl Core {
             if DRIP_ON && !REGROW_ON && rf > now && self.unit_of(rf) > nu {
                 self.drip_forget(i, fpd); // counted at a later unit than its own (W4b)
             }
-            let mut sat = (w0 & SAT_BIT) != 0;
-            if over != sat {
-                sat = self.mark_sat(i, fpd, over);
+            let mut sat = over || (w0 & SAT_BIT) != 0; // an overflowing count wrote the bit with its register
+            if !over && sat {
+                sat = self.clear_sat(i, fpd);
             }
             let mut r = Result::default();
             if want_count {
@@ -469,8 +469,11 @@ impl Core {
     /// to now's unit with the touch counted. With CMPXCHG16B (x86-64) both
     /// move by one CAS (realign2). Elsewhere word1 goes busy, word0 moves,
     /// then word1 is published; while word1 is busy, a lookup that misses the
-    /// slot looks again: the hold counts as a move of the key's stripe. ok is
-    /// false if the slot changed meanwhile.
+    /// slot looks again: the hold counts as a move of the key's stripe. A
+    /// count that overflows sets the saturated bit before word1 is published,
+    /// while no hand-off can take the slot (by an OR: a touch's CAS of the
+    /// last touch may move word0 meanwhile). ok is false if the slot changed
+    /// meanwhile.
     ///
     /// Returns (w1, over, ok).
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
@@ -501,6 +504,9 @@ impl Core {
                 (w1, over) = (pw, false);
             }
         }
+        if over {
+            self.w(i).fetch_or(SAT_BIT, SeqCst);
+        }
         st(self.w(i + 1), w1);
         if is_hot(old) {
             self.slot_drop(self.slot_id((i as u64) / WORDS_PER_LINE, w0, old), old); // a stale hot key's reset
@@ -514,7 +520,8 @@ impl Core {
     /// its own CAS from what it read. The CAS compares word0 too: a slot
     /// handed meanwhile to a key of old's tag can hold old bit for bit
     /// (promote). A promotion takes its entry first and publishes it by the
-    /// same CAS, and closes it again if the CAS fails.
+    /// same CAS, and closes it again if the CAS fails. A count that overflows
+    /// writes the saturated bit in the same CAS.
     #[cfg(all(test, target_arch = "x86_64"))] // cas2_test's, as Go's cas2_amd64_test.go
     pub(crate) fn realign2(&self, i: isize, w0: u64, old: u64, tg: u64, now: u64) -> (u64, bool, bool) {
         self.realign2_u(i, w0, old, tg, now, self.unit_of(now), self.unit_of(w0 & TS_MASK))
@@ -525,7 +532,7 @@ impl Core {
     #[expect(clippy::too_many_arguments, reason = "the reference's signature, parameter for parameter")]
     pub(crate) fn realign2_u(&self, i: isize, w0: u64, old: u64, tg: u64, now: u64, nu: i64, lu: i64) -> (u64, bool, bool) {
         let last = w0 & TS_MASK;
-        let n0 = self.next0(w0, now);
+        let mut n0 = self.next0(w0, now);
         let (mut w1, mut over) = self.next_reg_u(old, tg, last, now, lu, nu, age(now, last) > self.horizon);
         let (mut idx, mut id) = (0u64, 0u64);
         if over {
@@ -533,6 +540,9 @@ impl Core {
             if pw != 0 {
                 (w1, over, idx, id) = (pw, false, x, y);
             }
+        }
+        if over {
+            n0 |= SAT_BIT;
         }
         if !cpu::cas2(&self.words[i as usize..i as usize + 2], w0, old, n0, w1) {
             if idx != 0 {

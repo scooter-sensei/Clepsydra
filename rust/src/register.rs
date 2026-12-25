@@ -268,6 +268,17 @@ impl Core {
     /// (hot.rs); a promoted key's events go to its entry and word1 stays as
     /// it is.
     ///
+    /// A count that overflows while the slot has no saturated bit writes the
+    /// bit in its own step, from both words read: one 16-byte CAS, or a hold
+    /// of word1 (swapHeld), or, when the register can't count it (full in
+    /// this unit), a CAS of word0 alone. A move or an eviction takes a slot
+    /// only by CASes from the two words it copied, so no copy holds the
+    /// spilled register without the bit, and the step can't count in another
+    /// key's register (no strayed). Before, touch set the bit after the
+    /// count, on whatever the slot held by then: a move or an eviction
+    /// between the two took the key's words without it, and a window that
+    /// missed the spill read Saturated false, Upper below the truth.
+    ///
     /// The register's epoch is read against word0's last touch as loaded
     /// here, after word1 (ref, returned), not the caller's: a realign since
     /// the caller's read moved both, and a pair loaded across one fails the
@@ -325,33 +336,35 @@ impl Core {
                 }
             }
             hooks::BUMPING.run(i);
-            if REGROW_ON && ref_u > nu && drip_of(w0) > 1 {
-                // Counted at a later unit than the event's, which the drip log
-                // holds at its own tick: the count and the log cut to the bare
-                // marker go in by one atomic step, so that no copy of the slot
-                // carries the one without the other (W15).
-                if nw == old {
-                    // a full register: the count changes nothing, the cut still goes in
-                    if cas(self.w(i), w0, drip_cut(w0)) {
-                        return (nw, rf, over, true);
-                    }
-                    reset = false; // word0 changed: look again
+            // Word0's part of the count goes in with it: the saturated bit if it
+            // overflowed, and, counted at a later unit than the event's, which
+            // the drip log holds at its own tick, the log cut to the bare
+            // marker (W15). So no copy of the slot carries the count without
+            // them.
+            let mut n0 = w0;
+            if REGROW_ON && ref_u > nu {
+                n0 = drip_cut(w0);
+            }
+            if over {
+                n0 |= SAT_BIT;
+            }
+            if n0 != w0 {
+                let swapped = if nw == old {
+                    cas(self.w(i), w0, n0) // nothing counts in word1: word0 alone
+                } else if cpu::has_cas2() {
+                    cpu::cas2(&self.words[i as usize..i as usize + 2], w0, old, n0, nw)
+                } else {
+                    self.swap_held(i, w0, old, n0, nw, tg)
+                };
+                if !swapped {
+                    reset = false; // a concurrent touch already reset it; merge
                     continue;
                 }
-                let cut = if cpu::has_cas2() {
-                    cpu::cas2(&self.words[i as usize..i as usize + 2], w0, old, drip_cut(w0), nw)
-                } else {
-                    self.cut_held(i, fpd, tg, old, nw)
-                };
-                if cut {
+                if nw != old {
                     hooks::BUMPED.run(i);
-                    // No strayed recheck: word0 was compared (or checked under
-                    // the hold) with the count, so the count is the key's, and a
-                    // same-tag hand-over after it could only count it twice.
-                    return (nw, rf, over, true);
                 }
-                reset = false; // a word changed: a concurrent touch may have reset it; merge
-                continue;
+                // No strayed recheck: word0 was compared with the count.
+                return (nw, rf, over, true);
             }
             if nw == old {
                 return (nw, rf, over, true);
@@ -365,6 +378,32 @@ impl Core {
             }
             reset = false; // a concurrent touch already reset it; merge
         }
+    }
+
+    /// swapHeld replaces slot i's words w0, old (a register of tag tg) by
+    /// n0, nw if it still holds them, without a 16-byte CAS: word1 goes busy
+    /// by a CAS from old, counted as a move of tg's stripe (a lookup that
+    /// misses the key meanwhile looks again), then word0 is compared and
+    /// replaced, then nw is published. A CAS from old can take a slot handed
+    /// to another key of tag tg whose register is old bit for bit: word0 then
+    /// differs, and old goes back as it was. Under the hold word0 can still
+    /// change (a touch's CAS of the last touch, clearSat): a swap that fails
+    /// on it is looked at again by the caller.
+    pub(crate) fn swap_held(&self, i: isize, w0: u64, old: u64, n0: u64, nw: u64, tg: u64) -> bool {
+        let m = self.move_of(tg);
+        inc(&m.begun);
+        if !cas(self.w(i + 1), old, BUSY) {
+            inc(&m.done);
+            return false;
+        }
+        if !cas(self.w(i), w0, n0) {
+            st(self.w(i + 1), old);
+            inc(&m.done);
+            return false;
+        }
+        st(self.w(i + 1), nw);
+        inc(&m.done);
+        true
     }
 
     /// unpoint replaces slot i's word1, old, a hot pointer whose entry is
@@ -410,34 +449,6 @@ impl Core {
         (w1, rf, true)
     }
 
-    /// cutHeld is bump's count of an event at a later unit than its own where
-    /// there is no 16-byte CAS (W15): word1 goes busy from old, word0's drip
-    /// log is cut to the bare marker if word0 still holds the key fpd
-    /// (cut_word0), and word1 is published as nw, the count. While word1 is
-    /// busy no touch moves word0 to another unit, hands the slot over or
-    /// copies it, so nw, computed at word0's unit before the hold, stays
-    /// right, and no copy carries the count without the cut. The hold is
-    /// counted as a move of the key's stripe here, in a function of its own:
-    /// in bump's retry loop a guard would drop only when bump returns,
-    /// leaving the move begun across retries. Between taking word1 and
-    /// storing it only atomic loads, CASes and stores and arithmetic run: no
-    /// hook, no lock, no reachable panic. False: word1 was not old, or word0
-    /// is another key's (word1 goes back as it was); look again.
-    pub(crate) fn cut_held(&self, i: isize, fpd: u64, tg: u64, old: u64, nw: u64) -> bool {
-        let m = self.move_of(tg);
-        inc(&m.begun);
-        let _done = Defer(|| inc(&m.done));
-        if !cas(self.w(i + 1), old, BUSY) {
-            return false;
-        }
-        if !self.cut_word0(i, fpd) {
-            st(self.w(i + 1), old);
-            return false;
-        }
-        st(self.w(i + 1), nw);
-        true
-    }
-
     /// cutWord0 cuts the drip log of slot i (word0 index) to the bare marker
     /// (drip_cut) if word0 still holds the key fpd (fingerprint and displaced
     /// bit), for a caller that holds the slot's word1 busy; a log already
@@ -449,7 +460,7 @@ impl Core {
     /// another unit (a push, whose count then fails on the busy word1 and
     /// whose next lookup waits the hold out, after which W4c's gate keeps it
     /// from pushing again; or bump's cut where the count changes nothing),
-    /// and mark_sat setting the saturated bit, once. Each failed CAS is one
+    /// and clear_sat clearing the saturated bit, once. Each failed CAS is one
     /// of those writes.
     pub(crate) fn cut_word0(&self, i: isize, fpd: u64) -> bool {
         loop {

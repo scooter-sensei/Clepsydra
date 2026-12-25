@@ -1292,6 +1292,19 @@ impl CfuzzWorker<'_> {
                 res.sat += 1;
                 return;
             }
+            let lo = now - now.min(window.min(hz) + reach);
+            let look = amp.is_some() && !self.straggler && r.upper > tr.since(h, lo);
+            if let Some(bad) = look.then(|| reads_high(f, h, window, now, tr.since(h, lo))).flatten() {
+                let ops = res.ops;
+                res.failed("high under shared tags", || {
+                    format!(
+                        "goroutine {g} op {ops} {op}: {bad} events back to {lo} (result {}); key {h:x} window {window} now {now}; events {}; {}",
+                        show(&r),
+                        gov(tail(tr.events(h), 12)),
+                        where_is(f, h, now)
+                    )
+                });
+            }
             tr.newest = tr.newest.max(newest.load(SeqCst)); // a call at this clock may have expired older events
             let exact = tr.count(h, window, now);
             if r.upper >= exact {
@@ -1485,4 +1498,27 @@ fn missed(tr: &FuzzTruth, f: &Filter, op: &str, h: u64, window: u64, now: u64, g
         gov(tail(tr.events(h), 12)),
         where_is(f, h, now)
     ))
+}
+
+/// readsHigh says whether h's register counts more than its had events (None
+/// if not), for a key only the caller touches and no other key's identity
+/// (TF_CFUZZ_TAGS): a race must not count one key's event for another (claims
+/// A29). The overflow table's part, which counts other keys' too, is taken
+/// out; it is read before and after the count, which is taken again if other
+/// callers moved it meanwhile.
+fn reads_high(f: &Filter, h: u64, window: u64, now: u64, had: i64) -> Option<String> {
+    let part = || match f.gh.get() {
+        Some(g) => g.estimate(f.stash_id(h, fingerprint(h), tag(h)), window.min(f.horizon), now).0.upper,
+        None => 0,
+    };
+    for _ in 0..8 {
+        let p = part();
+        let r = f.count_at(h, window, now);
+        if part() != p {
+            continue;
+        }
+        let high = !r.saturated && r.upper - p > had;
+        return high.then(|| format!("Upper {} (the overflow's {p}) > {had}", r.upper));
+    }
+    None
 }

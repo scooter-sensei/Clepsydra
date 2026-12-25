@@ -167,10 +167,10 @@ func TestMorphAdversarialMatrix(t *testing.T) {
 
 	t.Run("MixedWeightFloodM5", func(t *testing.T) {
 		cases := []struct {
-			name     string
-			nH, wH   int
-			nL, wL   int
-			limit    int
+			name   string
+			nH, wH int
+			nL, wL int
+			limit  int
 		}{
 			{"1x_w100+7x_w4_L20", 1, 100, 7, 4, 20},
 			{"1x_w100+7x_w4_L100", 1, 100, 7, 4, 100},

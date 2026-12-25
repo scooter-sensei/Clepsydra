@@ -119,9 +119,9 @@ func TestGhostEpochRace(t *testing.T) {
 // is four slices old, dead: the first add must not take its place (the
 // defect of changes 28, an add that read the epoch once).
 func TestGhostAddAcrossEpoch(t *testing.T) {
-	const horizon = 10_000             // slices of 5,000 ticks
-	g := newGhost(64, horizon, 2, 3, 0)   // one bucket: the histories meet in it
-	g.add(1, 5, 52_000, false, 52_000) // slice 10: the epoch is 11
+	const horizon = 10_000              // slices of 5,000 ticks
+	g := newGhost(64, horizon, 2, 3, 0) // one bucket: the histories meet in it
+	g.add(1, 5, 52_000, false, 52_000)  // slice 10: the epoch is 11
 	fired := false
 	testHookGhostAdding = func() {
 		testHookGhostAdding = nil
@@ -176,7 +176,7 @@ func TestGhostFloorAcrossEpoch(t *testing.T) {
 	testHookGhostFloor = func() {
 		testHookGhostFloor = nil
 		fired = true
-		g.advance(11)                       // slice 11: the epoch moves on
+		g.advance(11)                           // slice 11: the epoch moves on
 		g.add(heavy, 20, 55_000, false, 55_000) // raises maxCnt to 20 in slice 11
 	}
 	t.Cleanup(func() { testHookGhostFloor = nil })

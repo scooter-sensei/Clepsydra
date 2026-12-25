@@ -183,47 +183,47 @@ type Filter struct {
 	_      [64]byte
 	// stashUntil is a tick before which the stash may hold a live entry;
 	// past it, misses skip the stash.
-	stashUntil atomic.Uint64
-	lostAt     atomic.Uint64 // tick of the latest dropped history, 0 if none
-	lost       atomic.Uint64
-	restored   atomic.Uint64
-	folded     atomic.Uint64
-	_          [24]byte
-	stashMu    [stashStripes]paddedMutex
-	sk         atomic.Pointer[sketch] // count-min overflow (cms), nil until the first spill
-	gh         atomic.Pointer[ghost]  // ghost overflow, nil until the first spill
-	cms        bool                   // overflow to the count-min sketch, not the ghost table (experiments)
-	ghChoices  int                    // candidate buckets per dropped history in the ghost table (2; experiments: 1)
-	ghSub      int                    // floors per ghost bucket, picked by fingerprint (3; experiments: 1)
-	shadow     bool                   // ConstantTime: each path also runs the other's work, read-only
-	auto       bool                   // ConstantTime == AutoPad
-	padQ       [2]quantilePad         // AutoPad: Touch's and Count's
-	skMu       sync.Mutex
-	skW        uint64 // overflow size in 16 B units; 0: no overflow
-	skShape    sketchShape
-	spillMin   uint64 // histories lighter than this aren't spilled (Shed)
-	shed       atomic.Uint64
-	deferred   atomic.Int64  // keys waiting for a slot (deferMark): in the stash (ConstantTime) or the wait room (Background)
-	waited     atomic.Uint64 // inserts that waited for a slot
-	placeNs    atomic.Int64  // ConstantTime: running mean of a placement step, ns
-	promoted   atomic.Uint64
-	hotRefused atomic.Uint64
-	placing    atomic.Bool // Background: the placer goroutine is running
-	bgManual   bool        // tests: Background without the goroutine (the test places)
-	_          [64]byte
-	room       atomic.Pointer[stashTable] // Background: keys waiting for a slot, nil until the first waits
-	roomN      uint64                     // sets of the wait room
-	ownClock   bool                       // the built-in clock: ReadFrom re-anchors it (claims D27)
-	clockAdd   atomic.Uint64              // ticks the built-in clock is moved on by
-	roomMu     [stashStripes]paddedMutex
-	buzz       atomic.Pointer[buzzTable] // conditional touches' exact logs (buzz.go), nil until the first uncertain refusal
-	_          [64]byte
-	emptyMask  atomic.Uint64 // bit b set iff emptyShards[b] may be > 0 (read-only once full)
-	_          [56]byte
-	liveFloor  atomic.Uint64 // monotonic lower bound on min non-zero w0&tsMask (MaxTick when empty)
-	_          [56]byte
-	emptyMu    sync.Mutex // guards every update of emptyMask (and incEmpty)
-	_          [56]byte
+	stashUntil  atomic.Uint64
+	lostAt      atomic.Uint64 // tick of the latest dropped history, 0 if none
+	lost        atomic.Uint64
+	restored    atomic.Uint64
+	folded      atomic.Uint64
+	_           [24]byte
+	stashMu     [stashStripes]paddedMutex
+	sk          atomic.Pointer[sketch] // count-min overflow (cms), nil until the first spill
+	gh          atomic.Pointer[ghost]  // ghost overflow, nil until the first spill
+	cms         bool                   // overflow to the count-min sketch, not the ghost table (experiments)
+	ghChoices   int                    // candidate buckets per dropped history in the ghost table (2; experiments: 1)
+	ghSub       int                    // floors per ghost bucket, picked by fingerprint (3; experiments: 1)
+	shadow      bool                   // ConstantTime: each path also runs the other's work, read-only
+	auto        bool                   // ConstantTime == AutoPad
+	padQ        [2]quantilePad         // AutoPad: Touch's and Count's
+	skMu        sync.Mutex
+	skW         uint64 // overflow size in 16 B units; 0: no overflow
+	skShape     sketchShape
+	spillMin    uint64 // histories lighter than this aren't spilled (Shed)
+	shed        atomic.Uint64
+	deferred    atomic.Int64  // keys waiting for a slot (deferMark): in the stash (ConstantTime) or the wait room (Background)
+	waited      atomic.Uint64 // inserts that waited for a slot
+	placeNs     atomic.Int64  // ConstantTime: running mean of a placement step, ns
+	promoted    atomic.Uint64
+	hotRefused  atomic.Uint64
+	placing     atomic.Bool // Background: the placer goroutine is running
+	bgManual    bool        // tests: Background without the goroutine (the test places)
+	_           [64]byte
+	room        atomic.Pointer[stashTable] // Background: keys waiting for a slot, nil until the first waits
+	roomN       uint64                     // sets of the wait room
+	ownClock    bool                       // the built-in clock: ReadFrom re-anchors it (claims D27)
+	clockAdd    atomic.Uint64              // ticks the built-in clock is moved on by
+	roomMu      [stashStripes]paddedMutex
+	buzz        atomic.Pointer[buzzTable] // conditional touches' exact logs (buzz.go), nil until the first uncertain refusal
+	_           [64]byte
+	emptyMask   atomic.Uint64 // bit b set iff emptyShards[b] may be > 0 (read-only once full)
+	_           [56]byte
+	liveFloor   atomic.Uint64 // monotonic lower bound on min non-zero w0&tsMask (MaxTick when empty)
+	_           [56]byte
+	emptyMu     sync.Mutex // guards every update of emptyMask (and incEmpty)
+	_           [56]byte
 	emptyShards [64]paddedInt64 // per-shard count of w0 == 0 slots (shard = line & 63)
 }
 

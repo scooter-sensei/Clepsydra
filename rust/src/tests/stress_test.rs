@@ -869,7 +869,7 @@ fn fuzz_run(
             res.ops += n as u64 - 1;
         } else if op < 50 {
             let s = f.check_and_touch_at(h, window, now);
-            if let Some(bad) = missed(&tr, f, "CheckAndTouch", h, window, now, s) {
+            if let Some(bad) = missed(&mut tr, f, "CheckAndTouch", h, window, now, s, || 0) {
                 res.fail = format!("op {} {bad}", res.ops);
                 return;
             }
@@ -877,7 +877,7 @@ fn fuzz_run(
             trace(&tr, res.ops, *tt, "CheckAndTouch", h, now, &|| s.to_string());
         } else if op < 55 {
             let (s, n) = f.touch_and_count_at(h, window, now);
-            if let Some(bad) = missed(&tr, f, "TouchAndCount", h, window, now, s) {
+            if let Some(bad) = missed(&mut tr, f, "TouchAndCount", h, window, now, s, || 0) {
                 res.fail = format!("op {} {bad}", res.ops);
                 return;
             }
@@ -891,7 +891,9 @@ fn fuzz_run(
             }
         } else if op < 90 {
             let (s, v) = (f.contains_at(h, window, now), f.velocity_count_at(h, window, now));
-            if let Some(bad) = missed(&tr, f, "Contains", h, window, now, s).or_else(|| missed(&tr, f, "VelocityCount", h, window, now, v > 0)) {
+            if let Some(bad) =
+                missed(&mut tr, f, "Contains", h, window, now, s, || 0).or_else(|| missed(&mut tr, f, "VelocityCount", h, window, now, v > 0, || 0))
+            {
                 res.fail = format!("op {} {bad}", res.ops);
                 return;
             }
@@ -908,7 +910,7 @@ fn fuzz_run(
             }
             for (&x, &s) in hs.iter().zip(&out) {
                 // in order: a repeat has the batch's earlier touch
-                if let Some(bad) = missed(&tr, f, "batch", x, window, now, s) {
+                if let Some(bad) = missed(&mut tr, f, "batch", x, window, now, s, || 0) {
                     res.fail = format!("op {} {bad}", res.ops);
                     return;
                 }
@@ -1315,6 +1317,12 @@ impl CfuzzWorker<'_> {
             } else if f.sk_w == 0 && f.lost_recently(now) {
                 res.lost_low += 1;
             } else {
+                // as in missed: the clock may have moved on since it was read above
+                tr.newest = tr.newest.max(newest.load(SeqCst));
+                let exact = tr.count(h, window, now);
+                if r.upper >= exact {
+                    return;
+                }
                 let ops = res.ops;
                 res.failed("low", || {
                     format!(
@@ -1331,7 +1339,7 @@ impl CfuzzWorker<'_> {
         let seen = |tr: &mut FuzzTruth, res: &mut FuzzResult, op: &str, h: u64, window: u64, now: u64, got: bool| {
             // before the touch goes into tr
             tr.newest = tr.newest.max(newest.load(SeqCst));
-            if let Some(bad) = missed(tr, f, op, h, window, now, got) {
+            if let Some(bad) = missed(tr, f, op, h, window, now, got, || newest.load(SeqCst)) {
                 let ops = res.ops;
                 res.failed("unseen", || format!("goroutine {g} op {ops} {bad}"));
             }
@@ -1487,9 +1495,19 @@ impl CfuzzWorker<'_> {
 /// missed says what is wrong with an answer got to "has h an event in the
 /// window?" (None if nothing): false, with an event in tr that no call at the
 /// newest clock could have expired. Upper's two excuses hold here too.
-fn missed(tr: &FuzzTruth, f: &Filter, op: &str, h: u64, window: u64, now: u64, got: bool) -> Option<String> {
-    let n = if got { 0 } else { tr.count(h, window, now) };
+#[allow(clippy::too_many_arguments)]
+fn missed(tr: &mut FuzzTruth, f: &Filter, op: &str, h: u64, window: u64, now: u64, got: bool, latest: impl Fn() -> u64) -> Option<String> {
+    let mut n = if got { 0 } else { tr.count(h, window, now) };
     if n == 0 || floor_live(f, h, window, now) || f.sk_w == 0 && f.lost_recently(now) {
+        return None;
+    }
+    // A thread preempted between its answer and this check finds the clock moved
+    // on: the sweep has cleared the floor that covered the key, whose events have
+    // expired too. So the events are counted again, against the newest clock read
+    // after the excuses (case 857).
+    tr.newest = tr.newest.max(latest());
+    n = tr.count(h, window, now);
+    if n == 0 {
         return None;
     }
     Some(format!(
@@ -1521,4 +1539,22 @@ fn reads_high(f: &Filter, h: u64, window: u64, now: u64, had: i64) -> Option<Str
         return high.then(|| format!("Upper {} (the overflow's {p}) > {had}", r.upper));
     }
     None
+}
+
+/// An answer is not wrong about events that had expired by the newest clock when
+/// the check counts them: another thread may have moved it past them since.
+#[test]
+fn TestFuzzCheckRecountsAfterExcuses() {
+    let t = T::new("TestFuzzCheckRecountsAfterExcuses");
+    let f = new_test(1000, MINUTE);
+    const AT: u64 = 1000;
+    let h = crate::slots::mix64(1);
+    let mut tr = FuzzTruth { ev: HashMap::from([(h, vec![AT])]), horizon: f.horizon, newest: AT, ..FuzzTruth::default() };
+    if missed(&mut tr, &f, "Contains", h, f.horizon, AT, false, || 0).is_none() {
+        errorf!(t, "a key with an event in the window, answered unseen, goes unreported");
+    }
+    let later = AT + 2 * f.horizon + 1;
+    if let Some(bad) = missed(&mut tr, &f, "Contains", h, f.horizon, AT, false, || later) {
+        errorf!(t, "reported though its events had expired by the newest clock: {bad}");
+    }
 }

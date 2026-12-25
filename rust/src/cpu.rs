@@ -87,16 +87,19 @@ unsafe fn cmpxchg16b(dst: *mut u128, old: u128, new: u128) -> u128 {
     let (lo, hi): (u64, u64);
     // SAFETY: the caller's. CMPXCHG16B compares RDX:RAX with the 16 bytes at
     // dst, stores RCX:RBX there if they are equal and loads them into RDX:RAX
-    // if not. LLVM reserves RBX, so the new low word arrives in another
-    // register and trades places with RBX around the instruction. The asm
-    // reads and writes memory and sets flags: no options but nostack.
+    // if not. RBX can't be named as an operand (LLVM reserves it), so the new
+    // low word arrives in another register and trades places with RBX around
+    // the instruction. The address is in RDI, by name: left to the compiler
+    // (`reg`) it could be in RBX all the same, where the new low word had
+    // replaced it by the time CMPXCHG16B read it. The asm reads and writes
+    // memory and sets flags: no options but nostack.
     unsafe {
         core::arch::asm!(
             "xchg {new_lo}, rbx",
-            "lock cmpxchg16b xmmword ptr [{dst}]",
+            "lock cmpxchg16b xmmword ptr [rdi]",
             "mov rbx, {new_lo}",
-            dst = in(reg) dst,
             new_lo = inout(reg) new as u64 => _,
+            in("rdi") dst,
             in("rcx") (new >> 64) as u64,
             inout("rax") old as u64 => lo,
             inout("rdx") (old >> 64) as u64 => hi,

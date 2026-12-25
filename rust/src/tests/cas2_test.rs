@@ -1,7 +1,7 @@
 //! cas2_amd64_test.go (realignModes is in helpers.rs; the suite's TF_NOCAS2
 //! switch in check.rs).
 
-use std::sync::atomic::Ordering::SeqCst;
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
 use super::check::*;
 use super::helpers::*;
@@ -30,6 +30,56 @@ fn TestCAS2() {
         if [ld(&f.words[2]), ld(&f.words[3])] != want || ld(&f.words[1]) != 0 || ld(&f.words[4]) != 0 {
             let words: Vec<u64> = f.words[..5].iter().map(ld).collect();
             fatalf!(t, "after cas2 from {old0}, {old1}: words {}", gov(&words));
+        }
+    }
+}
+
+#[inline(never)]
+fn next(n: u64) -> u64 {
+    std::hint::black_box(n) + 1
+}
+
+/// The slot p, holding 2, 2, from there to 3, 4.
+#[inline(never)]
+fn cas2_between_calls(p: &[AtomicU64]) -> bool {
+    let a = next(1);
+    let ok = cpu::cas2(p, a, a, a + 1, a + 2);
+    ok && next(ld(&p[0])) == a + 2 && ld(&p[1]) == a + 2
+}
+
+/// The slot p, holding 2, 2, up by one in both words eight times.
+#[inline(never)]
+fn cas2_in_a_loop(p: &[AtomicU64]) -> bool {
+    let mut a = next(1);
+    for _ in 0..8 {
+        if !cpu::cas2(p, a, a, a + 1, a + 1) {
+            return false;
+        }
+        a = next(a);
+    }
+    ld(&p[0]) == a && ld(&p[1]) == a
+}
+
+/// Not in the reference, whose assembly names its registers. cas2 is inlined,
+/// and here its caller needs the slot's address again after a call, so the
+/// compiler keeps the address in a register that calls preserve: RBX, where
+/// the asm puts the new low word. With the address in a register of the
+/// compiler's choice, both functions crashed (Rust 1.85 and 1.99.1, optimized).
+#[test]
+fn TestCAS2AddressAcrossCalls() {
+    let t = T::new("TestCAS2AddressAcrossCalls");
+    if !cpu::has_cas2() {
+        skip!(t, "no CMPXCHG16B, or TF_NOCAS2");
+    }
+    let f = new_minute_filter(1000);
+    for looped in [false, true] {
+        st(&f.words[2], 2);
+        st(&f.words[3], 2);
+        let p = &f.words[2..4];
+        let ok = if looped { cas2_in_a_loop(p) } else { cas2_between_calls(p) };
+        if !ok || ld(&f.words[1]) != 0 || ld(&f.words[4]) != 0 {
+            let words: Vec<u64> = f.words[..5].iter().map(ld).collect();
+            fatalf!(t, "looped {looped}: cas2 {ok}, words {}", gov(&words));
         }
     }
 }

@@ -149,7 +149,7 @@ func TestStashOptimisticRace(t *testing.T) {
 				switch op := rng.IntN(3); {
 				case op == 0 && !present[k]:
 					w0 := (id>>tagBits&0xffff)<<48 | now
-					w1 := (id&0xfff)<<tagShift | rng.Uint64N(1<<20)
+					w1 := (id&0xfff)<<tagShift | rng.Uint64N(1<<20) | 1 // never a hot pointer (isHot: bucket 0 empty)
 					f.stashPut(id, w0, w1, now)
 					present[k], vals[k] = true, [2]uint64{w0, w1}
 				default:

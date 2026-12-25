@@ -107,19 +107,26 @@ inline std::string whereIs(Core& f, u64 h, u64 now) {
 
 // floorLive: one of h's overflow buckets has a floor live within window that
 // covers h's fingerprint.
-inline bool floorLive(Core& f, u64 h, u64 window, u64 now) {
+// loaded runs after each load of the epoch (TestFloorLiveAcrossEpoch). A floor
+// is decoded against the epoch it was read under, as in estimate: against an
+// epoch that has since moved, one just written reads four slices old, dead,
+// and the excuse was withheld.
+inline bool floorLive(Core& f, u64 h, u64 window, u64 now, const std::function<void()>& loaded = {}) {
   Ghost* g = f.gh.load();
   if (!g) return false;
-  u64 ep = g->epoch.load();
   std::array<i64, 2> bases;
   int nb;
   u64 fp;
   g->slot(f.stashID(h, fingerprint(h), tag(h)), bases, nb, fp);
-  for (int i = 0; i < nb; i++) {
-    u64 e = (g->words[static_cast<std::size_t>(bases[i])].load() >> g->floorShift(fp)) & ghSubMask;
-    if (ep != 0 && e != 0 && g->live(g->real(e, ep), std::min(window, g->horizon), now)) return true;
+  for (;;) {
+    u64 ep = g->epoch.load();
+    if (loaded) loaded();
+    for (int i = 0; i < nb; i++) {
+      u64 e = (g->words[static_cast<std::size_t>(bases[i])].load() >> g->floorShift(fp)) & ghSubMask;
+      if (ep != 0 && e != 0 && g->live(g->real(e, ep), std::min(window, g->horizon), now)) return true;
+    }
+    if (g->epoch.load() == ep) return false;
   }
-  return false;
 }
 
 // TagAmp remaps each key's hash so its 12-bit tag is one of n values and its

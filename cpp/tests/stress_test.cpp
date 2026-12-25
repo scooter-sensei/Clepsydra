@@ -375,6 +375,20 @@ struct FuzzTruth {
   }
 };
 
+// missedCount is the number of h's events an "unseen" answer missed: 0 if the
+// answer says seen, an excuse holds, or none is left by the newest clock.
+// A thread preempted between its answer and this check finds the clock moved
+// on: the sweep has cleared the floor that covered the key, whose events have
+// expired too. So the events are counted again, against the newest clock read
+// after the excuses (case 857).
+inline std::int64_t missedCount(FuzzTruth& tr, Core& c, u64 h, u64 window, u64 now, bool got,
+                                const std::function<u64()>& latest) {
+  std::int64_t n = got ? 0 : tr.count(h, window, now);
+  if (n == 0 || helpers::floorLive(c, h, window, now) || (c.skW == 0 && c.lostRecently(now))) return 0;
+  tr.newest = std::max(tr.newest, latest());
+  return tr.count(h, window, now);
+}
+
 std::string tailOf(const std::vector<u64>& l, std::size_t n) {
   std::string s = "[";
   for (std::size_t i = l.size() > n ? l.size() - n : 0; i < l.size(); i++) s += std::to_string(l[i]) + " ";
@@ -780,6 +794,10 @@ FuzzResult cfuzzWorker(Filter& f, u64 g, u64 seed, std::uint64_t ops, std::int64
     } else if (c.skW == 0 && c.lostRecently(now)) {
       res.lostLow++;
     } else {
+      // as in missedCount: the clock may have moved on since it was read above
+      tr.newest = std::max(tr.newest, newest.load());
+      exact = tr.count(h, window, now);
+      if (r.Upper >= exact) return true;
       res.fail = "thread " + std::to_string(g) + " op " + std::to_string(res.ops) + " " + op + ": Upper " +
                  std::to_string(r.Upper) + " < true " + std::to_string(exact) + " (result " + helpers::show(r) +
                  "); key " + helpers::hex(h) + " window " + std::to_string(window) + " now " + std::to_string(now) +
@@ -791,8 +809,8 @@ FuzzResult cfuzzWorker(Filter& f, u64 g, u64 seed, std::uint64_t ops, std::int64
   };
   auto seen = [&](const char* op, u64 h, u64 window, u64 now, bool got) {  // before the touch goes into tr
     tr.newest = std::max(tr.newest, newest.load());
-    std::int64_t n = got ? 0 : tr.count(h, window, now);
-    if (n == 0 || helpers::floorLive(c, h, window, now) || (c.skW == 0 && c.lostRecently(now))) return true;
+    const std::int64_t n = missedCount(tr, c, h, window, now, got, [&] { return newest.load(); });
+    if (n == 0) return true;
     res.fail = "thread " + std::to_string(g) + " op " + std::to_string(res.ops) + " " + op + ": not Seen with " +
                std::to_string(n) + " events; key " + helpers::hex(h) + " window " + std::to_string(window) + " now " +
                std::to_string(now) + " newest " + std::to_string(tr.newest) + "; " + helpers::whereIs(c, h, now);
@@ -1030,4 +1048,17 @@ TEST(TestFuzzConcurrent) {
   std::printf("    %llu cases from seed %llu in %.0fs (%.1f M ops/s): %s\n",
               static_cast<unsigned long long>(seed - first), static_cast<unsigned long long>(first), el,
               static_cast<double>(sum.ops) / el / 1e6, sum.summary().c_str());
+}
+
+// TestFuzzCheckRecountsAfterExcuses: an answer is not wrong about events that
+// had expired by the newest clock when the check counts them.
+TEST(TestFuzzCheckRecountsAfterExcuses) {
+  auto f = newTest(1000, std::chrono::minutes(1));
+  Core& c = core(*f);
+  const u64 at = 1000, h = mix64(1);
+  FuzzTruth tr{{{h, {at}}}, c.horizon, at, 0};
+  if (missedCount(tr, c, h, c.horizon, at, false, [] { return u64{0}; }) != 1)
+    ERRORF("a key with an event in the window, answered unseen, goes unreported");
+  if (missedCount(tr, c, h, c.horizon, at, false, [&] { return at + 2 * c.horizon + 1; }) != 0)
+    ERRORF("reported though its events had expired by the newest clock");
 }

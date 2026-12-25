@@ -209,21 +209,20 @@ func (f *Filter) whereIs(h, now uint64) string {
 	return s
 }
 
-// floorLive: one of h's overflow buckets has a floor live within window
-// that covers h's fingerprint, so h may have histories there that its
-// answer can't attribute to it.
+// floorLive: h's home overflow bucket is in Bloom mode and live within
+// window, so multiple evicted histories of h share its maxCnt summary (as
+// with a legacy bucket floor) and Upper may read low by all but the largest.
 func (f *Filter) floorLive(h, window, now uint64) bool {
 	g := f.gh.Load()
 	if g == nil {
 		return false
 	}
 	ep := g.epoch.Load()
-	bases, nb, fp := g.slot(f.stashID(h, fingerprint(h), tag(h)))
-	for _, base := range bases[:nb] {
-		e := atomic.LoadUint64(&g.words[base]) >> g.floorShift(fp) & ghSubMask
-		if ep != 0 && e != 0 && g.live(g.real(e, ep), min(window, g.horizon), now) {
-			return true
-		}
+	b0, _, _, _ := g.slot(f.stashID(h, fingerprint(h), tag(h)))
+	w0 := atomic.LoadUint64(&g.words[int(b0*ghWords)])
+	if ep != 0 && w0&ghHdrMode != 0 && w0&ghHdrReset == 0 {
+		sl := w0 >> ghHdrSlShift & 3
+		return g.live(g.real(sl, ep), min(window, g.horizon), now)
 	}
 	return false
 }

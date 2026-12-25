@@ -333,6 +333,7 @@ func (f *Filter) ghostTable() *ghost {
 		return g
 	}
 	g := newGhost(f.skShape.bytes(f.skW), f.horizon, f.ghChoices, f.ghSub, f.lines*slotsPerLine)
+	g.ct = f.ct
 	f.gh.Store(g)
 	return g
 }

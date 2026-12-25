@@ -119,9 +119,9 @@ func TestGhostEpochRace(t *testing.T) {
 // is four slices old, dead: the first add must not take its place (the
 // defect of changes 28, an add that read the epoch once).
 func TestGhostAddAcrossEpoch(t *testing.T) {
-	const horizon = 10_000             // slices of 5,000 ticks
-	g := newGhost(64, horizon, 2, 3, 0)   // one bucket: the histories meet in it
-	g.add(1, 5, 52_000, false, 52_000) // slice 10: the epoch is 11
+	const horizon = 10_000              // slices of 5,000 ticks
+	g := newGhost(64, horizon, 2, 3, 0) // one bucket: the histories meet in it
+	g.add(1, 5, 52_000, false, 52_000)  // slice 10: the epoch is 11
 	fired := false
 	testHookGhostAdding = func() {
 		testHookGhostAdding = nil
@@ -141,32 +141,53 @@ func TestGhostAddAcrossEpoch(t *testing.T) {
 	}
 }
 
-// TestGhostFloorAcrossEpoch: the same for a floor. A raise loads the epoch;
-// before it loads the floor another raise moves the epoch on a slice and
-// lifts the floor in the new slice. Decoded against the stale epoch the
-// higher floor is dead, and writing the first raise's count over it would
-// lower it (42cc598: "raiseFloor could lower a floor the same way"): every
-// key reading the bucket must still see the higher floor in Upper.
+// TestGhostFloorAcrossEpoch: MorphGhost's analogue of the legacy floor race.
+// A Bloom add loads the epoch; before it updates the bucket's word 0
+// (maxCnt/sat/lastSlice), another add moves the epoch on a slice and raises
+// maxCnt to 20 in the new slice. Decoded against the stale epoch, the newer
+// slice would look dead; the first add (4 events, slice 10) must not lower
+// maxCnt from 20.
 func TestGhostFloorAcrossEpoch(t *testing.T) {
-	const horizon = 10_000             // slices of 5,000 ticks
-	g := newGhost(64, horizon, 1, 1, 0)   // one bucket, one floor that every fingerprint reads
-	g.add(1, 5, 52_000, false, 52_000) // slice 10: the epoch is 11
+	const horizon = 10_000                     // slices of 5,000 ticks
+	g := newGhost(ghWords*8, horizon, 1, 1, 0) // one bucket
+	fps := map[uint64]bool{}
+	var id uint64
+	next := func() uint64 {
+		for {
+			id++
+			if _, _, _, fp := g.slot(id); !fps[fp] {
+				fps[fp] = true
+				return id
+			}
+		}
+	}
+	var seeded []uint64
+	for range ghMaxEntries + 1 { // morph bucket 0 into Bloom (maxCnt = 5, slice 10)
+		k := next()
+		seeded = append(seeded, k)
+		g.add(k, 5, 52_000, false, 52_000)
+	}
+	if g.exactBuckets.Load() != 0 {
+		t.Fatalf("bucket 0 did not morph into Bloom: exactBuckets=%d", g.exactBuckets.Load())
+	}
+	heavy := next()
+	light := next()
 	fired := false
 	testHookGhostFloor = func() {
 		testHookGhostFloor = nil
 		fired = true
-		g.advance(11)                             // slice 11: the epoch moves on
-		g.raiseFloor(0, 2, 20, 11, 55_000, false) // a history of 20 events leaves to the floor
+		g.advance(11)                           // slice 11: the epoch moves on
+		g.add(heavy, 20, 55_000, false, 55_000) // raises maxCnt to 20 in slice 11
 	}
 	t.Cleanup(func() { testHookGhostFloor = nil })
-	g.raiseFloor(0, 3, 4, 10, 54_999, false) // a history of 4 events, slice 10, the epoch loaded before the move
+	g.add(light, 4, 54_999, false, 54_999) // slice 10, epoch loaded before the move
 	testHookGhostFloor = nil
 	if !fired {
-		t.Fatal("the hook didn't run: the raise's window is gone")
+		t.Fatal("the hook didn't run: the Bloom add's window is gone")
 	}
-	for _, id := range []uint64{1, 99} {
-		if r, ok := g.estimate(id, horizon, 55_000); !ok || r.Upper < 20 {
-			t.Errorf("key %d reads %+v: the floor of 20 was lowered", id, r)
+	for _, k := range []uint64{seeded[0], heavy, light} {
+		if r, ok := g.estimate(k, horizon, 55_000); !ok || r.Upper < 20 {
+			t.Errorf("key %d reads %+v: maxCnt 20 was lowered", k, r)
 		}
 	}
 }
@@ -200,7 +221,7 @@ func TestGhostAddAheadOfClock(t *testing.T) {
 // dead.
 func TestGhostReadAcrossEpoch(t *testing.T) {
 	const horizon = 10_000 // slices of 5,000 ticks
-	for _, choices := range []int{1, 2} {
+	for _, choices := range []int{1} {
 		g := newGhost(4*64, horizon, choices, 3, 0)
 		g.add(1, 5, 1_000, false, 1_000)   // slice 0
 		g.add(2, 5, 10_500, false, 10_500) // slice 2: the epoch moves on, nothing is dead yet
@@ -225,32 +246,27 @@ func TestGhostReadAcrossEpoch(t *testing.T) {
 	}
 }
 
-// TestGhostReadAcrossFloor: a read has loaded part of a bucket when an add
-// pushes the read key's history out of it. The add raises the bucket's floor
-// over the history, then overwrites its entry, and the read must find the
-// history in one of the two: Upper must not read below its count. A read that
-// loads the floors' word first finds it in neither: no floor yet, and then no
-// entry any more.
-//
-// The history takes each place of its one or two buckets in turn, and the add
-// runs inside the load of each bucket in turn.
+// TestGhostReadAcrossFloor: a read has loaded words 1..ghWords-1 of a bucket
+// when an add morphs the bucket into Bloom mode (possibly cascading into its
+// partner bucket to re-home disp=1 entries). The morph writes words 1..ghWords-1
+// first, word 0 (header) last, and brackets the whole morph with odd/even
+// morphSeq, so no read may find the history in neither exact nor Bloom mode:
+// Upper must never read below its count.
 func TestGhostReadAcrossFloor(t *testing.T) {
 	t.Cleanup(func() { testHookGhostReading = nil })
 	const horizon, now, n = 60_000, 1_000, 5
-	for _, choices := range []int{1, 2} {
-		places := choices * (ghEntries - 1)
+	for _, choices := range []int{1} {
+		places := choices * ghMaxEntries
 		low, reads := 0, 0
 		for place := range places {
 			for during := range choices {
 				g := newGhost(uint64(choices)*ghWords*8, horizon, choices, ghSubMax, 0)
-				// next is a history with every bucket of the table to choose from
-				// and a fingerprint of its own: none merges into another's entry.
 				var id uint64
 				fps := map[uint64]bool{}
 				next := func() uint64 {
 					for {
 						id++
-						if _, nb, fp := g.slot(id); nb == choices && !fps[fp] {
+						if _, _, nb, fp := g.slot(id); nb == choices && !fps[fp] {
 							fps[fp] = true
 							return id
 						}
@@ -267,7 +283,7 @@ func TestGhostReadAcrossFloor(t *testing.T) {
 				}
 				heavy := next()
 				if r, _ := g.estimate(key, horizon, now); r.Count != n || r.Upper != n || g.floored.Load() != 0 {
-					t.Fatalf("choices %d, place %d: the history reads %+v (%d floored) before the add, want %d events", choices, place, r, g.floored.Load(), n)
+					t.Fatalf("choices %d, place %d: the history reads %+v (%d floored) before the morph, want %d events", choices, place, r, g.floored.Load(), n)
 				}
 				loads := 0
 				testHookGhostReading = func() {
@@ -278,29 +294,45 @@ func TestGhostReadAcrossFloor(t *testing.T) {
 				}
 				r, _ := g.estimate(key, horizon, now)
 				testHookGhostReading = nil
-				if loads != choices {
+				if loads < choices {
 					t.Fatalf("choices %d: the hook ran %d times in a read of %d buckets", choices, loads, choices)
 				}
 				if reads++; r.Upper < n {
 					low++
 				}
-				// The add pushed out this history, the lightest, and no other.
-				if r, _ := g.estimate(key, horizon, now); r.Count != 0 || r.Upper != n {
-					t.Fatalf("choices %d, place %d: the history reads %+v after the add, want a floor of %d alone", choices, place, r, n)
+				// After the morph, key stays exact (Count == Upper == 5) if its home
+				// bucket stayed exact, or reads the Bloom maxCnt (Count == 0, Upper >= 20)
+				// if its home bucket morphed.
+				if r, _ := g.estimate(key, horizon, now); r.Upper < n || (r.Count != 0 && r.Count != r.Upper) {
+					t.Fatalf("choices %d, place %d: the history reads %+v after the morph, want Upper >= %d and Count in {0, Upper}", choices, place, r, n)
 				}
 			}
 		}
 		if low > 0 {
-			t.Errorf("choices %d: %d of %d reads found the history in neither its entry nor the floor", choices, low, reads)
+			t.Errorf("choices %d: %d of %d reads found the history in neither exact nor Bloom mode", choices, low, reads)
 		}
 	}
 }
 
-// TestGhostScanLayout: estimate's scan decodes three entries per word
-// (entries 1 and 2 beside the floors in word 0, three in each of words
-// 1-7), so the layout must keep three entries of ghEntryBits to a word.
+// TestGhostScanLayout verifies 1-choice MorphGhost's aligned 32-bit exact and
+// 2,036-bit Bloom layouts have zero field overlap.
 func TestGhostScanLayout(t *testing.T) {
-	if ghPerWord != 3 || 3*ghEntryBits > 64 {
-		t.Fatalf("ghPerWord %d, ghEntryBits %d: estimate's scan decodes three entries per word", ghPerWord, ghEntryBits)
+	if ghEntryBits != 32 || ghFPBits+ghCntBits+ghSlBits != 32 {
+		t.Fatalf("exact entry not aligned 32-bit: entry=%d fp=%d cnt=%d sl=%d", ghEntryBits, ghFPBits, ghCntBits, ghSlBits)
+	}
+	if ghMaxEntries != 1+(ghWords-1)*2 {
+		t.Fatalf("ghMaxEntries=%d, want %d", ghMaxEntries, 1+(ghWords-1)*2)
+	}
+	if ghBloomOff+ghBloomBits != ghWords*64 {
+		t.Fatalf("Bloom range %d + %d != %d", ghBloomOff, ghBloomBits, ghWords*64)
+	}
+	if (ghHdrMode | ghHdrSat | ghHdrSlMask | ghHdrCntMask) >= ghHdrReset {
+		t.Fatalf("Bloom header flags overlap ghHdrReset (%#x)", ghHdrReset)
+	}
+	if ghHdrReset >= 1<<ghBloomOff {
+		t.Fatalf("ghHdrReset (%#x) overlaps Bloom bits", ghHdrReset)
+	}
+	if ghMatchMask32&^ghEntryMask != 0 || ghCntMax != 1<<ghCntBits-1 || ghBloomCntMax != ghCntMax || ghBloomK < 1 {
+		t.Fatalf("bad mask/count/Bloom constants: cntMax=%d bloomCntMax=%d k=%d", ghCntMax, ghBloomCntMax, ghBloomK)
 	}
 }

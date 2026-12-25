@@ -19,12 +19,13 @@ func findBucketEntry(t *testing.T, g *ghost, probeID, targetBase, avoidFP, now u
 	defer func() { testHookGhostRead = prev }()
 
 	for seed := uint64(1 << 30); seed < (1<<30)+100_000; seed++ {
-		bases, nb, fp := g.slot(seed)
+		b0, b1, nb, fp := g.slot(seed)
 		if fp == avoidFP {
 			continue
 		}
 		match, clash := false, false
-		for _, b := range bases[:nb] {
+		bs := [2]int{int(b0 * ghWords), int(b1 * ghWords)}
+		for _, b := range bs[:nb] {
 			if uint64(b) == targetBase {
 				match = true
 			} else if avoidBases[b] {
@@ -80,7 +81,8 @@ func TestCertSkipsGhostAndMatchesUpper(t *testing.T) {
 			h := f.HashUint64(next)
 			next++
 			id := f.stashID(h, fingerprint(h), tag(h))
-			bs, nb, fp := g.slot(id)
+			b0, b1, nb, fp := g.slot(id)
+			bs := [2]int{int(b0 * ghWords), int(b1 * ghWords)}
 			clash := false
 			for _, b := range bs[:nb] {
 				if used[b] {
@@ -149,11 +151,27 @@ func TestCertSkipsGhostAndMatchesUpper(t *testing.T) {
 		t.Fatalf("k0 short CountAt: hook=%d r=%+v, want hook=0 Count=2 Upper=2", hookCalls, r)
 	}
 
-	// Raise non-saturated floors in slice 2 (live at horizon=60_000, dead at shortWin=5_000).
+	// Put buckets into Bloom mode covering fps[1..3] with maxCnt 5, 9, 13 in slice 2.
+	// (live at horizon=60_000, dead at shortWin=5_000).
+	setBloom := func(base int, fp, cnt, sl uint64) {
+		g.advance(max(sl, now/g.sliceLen))
+		if u := sl*g.sliceLen + g.sliceLen - 1 + g.horizon; g.until.Load() < u {
+			g.until.Store(u)
+		}
+		if g.words[base]&ghHdrMode == 0 {
+			g.exactBuckets.Add(-1)
+		}
+		hdr := ghHdrMode | (sl&3)<<ghHdrSlShift | cnt<<ghHdrCntShift
+		for i := range ghBloomK {
+			pos := ghBloomPos(fp, i)
+			g.words[base+int(pos/64)] |= uint64(1) << (pos % 64)
+		}
+		g.words[base] |= hdr
+	}
 	floorSl := uint64(2)
-	g.raiseFloor(bases[1][0], fps[1], 5, floorSl, now, false)
-	g.raiseFloor(bases[2][0], fps[2], 9, floorSl, now, false)
-	g.raiseFloor(bases[3][0], fps[3], 13, floorSl, now, false)
+	setBloom(bases[1][0], fps[1], 5, floorSl)
+	setBloom(bases[2][0], fps[2], 9, floorSl)
+	setBloom(bases[3][0], fps[3], 13, floorSl)
 
 	// k1 -> certPal0 (5), k2 -> certPal1 (9), k3 -> certUnknown (13, palette full).
 	hookCalls = 0
@@ -232,7 +250,7 @@ func TestCertSkipsGhostAndMatchesUpper(t *testing.T) {
 	}
 
 	// k4 shares floor sum 5 with floorPal[0]; on miss with window<horizon, addSketch runs normally for shortWin.
-	g.raiseFloor(bases[4][0], fps[4], 5, floorSl, now, false)
+	setBloom(bases[4][0], fps[4], 5, floorSl)
 	hookCalls = 0
 	r = f.TouchAt(ks[4], shortWin, now)
 	if got := g.certAt(slotOf(ks[4])); got != certPal0 {
@@ -447,8 +465,8 @@ func TestCertConstantTimeBypass(t *testing.T) {
 	g := f.ghostTable()
 	k := f.HashUint64(123)
 	id := f.stashID(k, fingerprint(k), tag(k))
-	bs, _, fp := g.slot(id)
-	findBucketEntry(t, g, id, uint64(bs[0]), fp, now, nil)
+	b0, _, _, fp := g.slot(id)
+	findBucketEntry(t, g, id, b0*ghWords, fp, now, nil)
 
 	var hookCalls int
 	testHookGhostRead = func() { hookCalls++ }

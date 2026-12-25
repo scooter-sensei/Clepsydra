@@ -58,7 +58,7 @@ func (f *Filter) miss(h, fp, tg, window, now uint64, wantCount bool, s0, s1 uint
 			switch {
 			case !gok:
 				mineCert = certClean
-			case gr.Count == 0 && !gr.Saturated && gr.Upper > 0 && gr.Upper < int(ghFloorMax):
+			case gr.Count == 0 && !gr.Saturated && gr.Upper > 0 && gr.Upper < int(ghBloomCntMax):
 				mineCert = g.palCert(uint64(gr.Upper))
 			}
 		}

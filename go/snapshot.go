@@ -32,9 +32,9 @@ import (
 //	            (length, then one index per word), next, hand, full, in use,
 //	            demoted
 //	5 overflow: presence; if 1: the table's words, epoch, until, saturated
-//	            mark, floored
+//	            mark, floored, exactBuckets (version 4; MorphGhost layout)
 //	6 buzz:     presence; if 1: entries (id, word0, word1, meta, the ring's
-//	            four words); version 3 only (claims A46)
+//	            four words); version 3+ (claims A46)
 //
 // A check word holds the CRC32C (Castagnoli) of its section's bytes (every
 // word since the previous check word) in bits 0-31 and the section number
@@ -44,7 +44,7 @@ import (
 // is to be discarded. The check words catch accidental damage (every
 // truncation and single-bit flip tried), not a crafted stream: a snapshot
 // is trusted input.
-const snapVersion = 3
+const snapVersion = 4
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
@@ -206,6 +206,13 @@ func (f *Filter) WriteTo(w io.Writer) (int64, error) {
 		}
 		s.u(sat)
 		s.u(g.floored.Load())
+		s.u(uint64(g.exactBuckets.Load()))
+		for i := range g.floorPal {
+			s.u(g.floorPal[i].Load())
+		}
+		for i := range g.cert {
+			s.u(g.cert[i].Load())
+		}
 	} else {
 		s.u(0)
 	}
@@ -249,8 +256,8 @@ func (f *Filter) ReadFrom(r io.Reader) (int64, error) {
 		s.fail("bad magic")
 	}
 	v := s.u()
-	if v != snapVersion && v != 2 {
-		s.fail(fmt.Sprintf("version %d, want %d or 2", v, snapVersion))
+	if v != snapVersion {
+		s.fail(fmt.Sprintf("version %d, want %d (legacy ghost table snapshots are incompatible with MorphGhost)", v, snapVersion))
 	}
 	for _, x := range f.snapShape() {
 		if s.u() != x {
@@ -353,6 +360,13 @@ func (f *Filter) ReadFrom(r io.Reader) (int64, error) {
 		g.until.Store(s.u())
 		g.sat.Store(s.u() == 1)
 		g.floored.Store(s.u())
+		g.exactBuckets.Store(int64(s.u()))
+		for i := range g.floorPal {
+			g.floorPal[i].Store(s.u())
+		}
+		for i := range g.cert {
+			g.cert[i].Store(s.u())
+		}
 	}
 	s.end()
 	if v >= 3 && s.u() == 1 {

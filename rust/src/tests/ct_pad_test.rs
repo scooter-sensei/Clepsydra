@@ -78,9 +78,15 @@ fn TestCTBeginOwnStartAfterPlacing() {
         Err(e) => fatalf!(t, "{e}"),
     };
     for op in [OP_COUNT, OP_TOUCH] {
-        f.deferred.store(1, SeqCst); // as if one waited; there is none to find
-        let (t0, s, _) = f.ct_begin(op, 1);
-        if s <= t0 {
+        // Placing nothing can end within one tick of a coarse clock (Windows),
+        // so call until the clock is seen to move. Without the second clock
+        // read s is t0 on every call.
+        let moved = (0..1_000_000).any(|_| {
+            f.deferred.store(1, SeqCst); // as if one waited; there is none to find
+            let (t0, s, _) = f.ct_begin(op, 1);
+            s > t0
+        });
+        if !moved {
             errorf!(t, "op {op}: own work starts at the call, before the placing");
         }
     }

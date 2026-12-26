@@ -60,8 +60,10 @@ regression() {
 	check attacks verify/expected/attacks.txt attacks
 	check rates verify/expected/rates.txt rates
 	check sketch-experiments verify/expected/sketch-experiments.txt sketch_experiments
-	check flood-sizing verify/expected/flood-sizing.txt flood_sizing
-	check answer-digest verify/expected/answer-digest.txt answer_digest
+	# verify/expected-lab/: this branch's Go counts the full-line bits (S5) in Bytes(), so its B/key and
+	# end-of-run digests differ from verify/expected/, which the ports also read and which stays as it was.
+	check flood-sizing verify/expected-lab/flood-sizing.txt flood_sizing
+	check answer-digest verify/expected-lab/answer-digest.txt answer_digest
 	if [ "${1:-}" = --full ]; then
 		check fixes - verify/replay.sh fixes
 		check history - verify/replay.sh history

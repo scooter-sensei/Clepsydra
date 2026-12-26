@@ -565,3 +565,41 @@ each. Median, pairs at or above 1.00.
 S0-S2 are worth about 11% at twelve threads and cost about 7% at one. Against the map the build is a quick look, not
 a reading of the bar: four floods' medians are under 1.00, and every flood but light16x has pairs on both sides of
 1.00. The bar is not met. Raw lines: `lab/tp/readings/r2-r1f.txt`, `r2-map.txt`, `r2-r1f-t1.txt`.
+
+## The bar in Rust (R3)
+
+`rs-r2` (`lab/tp-rust` 5eb8ce9) against the exact map on the Ryzen host, read once by R3's rule.
+
+### Soaks (R3)
+
+An hour each, 24 workers, `tfdrip,tfregrow`.
+
+| build | detector | operations | counts checked | lost | over `Upper` | result |
+|---|---|---|---|---|---|---|
+| Go, `lab/tp-r1ref` b2b003c | `-race` (vector scan off) | 578,855,256 | 173,655,061 | 0 | 0 | pass, no report |
+| Rust, `lab/tp-rust` 5eb8ce9 | ThreadSanitizer, vector scan on | 715,924,246 | 214,773,407 | 0 | 0 | pass, no report |
+
+### Against the map (R3, 12 pairs a flood, t12)
+
+| flood | median | range | pairs at or above 1.00 | bar |
+|---|---|---|---|---|
+| heavy1x | 1.0187 | 0.9647-1.1481 | 9 | met |
+| heavy2x | 0.9423 | 0.8723-1.0107 | 1 | short |
+| heavy4x | 0.8363 | 0.7813-1.0385 | 1 | short |
+| heavy8x | 0.9798 | 0.8695-1.1938 | 5 | short |
+| heavy16x | 1.0579 | 0.8425-1.2122 | 7 | met |
+| light16x | 1.2543 | 0.5430-1.4667 | 10 | met |
+
+G 1.0071, reported only. **The bar is not met in Rust**: three floods' medians are under 1.00, heavy4x's by 16%.
+
+The arm that runs first in a pair reads faster on most floods. Reported, not judged; the pairs alternate, so each
+flood's median holds six of each order. Medians by order:
+
+| flood | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x | G |
+|---|---|---|---|---|---|---|---|
+| Clepsydra first, 6 pairs | 1.0122 | 0.9681 | 0.8869 | 1.0721 | 1.1141 | 1.3064 | 1.0521 |
+| map first, 6 pairs | 1.0187 | 0.9083 | 0.8317 | 0.9409 | 0.9218 | 1.1976 | 0.9634 |
+
+heavy2x and heavy4x are short in both orders. heavy8x and heavy16x fall on either side of 1.00 by order, so their
+results, one short and one met, are close calls. The cause of the order's effect is not known. Raw lines:
+`lab/tp/readings/r3-map.txt`.

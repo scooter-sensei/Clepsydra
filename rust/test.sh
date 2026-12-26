@@ -26,7 +26,8 @@
 # Environment: CARGO (default cargo; ./cg.sh on a Windows drive under WSL), NIGHTLY (the toolchain for
 # TSan, default nightly), OUT (reports, default ./verify-report/<tier>), FEATURES (Cargo features for every
 # build here but the perf tier's, as go/test.sh takes build tags: tfdrip, tfregrow), EXPECTED (the outputs
-# the regression tier compares with, default ../go/verify/expected), TSAN_SCAN=1 (the TSan build keeps the
+# the regression tier compares with, default ../go/verify/expected, but for the files in verify/expected),
+# TSAN_SCAN=1 (the TSan build keeps the
 # overflow table's vector scan, which is otherwise off there, as Go's race builds turn it off). The suite's
 # tests share process-wide hooks, so they run one at a time (RUST_TEST_THREADS=1, set here as
 # .cargo/config.toml sets it for cargo test).
@@ -165,20 +166,24 @@ sanity() {
 
 # expect <name> <command...>: PASS if the command exits 0 and its output equals the Go reference's
 # $EXPECTED/<name>.txt byte for byte (go/verify/lib/checks.sh's check with an expected file; EXPECTED defaults
-# to ../go/verify/expected).
+# to ../go/verify/expected). With EXPECTED unset, a file in verify/expected takes the Go file's place: this
+# branch's go/ is older than its reference (lab/tp-r1ref), whose answer-digest and flood-sizing it prints.
+OWN=; [ -n "${EXPECTED:-}" ] || OWN=$PWD/verify/expected
 EXPECTED=${EXPECTED:-$(cd ../go/verify/expected 2>/dev/null && pwd)}
 expect() {
 	local name=$1
 	shift
 	local log="$OUT/$name.txt" t0=$SECONDS
+	local want="$EXPECTED/$name.txt"
+	[ -z "$OWN" ] || [ ! -f "$OWN/$name.txt" ] || want="$OWN/$name.txt"
 	"$@" >"$log" 2>"$OUT/$name.stderr"
 	local rc=$?
 	local secs=$((SECONDS - t0))
 	if [ $rc -ne 0 ]; then
 		say "FAIL  $name (exit $rc, ${secs}s; see $name.txt, $name.stderr)"
 		failed=1
-	elif ! diff -u "$EXPECTED/$name.txt" "$log" >"$OUT/$name.diff"; then
-		say "FAIL  $name (differs from $EXPECTED/$name.txt, ${secs}s; see $name.diff)"
+	elif ! diff -u "$want" "$log" >"$OUT/$name.diff"; then
+		say "FAIL  $name (differs from $want, ${secs}s; see $name.diff)"
 		failed=1
 	else
 		say "PASS  $name (${secs}s)"

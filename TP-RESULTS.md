@@ -121,6 +121,22 @@ what differs is stated here. For a later stage that changes the one-step it hold
 - **Shared tags.** `TestAbandonedMoveKeepsCounts` with every cold key on a hot key's tag, 1,500 runs of the stage and
   of the last kept one: reported, with A29's signature checked on every high; any low fails the stage.
 
+## The rule (R3)
+
+The bar's reading in Rust. Written before the reading (2026-12-26) and committed after it, unchanged in what it judges.
+
+- **Before it**, an hour's soak (`TestStressSoak`, `TF_STRESS=1h`) of each language's lab build under its race
+  detector, one at a time. It fails on a race report, a test failure, a non-zero exit, or a run that ends before its
+  hour. No failure is expected.
+- **Arms**: the Rust lab build `rs-r2` (`lab/tp-rust` 5eb8ce9, `tfdrip,tfregrow`; sha256 745a0a23...), not rebuilt,
+  against the exact map. The map's runner and the traces are those of `lab/tp/pinned.txt`.
+- **Read once**: `set.sh rs:<rs-r2> map 12`, t12, 12 alternating pairs on each of the six floods.
+- **Met** only if every flood's median is at or above 1.00, on these 12 pairs alone: R2's quick look at the same
+  binary is not pooled. G and the ranges are reported and judge nothing. One thread is not run.
+- **Short** on any flood: the bar is reported as not met, with no rereading.
+- A stop at `quiet.sh` or `pinned.sh` before the first pair is no reading. A stop after the first pair, or a run the
+  host cuts off, is reported as a failure and not run again by default.
+
 ## Readings
 
 The stages as read, each stacked on the one before (`lab/tp-s0`, `lab/tp-s1`, `lab/tp-s2`; binaries

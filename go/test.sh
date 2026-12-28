@@ -60,7 +60,8 @@ regression() {
 	check attacks verify/expected/attacks.txt attacks
 	check rates verify/expected/rates.txt rates
 	check sketch-experiments verify/expected/sketch-experiments.txt sketch_experiments
-	# verify/expected-lab/: this branch's Go counts the full-line bits (S5) in Bytes(), so its B/key and
+	# verify/expected-lab/: this branch's Go counts the full-line bits (S5) in Bytes() and moves a touch and its
+	# count in one swap, as the Rust port (rust/verify/expected/ is the same bytes), so its B/key, counts and
 	# end-of-run digests differ from verify/expected/, which the ports also read and which stays as it was.
 	check flood-sizing verify/expected-lab/flood-sizing.txt flood_sizing
 	check answer-digest verify/expected-lab/answer-digest.txt answer_digest

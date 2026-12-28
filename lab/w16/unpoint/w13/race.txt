@@ -1,0 +1,11 @@
+W16 start: pid=10455 off=unpoint drip=true regrow=true push=true
+=== RUN   TestDripHotFreshRace
+    drip_hotfresh_test.go:522: W11b race: 198942 of 200000 rounds: log fresh, L promoted true, K looked again false
+    drip_hotfresh_test.go:522: W11b race: 1013 of 200000 rounds: log once, L promoted true, K looked again false
+    drip_hotfresh_test.go:522: W11b race: 45 of 200000 rounds: log once, L promoted true, K looked again true
+    drip_hotfresh_test.go:525: W13 race: 198942 of 200000 rounds: log fresh, push once afresh
+    drip_hotfresh_test.go:525: W13 race: 1058 of 200000 rounds: log once, push once
+--- PASS: TestDripHotFreshRace (27.49s)
+PASS
+W16 reach: pid=10455 end=1 off=unpoint drip=true regrow=true push=true w4c=45 w4d=0 placed=45 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	27.494s

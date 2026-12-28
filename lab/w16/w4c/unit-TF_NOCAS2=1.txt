@@ -1,0 +1,96 @@
+W16 start: pid=3157 off=w4c drip=true regrow=true push=false
+heavy hitter: 74319 queries, 0 Saturated, 0 unflagged with Upper < exact, 290 unflagged with Count >10% low
+upper bound: 18382 queries, 0 Saturated, 0 unflagged with Upper < exact; unflagged Upper exceeds exact by 16.7% of events
+--- FAIL: TestConformance (0.02s)
+    --- FAIL: TestConformance/basic (0.00s)
+        conformance_test.go:313: op 60 {Op:touch Key:user:1 WindowMs:250 NowMs:12363 Want:{Seen:false Count:2 Upper:4 Saturated:false Restored:false Degraded:false}}: got {Seen:false Count:1 Upper:4 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 76 {Op:touch Key:user:7 WindowMs:1000 NowMs:15526 Want:{Seen:true Count:1 Upper:2 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:2 Upper:2 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 94 {Op:touch Key:user:0 WindowMs:1000 NowMs:19324 Want:{Seen:false Count:2 Upper:2 Saturated:false Restored:false Degraded:false}}: got {Seen:false Count:1 Upper:2 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 141 {Op:touch Key:user:9 WindowMs:1000 NowMs:27851 Want:{Seen:false Count:2 Upper:3 Saturated:false Restored:false Degraded:false}}: got {Seen:false Count:1 Upper:3 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 147 {Op:touch Key:user:9 WindowMs:1000 NowMs:28971 Want:{Seen:false Count:2 Upper:2 Saturated:false Restored:false Degraded:false}}: got {Seen:false Count:1 Upper:2 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:318: ... 11 ops differ in all
+    --- FAIL: TestConformance/burst (0.00s)
+        conformance_test.go:313: op 217 {Op:count Key:hot WindowMs:100 NowMs:173 Want:{Seen:true Count:105 Upper:181 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:110 Upper:181 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 241 {Op:count Key:hot WindowMs:100 NowMs:194 Want:{Seen:true Count:104 Upper:201 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:109 Upper:201 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 265 {Op:count Key:hot WindowMs:100 NowMs:215 Want:{Seen:true Count:103 Upper:221 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:109 Upper:221 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 289 {Op:count Key:hot WindowMs:100 NowMs:228 Want:{Seen:true Count:106 Upper:241 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:112 Upper:241 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:313: op 313 {Op:count Key:hot WindowMs:100 NowMs:246 Want:{Seen:true Count:107 Upper:261 Saturated:false Restored:false Degraded:false}}: got {Seen:true Count:113 Upper:261 Saturated:false Restored:false Degraded:false}
+        conformance_test.go:318: ... 162 ops differ in all
+--- FAIL: TestDripHotRestorePushOnce (0.00s)
+    --- FAIL: TestDripHotRestorePushOnce/reclaim_at_install,_free_slot (0.00s)
+        drip_hot_test.go:119: hook "installing", promoted 2, retried true, restored 0; log 0xffe (one push 0xfff); word1 hot false; Count at tK+100 ms, 250 ms, 1 s, 10 s: [2 2 1] (truth 1)
+        drip_hot_test.go:131: K reads Count 2 at window 1 of 3 100 ms after its touch, want 1
+        drip_hot_test.go:131: K reads Count 2 at window 2 of 3 100 ms after its touch, want 1
+        drip_hot_test.go:141: K's log 0xffe, want one push of the touch's event (0xfff)
+    --- FAIL: TestDripHotRestorePushOnce/reclaim_in_the_search,_full_lines (0.00s)
+        drip_hot_test.go:119: hook "copied", promoted 2, retried true, restored 0; log 0xffe (one push 0xfff); word1 hot false; Count at tK+100 ms, 250 ms, 1 s, 10 s: [2 2 1] (truth 1)
+        drip_hot_test.go:131: K reads Count 2 at window 1 of 3 100 ms after its touch, want 1
+        drip_hot_test.go:131: K reads Count 2 at window 2 of 3 100 ms after its touch, want 1
+        drip_hot_test.go:141: K's log 0xffe, want one push of the touch's event (0xfff)
+--- FAIL: TestDripHotRestoreFresh (0.00s)
+    drip_hotfresh_test.go:188: W11b inputs: history in unit 24 (first 60320, last 61420 at quantum 393), tK 62040 (unit 24, quantum 397, gap 4); tL 127500 (unit 51, 27 units past the history's; 65460 ticks ahead of tK, horizon 60000); window starts [61890 61140 60140 52140 2140] in units [24 24 24 20 0], inside a history event's quantum []; logs: history 0x9b7, once 0xeef, twice 0xdde, fresh 0xfff, distinct true
+    --- FAIL: TestDripHotRestoreFresh/1_plain,_full_table,_reclaim_at_the_eviction (0.00s)
+        drip_hotfresh_test.go:366: W11b leg 1 | plain, full table, reclaim at the eviction | build tfdrip | hook victim | before - | promoted 2 | placed false | retried true | taken 0 | restored 0 | evictions 1 | relocations 0 | waited 0 | K in the table | last 62040 | log 0xdde | class twice | hot false | mine false | reads 250:2/2/1 1000:3/3/2 2000:4/4/33 10000:1/1/33 60000:1/1/33
+        drip_hotfresh_test.go:399: K reads Upper 2 over 1 given at 250 ms
+        drip_hotfresh_test.go:399: K reads Upper 3 over 2 given at 1000 ms
+        drip_hotfresh_test.go:415: K's log twice, want its history with the touch pushed once (once)
+    --- FAIL: TestDripHotRestoreFresh/2_ConstantTime,_free_slot,_reclaim_at_install (0.00s)
+        drip_hotfresh_test.go:366: W11b leg 2 | ConstantTime, free slot, reclaim at install | build tfdrip | hook installing | before - | promoted 2 | placed false | retried true | taken 0 | restored 0 | evictions 0 | relocations 0 | waited 0 | K in the table | last 62040 | log 0xdde | class twice | hot false | mine false | reads 250:2/2/1 1000:3/3/2 2000:4/4/33 10000:1/1/33 60000:1/1/33
+        drip_hotfresh_test.go:399: K reads Upper 2 over 1 given at 250 ms
+        drip_hotfresh_test.go:399: K reads Upper 3 over 2 given at 1000 ms
+        drip_hotfresh_test.go:415: K's log twice, want its history with the touch pushed once (once)
+    --- FAIL: TestDripHotRestoreFresh/4_Background,_free_slot,_reclaim_at_install (0.00s)
+        drip_hotfresh_test.go:366: W11b leg 4 | Background, free slot, reclaim at install | build tfdrip | hook installing | before - | promoted 2 | placed false | retried true | taken 0 | restored 0 | evictions 0 | relocations 0 | waited 0 | K in the table | last 62040 | log 0xdde | class twice | hot false | mine false | reads 250:2/2/1 1000:3/3/2 2000:4/4/33 10000:1/1/33 60000:1/1/33
+        drip_hotfresh_test.go:399: K reads Upper 2 over 1 given at 250 ms
+        drip_hotfresh_test.go:399: K reads Upper 3 over 2 given at 1000 ms
+        drip_hotfresh_test.go:415: K's log twice, want its history with the touch pushed once (once)
+    --- FAIL: TestDripHotRestoreFresh/5_Background,_full_lines,_placer,_placed_then_reclaimed (0.00s)
+        drip_hotfresh_test.go:366: W11b leg 5 | Background, full lines, placer, placed then reclaimed | build tfdrip | hook restore add | before - | promoted 2 | placed true | retried true | taken 0 | restored 0 | evictions 0 | relocations 1 | waited 1 | K in the table | last 62040 | log 0xdde | class twice | hot false | mine false | reads 250:2/2/1 1000:3/3/2 2000:4/4/33 10000:1/1/33 60000:1/1/33
+        drip_hotfresh_test.go:399: K reads Upper 2 over 1 given at 250 ms
+        drip_hotfresh_test.go:399: K reads Upper 3 over 2 given at 1000 ms
+        drip_hotfresh_test.go:415: K's log twice, want its history with the touch pushed once (once)
+--- FAIL: TestDripHotRestoreLegs (0.00s)
+    --- FAIL: TestDripHotRestoreLegs/plain,_full_table,_reclaim_at_the_eviction (0.00s)
+        drip_hotlegs_test.go:235: W11 plain, full table, reclaim at the eviction: hook "victim", promoted 2, placed false, retried true, taken from the room 0; restored 0, evictions 1, relocations 0, waited 0; K in the table, last touch 119999, log 0xffe: twice; word1 hot false, K's entry false; Count at tK+100 ms, 250 ms, 1 s, 10 s: [2 2 1] (truth 1); at tK, 60 s: {Seen:true Count:1 Upper:1 Saturated:false Restored:false Degraded:false} (K's events in it: 32 at t0 and the touch)
+        drip_hotlegs_test.go:276: K's log twice, want its history with the touch pushed once (once)
+        drip_hotlegs_test.go:285: K reads Count 2 at window 1 of 3 100 ms after its touch, want 1
+        drip_hotlegs_test.go:285: K reads Count 2 at window 2 of 3 100 ms after its touch, want 1
+    --- FAIL: TestDripHotRestoreLegs/ConstantTime,_free_slot,_reclaim_at_install (0.00s)
+        drip_hotlegs_test.go:235: W11 ConstantTime, free slot, reclaim at install: hook "installing", promoted 2, placed false, retried true, taken from the room 0; restored 0, evictions 0, relocations 0, waited 0; K in the table, last touch 119999, log 0xffe: twice; word1 hot false, K's entry false; Count at tK+100 ms, 250 ms, 1 s, 10 s: [2 2 1] (truth 1); at tK, 60 s: {Seen:true Count:1 Upper:1 Saturated:false Restored:false Degraded:false} (K's events in it: 32 at t0 and the touch)
+        drip_hotlegs_test.go:276: K's log twice, want its history with the touch pushed once (once)
+        drip_hotlegs_test.go:285: K reads Count 2 at window 1 of 3 100 ms after its touch, want 1
+        drip_hotlegs_test.go:285: K reads Count 2 at window 2 of 3 100 ms after its touch, want 1
+    --- FAIL: TestDripHotRestoreLegs/Background,_free_slot,_reclaim_at_install (0.00s)
+        drip_hotlegs_test.go:235: W11 Background, free slot, reclaim at install: hook "installing", promoted 2, placed false, retried true, taken from the room 0; restored 0, evictions 0, relocations 0, waited 0; K in the table, last touch 119999, log 0xffe: twice; word1 hot false, K's entry false; Count at tK+100 ms, 250 ms, 1 s, 10 s: [2 2 1] (truth 1); at tK, 60 s: {Seen:true Count:1 Upper:1 Saturated:false Restored:false Degraded:false} (K's events in it: 32 at t0 and the touch)
+        drip_hotlegs_test.go:276: K's log twice, want its history with the touch pushed once (once)
+        drip_hotlegs_test.go:285: K reads Count 2 at window 1 of 3 100 ms after its touch, want 1
+        drip_hotlegs_test.go:285: K reads Count 2 at window 2 of 3 100 ms after its touch, want 1
+    --- FAIL: TestDripHotRestoreLegs/Background,_full_lines,_placer,_placed_then_reclaimed (0.00s)
+        drip_hotlegs_test.go:235: W11 Background, full lines, placer, placed then reclaimed: hook "restore add", promoted 2, placed true, retried true, taken from the room 0; restored 0, evictions 0, relocations 1, waited 1; K in the table, last touch 119999, log 0xffe: twice; word1 hot false, K's entry false; Count at tK+100 ms, 250 ms, 1 s, 10 s: [2 2 1] (truth 1); at tK, 60 s: {Seen:true Count:1 Upper:1 Saturated:false Restored:false Degraded:false} (K's events in it: 32 at t0 and the touch)
+        drip_hotlegs_test.go:276: K's log twice, want its history with the touch pushed once (once)
+        drip_hotlegs_test.go:285: K reads Count 2 at window 1 of 3 100 ms after its touch, want 1
+        drip_hotlegs_test.go:285: K reads Count 2 at window 2 of 3 100 ms after its touch, want 1
+--- FAIL: TestMerge (1.08s)
+    merge_test.go:83: checkpoints 47, comparisons 470000; Upper < exact flagged Saturated 12
+    merge_test.go:94: window  1s  MAE merged 0.2245  single 0.0740
+    merge_test.go:96: window 1s: merged count error 50202 over 1.5x the single filter's 16537
+    merge_test.go:94: window  5s  MAE merged 0.0014  single 0.0014
+    merge_test.go:94: window 15s  MAE merged 0.0188  single 0.0189
+    merge_test.go:94: window 30s  MAE merged 0.0408  single 0.0408
+    merge_test.go:94: window 60s  MAE merged 0.0233  single 0.0233
+    merge_test.go:110: absent probes 1e6: false Seen merged 0, single 0
+--- FAIL: TestUnitOfMatchesDivision (0.01s)
+    register_test.go:101: temporalfilter: Horizon too large for Resolution (MaxTick ticks or more)
+--- FAIL: TestCountsLastTouchWhole (0.00s)
+    register_test.go:128: window 200 ms: Count 1, want 2 ({Seen:true Count:1 Upper:11 Saturated:false Restored:false Degraded:false})
+FAIL
+W16 reach: pid=3157 end=1 off=w4c drip=true regrow=true push=false w4c=933 w4d=67 placed=15 forget=0 kill=0 bump=12 unpoint=1 promote=1 misscut=1 snap=179
+FAIL	github.com/scooter-sensei/clepsydra/go	45.398s
+?   	github.com/scooter-sensei/clepsydra/go/cmd/h2h	[no test files]
+?   	github.com/scooter-sensei/clepsydra/go/cmd/tfbench	[no test files]
+?   	github.com/scooter-sensei/clepsydra/go/internal/cpu	[no test files]
+ok  	github.com/scooter-sensei/clepsydra/go/internal/ecm	1.885s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/registersim	0.004s
+ok  	github.com/scooter-sensei/clepsydra/go/internal/siphash	0.104s
+?   	github.com/scooter-sensei/clepsydra/go/internal/workload	[no test files]
+FAIL

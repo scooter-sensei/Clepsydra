@@ -1,0 +1,9 @@
+W16 start: pid=12571 off=w4d drip=true regrow=true push=false
+=== RUN   TestDripPushOnce
+    drip_probe_test.go:132: 4 of 640000 keys' logs hold more events than their registers (rounds 20000)
+    drip_probe_test.go:134: first: round 2015: bucket 0: 4 logged, register 3 (log 0xdde, register [3 3 6 8 0 0 0], last 13801)
+--- FAIL: TestDripPushOnce (31.06s)
+FAIL
+W16 reach: pid=12571 end=1 off=w4d drip=true regrow=true push=false w4c=106101 w4d=21718 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+FAIL	github.com/scooter-sensei/clepsydra/go	31.072s
+FAIL

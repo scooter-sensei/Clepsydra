@@ -1,0 +1,2 @@
+W15 code: control-arm64-tfregrow m2=differ S=differ m2_differ=[cuckoo.go:(*Filter).miss,hot.go:(*Filter).promote,register.go:(*Filter).bump,register.go:(*Filter).unpoint,slots.go:(*Filter).slotWordsSnap,touch.go:(*Filter).touch] S_differ=[(*Filter).bump,(*Filter).miss,(*Filter).promote,(*Filter).slotWordsSnap,(*Filter).touch,(*Filter).unpoint] added=[] added_text=[] added_data=[go:info.github.com/scooter-sensei/clepsydra/go.w16Count$abstract] calls_to_added=0
+exit=1

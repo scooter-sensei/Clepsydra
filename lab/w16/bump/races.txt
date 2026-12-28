@@ -1,0 +1,12 @@
+W16 start: pid=16525 off=bump drip=true regrow=true push=false
+=== RUN   TestSlotUnitRaces
+=== RUN   TestSlotUnitRaces/demote
+=== RUN   TestSlotUnitRaces/demote/cas2
+=== RUN   TestSlotUnitRaces/demote/hold
+--- PASS: TestSlotUnitRaces (0.00s)
+    --- PASS: TestSlotUnitRaces/demote (0.00s)
+        --- PASS: TestSlotUnitRaces/demote/cas2 (0.00s)
+        --- PASS: TestSlotUnitRaces/demote/hold (0.00s)
+PASS
+W16 reach: pid=16525 end=1 off=bump drip=true regrow=true push=false w4c=0 w4d=0 placed=0 forget=0 kill=0 bump=0 unpoint=0 promote=0 misscut=0 snap=0
+ok  	github.com/scooter-sensei/clepsydra/go	0.006s

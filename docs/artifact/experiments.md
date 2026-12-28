@@ -450,6 +450,11 @@ Four branches carried experiments after 63b118d, each arm's rule committed befor
 
 The three labs ran on a 4-vCPU KVM guest of the Xeon host's description without performance counters (ns/op and cachegrind's instruction counts; [hosts](../README.md#hosts)); what was adopted was read again on the Ryzen host before it merged. The branches were deleted once every arm below was recorded, so their commits are no longer fetched: each notebook is in a `lab-notebook-*` patch (above), each arm's code in the patch named here, or in the tree where it was adopted. Arm names (E1, S2d, N14b) are the notebooks' own; claim ids (E28–E59, D, A, S) are this repository's.
 
+**Where the later branches are.** The branches named from `lab/h2h-2026-11` on are no longer on GitHub under their own names; two branches there hold all their commits, so a commit named below can still be fetched (`git fetch origin`, then `git switch -c <name> <commit>`):
+
+- `lab/parked-experiments`: `lab/h2h-*`, `lab/h4-2026-11`, `lab/bio*-2026-11`, `lab/sw-w5`, `lab/sw-w5b`, `agy/flood` and `agy-arm/*`. Its [PARKED.md](https://github.com/scooter-sensei/Clepsydra/blob/lab/parked-experiments/PARKED.md) gives each one's last commit. It joins their histories without their code, so it is not to be merged into `main`.
+- `lab/throughput`: `lab/sw-2026-11` (last commit e6646c1), `lab/sw-w16-reading` (796cb76), `lab/tp-2026-12` (6da44ad), `lab/tp-r1ref` (b2b003c), `lab/tp-rust` (7c23e4b), and the stages `lab/tp-s0` (c9f221c), `lab/tp-s1` (9704568), `lab/tp-s2` (417b37a), `lab/tp-s3` (51ca6d8), `lab/tp-s4` (e7fcace), `lab/tp-s5` (c9d7394) and `lab/tp-s6` (c4baa6a).
+
 **lab/experiments-2026-11**
 
 | Arm | Verdict | Recorded as | Code |

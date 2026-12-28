@@ -16,9 +16,7 @@
 //! key's home is its primary line; relocation moves entries to their
 //! alternate line to make room.
 
-use std::collections::hash_map::RandomState;
 use std::fmt;
-use std::hash::{BuildHasher, Hasher};
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64};
 use std::sync::{Arc, OnceLock, Weak};
@@ -251,7 +249,7 @@ pub struct Core {
     pub(crate) unit_inv: u64,       // floor(2^64 / unit) + 1, for unitOf
     pub(crate) res: u64,            // ns per tick
     pub(crate) clock: Clock,
-    pub(crate) seed: RandomState,
+    pub(crate) seed: siphash::Key, // random: hashes without Config.Key (SipHash-1-3)
     // Read by calls, written only by New (hot: by the first promotion): kept
     // apart from the counters below, which calls on other cores write. On a
     // counter's line, ct cost every core's lookups 1.68x while one core added
@@ -411,7 +409,7 @@ impl Core {
             unit_inv: (u64::MAX / unit).wrapping_add(1),
             res: res_ns as u64,
             clock,
-            seed: RandomState::new(),
+            seed: siphash::Key::random(),
             ct,
             pad,
             hot: OnceLock::new(),
@@ -530,9 +528,7 @@ impl Core {
         if self.keyed {
             return self.sip.hash_string(key.as_bytes());
         }
-        let mut h = self.seed.build_hasher();
-        h.write(key.as_bytes());
-        h.finish()
+        self.seed.hash13_string(key.as_bytes())
     }
 
     /// HashUint64 hashes an integer key (IP, card BIN, user id) for the *At
@@ -542,9 +538,7 @@ impl Core {
         if self.keyed {
             return self.sip.hash_uint64(k);
         }
-        let mut h = self.seed.build_hasher();
-        h.write_u64(k);
-        h.finish()
+        self.seed.hash13_uint64(k)
     }
 
     /// HashUint64s sets out[i] = f.HashUint64(keys[i]) for every key (out
@@ -586,7 +580,7 @@ impl Core {
             return false;
         }
         let mut r = Result::default();
-        self.add_sketch(&mut r, h, window, now);
+        self.add_sketch(&mut r, h, window, now, None);
         r.seen
     }
 

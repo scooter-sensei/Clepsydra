@@ -374,7 +374,7 @@ impl Core {
         }
         let mut over = r.upper;
         if self.sketch_live(now) {
-            self.add_sketch(&mut r, h, window, now);
+            self.add_sketch(&mut r, h, window, now, None);
         }
         over = r.upper - over;
         let mut refuse = r.saturated || (self.sk_w == 0 && r.degraded && !r.seen) || (r.upper.max(0) as u64) >= limit;

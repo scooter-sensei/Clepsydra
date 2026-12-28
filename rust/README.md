@@ -102,7 +102,7 @@ The public API keeps [the Rust API Guidelines](https://rust-lang.github.io/api-g
 | `runtime.Gosched` | `std::thread::yield_now` | |
 | `bits.TrailingZeros64`, `RotateLeft64` | `u64::trailing_zeros`, `u64::rotate_left` | |
 | `unsafe` aligned tables (`alignedWords`) | `AlignedWords` | 64-byte aligned, zeroed by the allocator; pages fault on first touch, as the reference's |
-| `hash/maphash` (unkeyed hashing) | `std::collections::hash_map::RandomState` | a random key per filter, as `maphash.MakeSeed` |
+| `hash/maphash` (unkeyed hashing) | `std::collections::hash_map::RandomState` | draws a random key per filter, as `maphash.MakeSeed`; `src/siphash.rs` hashes under it |
 | package variables (test hooks, `forceCT`, `buzzOff`) | `static`s in `hooks.rs` | a hook costs one relaxed load while unset |
 | `Result` | `clepsydra::Result` | the reference's name; the standard library's is written `std::result::Result` in this crate |
 
@@ -171,7 +171,7 @@ Each was found by a review of the port against the reference, and fixed:
 
 | What | Reference | Here | Why |
 |---|---|---|---|
-| Hashing without `Config::key` | `hash/maphash` under a random seed | the standard library's `RandomState` (SipHash-1-3 under a random key) | the format asks for a secret per-filter random seed; Rust has no maphash |
+| Hashing without `Config::key` | `hash/maphash` under a random seed | SipHash-1-3 under a random key, the standard library's hash, written out in `src/siphash.rs` so that an 8-byte key's is inlined | the format asks for a secret per-filter random seed; Rust has no maphash |
 | `HashUint64s` | 8 keys at once with AVX-512F | one key at a time | same results; the batch hash is a later speed step |
 | `ReadFrom` of a stream whose check words are right but whose words no quiescent filter writes | accepted; an out-of-range hot-entry index panics at its first use, an odd hot-entry version hangs its readers | refused (`snap_sane`), and a refused restore leaves the filter empty (`snap_scrub`), as in the C++ port | a snapshot is trusted input, but a refusal is a better failure than a panic or a hang later (`TestSnapshotRefusesWildIndices`) |
 | `ReadFrom` of a stash section into a filter with `Config::stash < 0` | panics (`newStashTable` takes the address of an empty table's first entry) | refused | as above |

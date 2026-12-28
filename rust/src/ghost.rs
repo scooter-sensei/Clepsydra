@@ -59,6 +59,10 @@ pub(crate) const GH_SUB_MAX: i64 = (GH_ENTRY_BITS / GH_SUB_BITS) as i64; // floo
 pub(crate) const GH_LANES: u64 =
     (1 << (GH_CNT_BITS + GH_SL_BITS)) | (1 << (GH_ENTRY_BITS + GH_CNT_BITS + GH_SL_BITS)) | (1 << (2 * GH_ENTRY_BITS + GH_CNT_BITS + GH_SL_BITS));
 
+/// GhSlot is where a history's entries can be: its candidate buckets (first
+/// word index of each), how many are distinct, and its fingerprint (slot).
+pub(crate) type GhSlot = ([usize; 2], usize, u64);
+
 pub(crate) struct Ghost {
     pub(crate) words: AlignedWords,
     pub(crate) nb: u64,      // buckets
@@ -128,7 +132,7 @@ impl Ghost {
     /// distinct, and its fingerprint (never 0). The first bucket and the
     /// fingerprint are the one-choice table's.
     #[inline]
-    pub(crate) fn slot(&self, id: u64) -> ([usize; 2], usize, u64) {
+    pub(crate) fn slot(&self, id: u64) -> GhSlot {
         let x = mix64(id ^ 0x5bd1e9955bd1e995);
         let b = mul_hi(x, self.nb);
         let mut fp = x & ((1 << GH_FP_BITS) - 1);
@@ -150,6 +154,15 @@ impl Ghost {
     #[inline(always)]
     pub(crate) fn bucket(&self, base: usize) -> &[AtomicU64; GH_WORDS] {
         (&self.words[base..base + GH_WORDS]).try_into().expect("a bucket's words")
+    }
+
+    /// fetch prefetches the bucket at base: its one line.
+    #[inline(always)]
+    pub(crate) fn fetch(&self, base: usize) {
+        let w = &self.words[base];
+        crate::cpu::prefetch(w);
+        #[cfg(test)]
+        hooks::EARLY_FETCH.run(std::ptr::from_ref(w).addr());
     }
 
     /// scanEstimate is estimate's read with cpu::gh_scan (self.scan), for the
@@ -499,7 +512,12 @@ impl Ghost {
     /// With self.scan the read is scan_estimate's, which gives the same
     /// answer.
     pub(crate) fn estimate(&self, id: u64, window: u64, now: u64) -> (Result, bool) {
-        let (bases, nb, fp) = self.slot(id);
+        self.estimate_slot(self.slot(id), window, now)
+    }
+
+    /// estimate for the history whose slot(id) is given.
+    #[inline]
+    pub(crate) fn estimate_slot(&self, (bases, nb, fp): GhSlot, window: u64, now: u64) -> (Result, bool) {
         if self.scan {
             return self.scan_estimate(bases, nb, fp, window, now);
         }

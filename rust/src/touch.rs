@@ -12,6 +12,7 @@ use crate::cuckoo::MISS_PLACED;
 use crate::decay::DECAY_EVERY;
 use crate::drip::{DRIP_ON, drip_of};
 use crate::filter::{Core, check_tick};
+use crate::ghost::GhSlot;
 use crate::hooks;
 use crate::hot::is_hot;
 use crate::slots::*;
@@ -38,7 +39,7 @@ impl Core {
             r.degraded = self.lost_recently(now);
         }
         if self.sketch_live(now) {
-            self.add_sketch(&mut r, h, window, now);
+            self.add_sketch(&mut r, h, window, now, None);
         }
         if let Some((t0, s, pad)) = timing {
             self.ct_end(OP_COUNT, h, t0, s, pad);
@@ -184,11 +185,16 @@ impl Core {
     /// never count the same event. Upper takes the overflow's bound, Count
     /// the key's own entry (the count-min sketch: the part that clears the
     /// noise), and Degraded is set when there is one: the key likely has a
-    /// dropped history.
-    pub(crate) fn add_sketch(&self, r: &mut Result, h: u64, window: u64, now: u64) {
+    /// dropped history. at, if given, is early_slot's answer for h.
+    pub(crate) fn add_sketch(&self, r: &mut Result, h: u64, window: u64, now: u64, at: Option<GhSlot>) {
         let id = self.stash_id(h, fingerprint(h), tag(h));
         let (s, ok) = if !self.cms {
-            self.gh.get().expect("the overflow table").estimate(id, window.min(self.horizon), now)
+            let g = self.gh.get().expect("the overflow table");
+            debug_assert!(at.is_none_or(|at| at == g.slot(id)), "an early slot of another key");
+            match at {
+                Some(at) => g.estimate_slot(at, window.min(self.horizon), now),
+                None => g.estimate(id, window.min(self.horizon), now),
+            }
         } else {
             self.sk.get().expect("the overflow sketch").estimate(id, window.min(self.horizon), now, self.ct)
         };
@@ -201,6 +207,30 @@ impl Core {
         r.saturated = r.saturated || s.saturated;
         r.seen = r.seen || s.seen;
         r.degraded = r.degraded || s.count > 0;
+    }
+
+    /// earlySlot starts the overflow read of a touch that will end in one:
+    /// it finds h's buckets and prefetches them, so that the read, after the
+    /// table's work, finds them cached or on their way. It is a hint, and
+    /// changes no answer: the read makes its own checks and loads, in its own
+    /// order, and takes from here only where to look, which depends on h and
+    /// on sizes fixed when the table is made. None if the table isn't there,
+    /// holds nothing live or isn't the ghost table; in ConstantTime too,
+    /// whose work must not depend on what the table holds.
+    #[inline(always)]
+    fn early_slot(&self, h: u64, fp: u64, tg: u64, now: u64) -> Option<GhSlot> {
+        if self.ct {
+            return None;
+        }
+        let g = self.gh.get()?; // none is made for the count-min overflow
+        if now > g.until.load(SeqCst) {
+            return None;
+        }
+        let at = g.slot(self.stash_id(h, fp, tg));
+        for base in at.0 {
+            g.fetch(base);
+        }
+        Some(at)
     }
 
     /// touch is TouchAt. i0, if not -1, is a slot where a lookup just found
@@ -246,6 +276,8 @@ impl Core {
         }
         let (fp, tg) = (fingerprint(h), tag(h));
         let stripe = (h >> (64 - CLAIM_STRIPE_BITS)) as usize;
+        // CheckAndTouch skips the overflow read of a key Seen already: no fetch
+        let early = if want_count { self.early_slot(h, fp, tg, now) } else { None };
         let mut held: Option<MutexGuard<'_, ()>> = None; // ConstantTime: h's stripe, while held
         // this touch's event is in its key's drip log and maybe not counted yet (W4c, bump; or in the history
         // miss placed: W4e). W13's tally
@@ -272,7 +304,7 @@ impl Core {
                     }
                     drop(held.take());
                     if self.sketch_live(now) {
-                        self.add_sketch(&mut r, h, window, now);
+                        self.add_sketch(&mut r, h, window, now, early);
                     }
                     return r;
                 }
@@ -319,7 +351,7 @@ impl Core {
                         continue;
                     }
                     if self.sketch_live(now) {
-                        self.add_sketch(&mut r, h, window, now);
+                        self.add_sketch(&mut r, h, window, now, early);
                     }
                     return r;
                 }
@@ -341,7 +373,7 @@ impl Core {
                 if ok {
                     if self.sketch_live(now) && want_count {
                         // Seen already: CheckAndTouch skips the overflow read, as below
-                        self.add_sketch(&mut r, h, window, now);
+                        self.add_sketch(&mut r, h, window, now, early);
                     }
                     return r;
                 }
@@ -404,7 +436,7 @@ impl Core {
             // never clear: a hit already Seen skips the overflow read.
             // ConstantTime reads the overflow table whatever it holds.
             if self.sketch_live(now) && (want_count || !r.seen || self.ct) {
-                self.add_sketch(&mut r, h, window, now);
+                self.add_sketch(&mut r, h, window, now, early);
             }
             return r;
         }

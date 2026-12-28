@@ -81,6 +81,10 @@ impl<A: 'static> Hook<A> {
 // before a register replaces the pointer; CLEARING after clearSat finds no hot
 // bucket in slot i, before it clears the bit.
 pub(crate) static COPIED: Hook = Hook::new();
+/// EARLY_FETCH runs as touch fetches a bucket of the key's overflow early,
+/// with the address fetched. The tests' only: other builds don't have it.
+#[cfg(test)]
+pub(crate) static EARLY_FETCH: Hook<usize> = Hook::new();
 pub(crate) static VICTIM: Hook = Hook::new();
 pub(crate) static TAKEN: Hook = Hook::new();
 /// EARLY_RELEASED runs in evict once it has released the caller's own stripe,

@@ -36,6 +36,7 @@ mod drip_regrow_test;
 #[cfg(feature = "tfdrip")]
 mod drip_test;
 mod dripcount_test;
+mod earlyfetch_test;
 mod filter_test;
 mod ghost_scan_test;
 mod ghost_test;

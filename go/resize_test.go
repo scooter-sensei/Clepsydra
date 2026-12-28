@@ -206,3 +206,42 @@ func BenchmarkResizeAbsent(b *testing.B) {
 		}
 	})
 }
+
+// A Resizable stops the CoarseClock goroutine of a filter it drops, which
+// would keep the filter's table, and Close stops the rest.
+func TestResizableStopsClocks(t *testing.T) {
+	if forceCT || forceBG {
+		t.Skip("Resizable refuses ConstantTime and Background filters")
+	}
+	stopped := func(f *Filter) bool {
+		select {
+		case <-f.stop:
+			return true
+		default:
+			return false
+		}
+	}
+	z, err := NewResizable(Config{Capacity: 1000, Horizon: time.Minute, Hot: -1, CoarseClock: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := z.cur
+	if err := z.Resize(2000, 1); err != nil {
+		t.Fatal(err)
+	}
+	if stopped(first) {
+		t.Error("the old filter's clock stopped during the transition")
+	}
+	z.CountAt(1, 1, 2+first.horizon)
+	if z.old != nil || !stopped(first) {
+		t.Errorf("after the transition: old filter held %v, its clock stopped %v", z.old != nil, stopped(first))
+	}
+	second := z.cur
+	if err := z.Resize(1000, 3+first.horizon); err != nil {
+		t.Fatal(err)
+	}
+	z.Close()
+	if !stopped(second) || !stopped(z.cur) {
+		t.Error("Close left a clock running")
+	}
+}

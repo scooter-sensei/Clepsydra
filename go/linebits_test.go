@@ -324,3 +324,22 @@ func TestLineBitsOnFirstEviction(t *testing.T) {
 		t.Fatal("no line bits after the first eviction")
 	}
 }
+
+// TestQuarterNear: of the quarters with a 32-bit stamp, the one nearest to a
+// tick's, on both sides of each multiple of 2^32.
+func TestQuarterNear(t *testing.T) {
+	f := &Filter{}
+	f.horizon = 4 // quarters of 2 ticks
+	for _, qt := range []uint64{0, 1, 1<<31 - 1, 1 << 31, 1<<32 - 1, 1 << 32, 1<<32 + 1, 3<<32 - 1, 3 << 32, 3<<32 + 5} {
+		for _, d := range []int64{0, 1, 2, 1000, 1<<31 - 1} {
+			for _, q := range []int64{int64(qt) + d, int64(qt) - d} {
+				if q < 0 {
+					continue
+				}
+				if got := f.quarterNear(uint64(q)&(1<<32-1), qt*2); got != uint64(q) {
+					t.Errorf("at quarter %d, stamp of quarter %d read as %d", qt, q, got)
+				}
+			}
+		}
+	}
+}

@@ -93,6 +93,7 @@ func (f *Filter) roomGet(p *stashTable, id, now uint64, mv *moveCount) (w0, w1 u
 			}
 			if age(now, e.w0&tsMask) > f.horizon {
 				if take { // a fresh insert follows: the placer mustn't install this one too
+					f.hotDrop(id, e.w1)
 					f.stashWrite(p, e, stashEntry{})
 				}
 				break
@@ -160,7 +161,7 @@ func (f *Filter) placeRoomKey(p *stashTable, e stashEntry) {
 		m.begun.Add(1)
 		ok := f.install(i, w0, w1, c0&^deferMark|mine0&dispBit, c1)
 		mu.Lock()
-		if ok {
+		if ok || f.hotGone(id, c1) { // or its hot entry was reclaimed meanwhile (hotForget can't read a busy word1)
 			f.stashWrite(p, c, stashEntry{})
 		} else {
 			atomic.StoreUint64(&c.w1, c1)
@@ -309,7 +310,10 @@ func (f *Filter) stashPut(id, w0, w1, now uint64) { f.stashPutAs(id, w0, w1, now
 // marks a key that waits for a slot (ConstantTime) rather than one evicted.
 const deferMark = dispBit
 
-// stashPutAs is stashPut; wait marks the entry as waiting for a slot.
+// stashPutAs is stashPut; wait marks the entry as waiting for a slot. A hot
+// history whose entry was reclaimed since the caller read it isn't kept: a
+// way points only to its own key's entry (hot.go). A history dropped here for
+// a newer one of its key, or past the horizon, gives its entry up (hotDrop).
 func (f *Filter) stashPutAs(id, w0, w1, now uint64, wait bool) {
 	if f.stashN == 0 { // no stash lock: counted on the key's move count, which its evictor wrote
 		f.spill(id, w0, w1, now, &f.moveOf(id&(1<<tagBits-1)).spillCounts)
@@ -325,6 +329,10 @@ func (f *Filter) stashPutAs(id, w0, w1, now uint64, wait bool) {
 	}
 	set, mu := f.stashSet(id)
 	mu.Lock()
+	if f.hotGone(id, w1) { // reclaimed since the caller read it: nothing of it is left to keep
+		mu.Unlock()
+		return
+	}
 	way, least, full := -1, uint64(1<<64-1), true // full: every way holds another live history
 	for i := range set {
 		e := &set[i]
@@ -333,6 +341,9 @@ func (f *Filter) stashPutAs(id, w0, w1, now uint64, wait bool) {
 			// evicted, restored and evicted again meanwhile) must not
 			// overwrite the newer one.
 			if e.w0&tsMask > w0&tsMask || e.w0&tsMask == w0&tsMask && f.mass(e.id, e.w1, e.w0&tsMask, now) >= f.mass(id, w1, w0&tsMask, now) {
+				if w1 != e.w1 {
+					f.hotDrop(id, w1)
+				}
 				mu.Unlock()
 				return
 			}
@@ -364,6 +375,8 @@ func (f *Filter) stashPutAs(id, w0, w1, now uint64, wait bool) {
 	}
 	if out.id != 0 {
 		f.spill(out.id, out.w0&^deferMark, out.w1, now, &mu.spillCounts)
+	} else if e := &set[way]; e.w1 != w1 {
+		f.hotDrop(e.id, e.w1)
 	}
 	f.stashWrite(f.stash.Load(), &set[way], stashEntry{id, w0, w1})
 	if !wait { // a waiting key moves no gate: see stashWait
@@ -395,7 +408,8 @@ func (f *Filter) raiseStashUntil(until uint64) {
 // busy, placeRoomKey) is never taken, expired or not: the placer, which
 // released the set's lock to install it, removes it or puts its word1 back
 // afterwards, and would remove or overwrite the newcomer instead (claims
-// A24).
+// A24). A hot history whose entry was reclaimed meanwhile isn't kept: the
+// caller's add to the entry then fails, and it looks again.
 func (f *Filter) stashWait(id, w0, w1, now uint64) bool {
 	p := f.waitTable()
 	if p == nil {
@@ -407,8 +421,14 @@ func (f *Filter) stashWait(id, w0, w1, now uint64) bool {
 	set, mu := p.set(id)
 	mu.Lock()
 	defer mu.Unlock()
+	if f.hotGone(id, w1) {
+		return true
+	}
 	for i := range set {
 		if e := &set[i]; e.w1>>tagShift != tagBusy && (e.id == 0 || e.id == id || age(now, e.w0&tsMask) > f.horizon) {
+			if e.w1 != w1 {
+				f.hotDrop(e.id, e.w1)
+			}
 			f.stashWrite(p, e, stashEntry{id, w0&^dispBit | deferMark, w1})
 			return true
 		}
@@ -458,11 +478,15 @@ func (p *stashTable) store(e *stashEntry, ne stashEntry) {
 // before its way is overwritten, and outside ConstantTime an entry of id
 // arrives only under id's claim stripe, which every recall holds (StashScan.tla,
 // whose "foreign" put without the stripe breaks it; TestStashArrivalsHoldStripe).
-// A true answer is checked again under the lock.
-func (f *Filter) stashLive(set []stashEntry, id, now uint64) bool {
+// A true answer is checked again under the lock. With take, an expired hot
+// history of id answers true as well: the lock's pass gives up its entry
+// (tableGet, hotDrop), which answering here would leave held, for a lagging
+// touch to add to where nothing points.
+func (f *Filter) stashLive(set []stashEntry, id, now uint64, take bool) bool {
 	for i := range set {
 		e := &set[i]
-		if atomic.LoadUint64(&e.id) == id && age(now, atomic.LoadUint64(&e.w0)&tsMask) <= f.horizon {
+		if atomic.LoadUint64(&e.id) == id &&
+			(age(now, atomic.LoadUint64(&e.w0)&tsMask) <= f.horizon || take && isHot(atomic.LoadUint64(&e.w1))) {
 			return true
 		}
 	}
@@ -480,7 +504,9 @@ func (f *Filter) stashGet(id, now uint64, take bool) (w0, w1 uint64, ok bool) {
 	return f.tableGet(f.stash.Load(), id, now, take)
 }
 
-// tableGet is stashGet in table p (nil: not allocated, so empty).
+// tableGet is stashGet in table p (nil: not allocated, so empty). A hot
+// history that take finds expired goes: the key comes back afresh, and a
+// touch still adding to the old entry must look again (hotDrop).
 func (f *Filter) tableGet(p *stashTable, id, now uint64, take bool) (w0, w1 uint64, ok bool) {
 	if p == nil {
 		return 0, 0, false
@@ -489,7 +515,7 @@ func (f *Filter) tableGet(p *stashTable, id, now uint64, take bool) (w0, w1 uint
 	// Outside ConstantTime a set with no live entry of id (nearly every first
 	// touch's under a flood) answers without its lock (stashLive); ConstantTime
 	// reads under it, its loads the same whatever the key.
-	if !f.ct && !f.stashLive(set, id, now) {
+	if !f.ct && !f.stashLive(set, id, now, take) {
 		return 0, 0, false
 	}
 	mu.Lock()
@@ -500,6 +526,10 @@ func (f *Filter) tableGet(p *stashTable, id, now uint64, take bool) (w0, w1 uint
 			continue
 		}
 		if age(now, e.w0&tsMask) > f.horizon {
+			if take && isHot(e.w1) {
+				f.hotDrop(id, e.w1)
+				f.stashWrite(p, e, stashEntry{})
+			}
 			return 0, 0, false
 		}
 		w0, w1 = e.w0, e.w1

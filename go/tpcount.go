@@ -32,7 +32,8 @@ const (
 
 var tpNames = [tpN]string{"putOverLost", "noVictim", "victimStripeBusy", "moveBegan", "putNewLost", "stripeBusy",
 	"recallRetry", "missRetry", "slotChanged", "bumpFailed", "victimBusyOwn", "victimBusyEvict", "victimSame",
-	"evictTwo", "evictions", "t1Alt", "t1Spin", "oneStep", "lineSkip", "lineStale", "lineUndone"}
+	"evictTwo", "evictions", "t1Alt", "t1Spin",
+	"oneStep", "lineSkip", "lineStale", "lineUndone"}
 
 // Holder kinds of a claim stripe (tpHold).
 const (

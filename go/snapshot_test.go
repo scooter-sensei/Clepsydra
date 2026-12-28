@@ -456,3 +456,49 @@ func TestSnapshotSize(t *testing.T) {
 	}
 	check("Capacity 200000, Stash 64, SpillMin 1", f, true)
 }
+
+// A refresh of CoarseClock's cached tick between a restore's two writes has
+// read the clock already moved on: the restore must not move the tick again.
+// Before, it did, and the clock read the shift twice, here an hour ahead,
+// until the next refresh.
+func TestCoarseClockRestoreRefresh(t *testing.T) {
+	skipSnapModes(t)
+	const shift = uint64(time.Hour / time.Microsecond)
+	cfg := Config{Capacity: 1, Horizon: time.Minute}
+	old, _ := New(cfg)
+	old.clockAdd.Store(shift)
+	var b bytes.Buffer
+	if _, err := old.WriteTo(&b); err != nil {
+		t.Fatal(err)
+	}
+	cfg.CoarseClock = time.Hour // no refresh but the test's
+	f, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	testHookClockMoved = func(f *Filter) { f.coarse.Store(f.coarse.Load() + shift) }
+	defer func() { testHookClockMoved = nil }()
+	if _, err := f.ReadFrom(&b); err != nil {
+		t.Fatal(err)
+	}
+	if now := f.Now(); now < shift || now > shift+shift/2 {
+		t.Errorf("the restored clock reads %d, want about %d", now, shift)
+	}
+}
+
+// The refresher reads the clock, then stores: a restore that moved the cached
+// tick on in between must not be undone by the older reading.
+func TestCoarseClockRefreshNeverGoesBack(t *testing.T) {
+	f, err := New(Config{Capacity: 1, Horizon: time.Minute, CoarseClock: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	ahead := f.Now() + 1<<30
+	f.coarse.Store(ahead)              // as a restore leaves it, ahead of the refresher's reading
+	time.Sleep(100 * time.Millisecond) // many refreshes
+	if now := f.Now(); now < ahead {
+		t.Errorf("a refresh moved the clock back, from %d to %d", ahead, now)
+	}
+}

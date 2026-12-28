@@ -297,8 +297,8 @@ func hfRun(t *testing.T, leg hfLeg, w0In uint64) {
 		promoteL()
 		s0, s1, src := f.read(k, hfTK, -1)
 		before = fmt.Sprintf("src %d, last touch %d, hot %v, entry gone %v", src, s0&tsMask, isHot(s1), f.hotGone(id, s1))
-		if f.Promoted() != 2 || src != srcStash || !isHot(s1) || !f.hotGone(id, s1) {
-			t.Fatalf("path not taken: K is not in the stash at tK with its entry gone (promoted %d; %s)", f.Promoted(), before)
+		if f.Promoted() != 2 || src != 0 { // the reclaim cleared K's way with its entry (hotForget, claims A53)
+			t.Fatalf("path not taken: K's history is still held at tK, its entry reclaimed (promoted %d; %s)", f.Promoted(), before)
 		}
 	case "victim":
 		testHookVictim = func() { take("victim") }
@@ -383,9 +383,9 @@ func hfRun(t *testing.T, leg hfLeg, w0In uint64) {
 	case leg.placer && leg.fill == "lines" && !wasPlaced:
 		t.Fatalf("path not taken: the placer did not place K")
 	case waits:
-		// the look again recalls the waiting history (from the room: testHookTaken)
-		if leg.mode == "bg" && taken.Load() == 0 {
-			t.Fatalf("path not taken: K's look again did not take K out of the wait room")
+		// the reclaim cleared the waiting way, so the look again finds no history (from the room: testHookTaken)
+		if leg.mode == "bg" && taken.Load() != 0 {
+			t.Fatalf("path not taken: K's look again took K's history out of the wait room, its entry reclaimed")
 		}
 	case leg.reclaim != "" && leg.reclaim != "before" && !retried:
 		t.Fatalf("path not taken: K's touch did not look again through bump's hot add on its slot")

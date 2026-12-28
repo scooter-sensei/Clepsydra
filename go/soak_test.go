@@ -289,17 +289,30 @@ func (f *Filter) whereIs(h, now uint64) string {
 // that covers h's fingerprint, so h may have histories there that its
 // answer can't attribute to it.
 func (f *Filter) floorLive(h, window, now uint64) bool {
+	return f.floorLiveAt(h, window, now, func() {})
+}
+
+// floorLiveAt is floorLive with loaded run after each load of the epoch
+// (TestFloorLiveAcrossEpoch). A floor is decoded against the epoch it was
+// read under, as in estimate: against an epoch that has since moved, one just
+// written reads four slices old, dead, and the excuse was withheld.
+func (f *Filter) floorLiveAt(h, window, now uint64, loaded func()) bool {
 	g := f.gh.Load()
 	if g == nil {
 		return false
 	}
-	ep := g.epoch.Load()
 	bases, nb, fp := g.slot(f.stashID(h, fingerprint(h), tag(h)))
-	for _, base := range bases[:nb] {
-		e := atomic.LoadUint64(&g.words[base]) >> g.floorShift(fp) & ghSubMask
-		if ep != 0 && e != 0 && g.live(g.real(e, ep), min(window, g.horizon), now) {
-			return true
+	for {
+		ep := g.epoch.Load()
+		loaded()
+		for _, base := range bases[:nb] {
+			e := atomic.LoadUint64(&g.words[base]) >> g.floorShift(fp) & ghSubMask
+			if ep != 0 && e != 0 && g.live(g.real(e, ep), min(window, g.horizon), now) {
+				return true
+			}
+		}
+		if g.epoch.Load() == ep {
+			return false
 		}
 	}
-	return false
 }

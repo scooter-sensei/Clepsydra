@@ -146,12 +146,16 @@ func (g *ghost) slot(id uint64) (base [2]int, nb int, fp uint64) {
 // the buckets again. If none can, only the floors are decoded, as the loop
 // decodes them, so the answer is the loop's for the same words: with no
 // floor, none; else the floors' Upper, re-checked against the epoch first
-// and counted only if hasFloor, loaded after them, is set.
+// and counted only if hasFloor, loaded after them, is set (as the loop's
+// hasFloor: raiseFloor sets it before it writes a floor).
 func (g *ghost) scanEstimate(bases [2]int, nb int, fp, window, now uint64) (r Result, ok bool) {
 	for {
 		ep := g.epoch.Load()
 		if ep == 0 || now > g.until.Load() {
 			return Result{}, false
+		}
+		if testHookGhostScanning != nil {
+			testHookGhostScanning()
 		}
 		hit, wa, wb := cpu.GhScan(&g.words[bases[0]], &g.words[bases[1]], fp*ghLanes)
 		if hit {
@@ -257,6 +261,7 @@ func (g *ghost) add(id, n, last uint64, sat bool, now uint64) {
 		}
 	}
 	bases, nb, fp := g.slot(id)
+	counted := false // an earlier pass counted, in floored, the history this add pushes out
 outer:
 	for {
 		// Entries' 2-bit slices are decoded against ep, so a write is
@@ -350,7 +355,7 @@ outer:
 			if nb > 1 && g.floorOf(bases[1], fp, ep, now) > g.floorOf(bases[0], fp, ep, now) {
 				fb = 1
 			}
-			g.raiseFloor(bases[fb], fp, n, sl, now)
+			g.raiseFloor(bases[fb], fp, n, sl, now, counted)
 			return
 		}
 		w, sh := g.at(bases[vb], victim)
@@ -359,7 +364,8 @@ outer:
 		if ghCnt(e) != vc || ghFP(e) == fp {
 			continue
 		}
-		g.raiseFloor(bases[vb], ghFP(e), vc, v.real[e&3], now)
+		g.raiseFloor(bases[vb], ghFP(e), vc, v.real[e&3], now, counted)
+		counted = true
 		if g.epoch.Load() == ep && atomic.CompareAndSwapUint64(w, old, old&^(ghEntryMask<<sh)|ghEntry(fp, n, sl)<<sh) {
 			return
 		}
@@ -367,12 +373,18 @@ outer:
 }
 
 // raiseFloor lifts the bucket's floor covering fingerprint fp to at least
-// n events, live until slice sl's events expire.
-func (g *ghost) raiseFloor(base int, fp, n, sl, now uint64) {
+// n events, live until slice sl's events expire. It counts in floored the
+// history that leaves to it, unless an earlier pass of the same add did
+// (counted): an add pushes out one history, but a pass that raises a floor is
+// repeated if the entry's word changed under it, as word 0, which holds the
+// floors too, does whenever the raise writes (TestGhostFlooredOnce).
+func (g *ghost) raiseFloor(base int, fp, n, sl, now uint64, counted bool) {
 	if !g.hasFloor.Load() {
 		g.hasFloor.Store(true)
 	}
-	g.floored.Add(1)
+	if !counted { // before the floor is written: see estimate
+		g.floored.Add(1)
+	}
 	w, sh := &g.words[base], g.floorShift(fp)
 	for {
 		ep := g.epoch.Load() // as in add: a floor written after the epoch moved must not read as dead
@@ -437,6 +449,10 @@ func (g *ghost) advance(ns uint64) {
 // decodes against an epoch that may no longer be current
 // (TestGhostAddAcrossEpoch, TestGhostFloorAcrossEpoch, TestGhostEpochRace).
 var testHookGhostRead, testHookGhostReading, testHookGhostAdding, testHookGhostFloor func()
+
+// testHookGhostScanning, if set, runs after scanEstimate loads the epoch,
+// before the scan (TestGhostScanAcrossEpoch).
+var testHookGhostScanning func()
 
 // estimate is id's dropped events within window: matching entries count in
 // Count and Upper, the floors in Upper only. It loads both candidate lines

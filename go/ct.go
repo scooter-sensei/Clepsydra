@@ -167,6 +167,7 @@ func (f *Filter) placeSet(p *stashTable, i, now uint64) {
 	for k := range set {
 		if e := &set[k]; e.id != 0 && e.w0&deferMark != 0 {
 			if age(now, e.w0&tsMask) > f.horizon {
+				f.hotDrop(e.id, e.w1)
 				f.stashWrite(p, e, stashEntry{}) // expired while it waited
 				continue
 			}

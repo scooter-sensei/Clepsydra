@@ -27,10 +27,13 @@ func TestCTTrackedPadFromOwnWork(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.padQ[c.op].q.Store(int64(est) * 1000)
-		t0 := time.Now()
-		s := t0.Add(lead) // the own work began lead after the call
-		f.ctEnd(c.op, h, t0, s, est)
-		got := time.Since(t0)
+		got := time.Duration(1<<63 - 1)
+		for range 3 { // the fastest of 3 tries: a stall (a GC pause, a preemption) only lengthens one
+			t0 := time.Now()
+			s := t0.Add(lead) // the own work began lead after the call
+			f.ctEnd(c.op, h, t0, s, est)
+			got = min(got, time.Since(t0))
+		}
 		if c.fromS && got < lead+est {
 			t.Errorf("%s: ended %v after the call's start, before its own work's start and the pad (%v)", c.name, got, lead+est)
 		}
@@ -54,6 +57,21 @@ func TestCTBeginOwnStart(t *testing.T) {
 	for _, op := range []int{opCount, opTouch} {
 		if t0, s, _ := f.ctBegin(op, 1); !s.Equal(t0) {
 			t.Errorf("op %d: own work starts %v after the call with nothing to place", op, s.Sub(t0))
+		}
+	}
+}
+
+// With a key waiting, the call's own work starts after the placing, not at the
+// call: the pad is spun out from there.
+func TestCTBeginOwnStartAfterPlacing(t *testing.T) {
+	f, err := New(Config{Capacity: 1024, Horizon: time.Minute, Resolution: time.Millisecond, ConstantTime: AutoPad})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []int{opCount, opTouch} {
+		f.deferred.Store(1) // as if one waited; there is none to find
+		if t0, s, _ := f.ctBegin(op, 1); !s.After(t0) {
+			t.Errorf("op %d: own work starts at the call, before the placing", op)
 		}
 	}
 }

@@ -155,11 +155,11 @@ func TestGhostFloorAcrossEpoch(t *testing.T) {
 	testHookGhostFloor = func() {
 		testHookGhostFloor = nil
 		fired = true
-		g.advance(11)                      // slice 11: the epoch moves on
-		g.raiseFloor(0, 2, 20, 11, 55_000) // a history of 20 events leaves to the floor
+		g.advance(11)                             // slice 11: the epoch moves on
+		g.raiseFloor(0, 2, 20, 11, 55_000, false) // a history of 20 events leaves to the floor
 	}
 	t.Cleanup(func() { testHookGhostFloor = nil })
-	g.raiseFloor(0, 3, 4, 10, 54_999) // a history of 4 events, slice 10, the epoch loaded before the move
+	g.raiseFloor(0, 3, 4, 10, 54_999, false) // a history of 4 events, slice 10, the epoch loaded before the move
 	testHookGhostFloor = nil
 	if !fired {
 		t.Fatal("the hook didn't run: the raise's window is gone")
@@ -302,5 +302,27 @@ func TestGhostReadAcrossFloor(t *testing.T) {
 func TestGhostScanLayout(t *testing.T) {
 	if ghPerWord != 3 || 3*ghEntryBits > 64 {
 		t.Fatalf("ghPerWord %d, ghEntryBits %d: estimate's scan decodes three entries per word", ghPerWord, ghEntryBits)
+	}
+}
+
+// The fuzzers excuse a key a floor covers. The floor is read against the
+// epoch: one written in a new slice just after the epoch was loaded must still
+// be seen.
+func TestFloorLiveAcrossEpoch(t *testing.T) {
+	f := newTest(t, 1000, time.Minute)
+	g, h := f.ghostTable(), mix64(1)
+	const ns = 10
+	g.advance(ns)
+	now := (ns + 1) * g.sliceLen
+	bases, _, fp := g.slot(f.stashID(h, fingerprint(h), tag(h)))
+	moved := false
+	if !f.floorLiveAt(h, f.horizon, now, func() {
+		if !moved {
+			moved = true
+			g.advance(ns + 1)
+			g.raiseFloor(bases[0], fp, 3, ns+1, now, false)
+		}
+	}) {
+		t.Error("a floor written as the epoch moved reads dead")
 	}
 }

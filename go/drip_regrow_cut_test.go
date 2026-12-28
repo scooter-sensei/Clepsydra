@@ -221,11 +221,11 @@ func TestDripRegrowHoldLoop(t *testing.T) {
 // TestDripRegrowRead: the reader's snapshot, read by its sight.
 // TestDripRegrowRace's valid variant, with D's touch in a goroutine of its
 // own, parked inside its testHookBumping after A's touch: A has realigned K
-// into unit 35 (the log rgLogA, D's zero at bit 4) and D's retried count is
+// into unit 35 (the log rgRaceA, nothing of D's) and D's retried count is
 // still to come. One goroutine cannot place a reader's first load there, and
 // a reader driven before A would load word0 in the earlier unit and meet the
 // realign check, not the snapshot. The test goroutine then reads K through
-// f.read (CountAt's path); in the reader's first testHookSlotWords call,
+// f.read (CountAt's path); in the reader's first testHookSlotRead call,
 // between its loads of word0 and word1, it loads word0 (what the reader
 // loaded: D is parked), lets D go on and waits until D's touch has returned.
 // D's count lands at A's unit with the log cut, by CAS2 or by the hold, and D
@@ -237,8 +237,7 @@ func TestDripRegrowHoldLoop(t *testing.T) {
 // as TestDripRegrowRace's in-hook check has it); handshake (the reader's
 // first hook call let D go and D's touch returned inside it); retried (D's
 // count retried at A's tick). Outcomes:
-//   - straddle: at the hook word0 holds a valid log with a zero at bit g =
-//     q(A) - q(D) = 4 and g ones below it (D's event), and at rest the bare
+//   - straddle: at the hook word0 holds A's valid log, and at rest the bare
 //     marker (the field 1, valid clear), both at A's tick;
 //   - pairing: the two words read returned equal the slot's at rest.
 //
@@ -298,7 +297,7 @@ func dripRegrowRead(t *testing.T) {
 	t.Cleanup(func() {
 		letGo()
 		rgWait(dDone)
-		testHookBumping, testHookSlotWords = nil, nil
+		testHookBumping, testHookSlotRead = nil, nil
 	})
 	go func() {
 		defer close(dDone)
@@ -308,15 +307,15 @@ func dripRegrowRead(t *testing.T) {
 		w15Case(t, "parked", false, "D's touch did not reach its count's hook within 5 s (hook calls %d)", bumping.Load())
 		t.FailNow()
 	}
-	w15Case(t, "parked", aCalls == 1 && aW0&tsMask == rgA && dripOf(aW0) == rgLogA && aW1>>tagShift == tag(k) && !isHot(aW1),
+	w15Case(t, "parked", aCalls == 1 && aW0&tsMask == rgA && dripOf(aW0) == rgRaceA && aW1>>tagShift == tag(k) && !isHot(aW1),
 		"after A's touch, D in its count: hook calls %d want 1, last touch %d want %d, log %#x want %#x, word1 %#x (K's tag %t, hot %t)",
-		aCalls, aW0&tsMask, rgA, dripOf(aW0), rgLogA, aW1, aW1>>tagShift == tag(k), isHot(aW1))
+		aCalls, aW0&tsMask, rgA, dripOf(aW0), rgRaceA, aW1, aW1>>tagShift == tag(k), isHot(aW1))
 
 	// The reader: the hook acts on its first call only.
 	var calls atomic.Int32
 	var hw0 atomic.Uint64
 	var dReturned atomic.Bool
-	testHookSlotWords = func(j int) {
+	testHookSlotRead = func(j int) {
 		if j != i || calls.Add(1) != 1 {
 			return
 		}
@@ -325,7 +324,7 @@ func dripRegrowRead(t *testing.T) {
 		dReturned.Store(rgWait(dDone))
 	}
 	rw0, rw1, src := f.read(k, rgA, -1)
-	testHookSlotWords = nil
+	testHookSlotRead = nil
 	hc := calls.Load()
 	letGo() // if the hook never let D go
 	if !rgWait(dDone) {
@@ -342,22 +341,19 @@ func dripRegrowRead(t *testing.T) {
 
 	fs := slotsOf(f, k)
 	w0, w1 := rgWords(f, i)
-	g := rgQuantum(rgA) - rgQuantum(rgD) // 561 - 557 = 4: D's code in A's log
 	h0 := hw0.Load()
-	d := dripOf(h0)
-	low := uint64(1)<<g - 1
-	atHook := d&dripV != 0 && g >= 1 && g <= 10 && d>>g&1 == 0 && d&low == low && h0&tsMask == rgA
+	atHook := dripOf(h0) == rgRaceA && h0&tsMask == rgA
 	atRest := dripOf(w0) == 1 && w0&tsMask == rgA
 	w15Case(t, "straddle", atHook && atRest,
-		"at the hook log %#x (valid %t, bit %d is %d, the %d bits below it %#x want %#x), last touch %d; at rest log %#x want 1 (the bare marker), last touch %d; want A's tick %d; hookcalls %d (reported, not judged)",
-		d, d&dripV != 0, g, d>>g&1, g, d&low, low, h0&tsMask, dripOf(w0), w0&tsMask, rgA, hc)
+		"at the hook log %#x want %#x (A's), last touch %d; at rest log %#x want 1 (the bare marker), last touch %d; want A's tick %d; hookcalls %d (reported, not judged)",
+		dripOf(h0), rgRaceA, h0&tsMask, dripOf(w0), w0&tsMask, rgA, hc)
 	w15Case(t, "pairing", src == srcTable && len(fs) == 1 && fs[0] == i && rw0 == w0 && rw1 == w1,
 		"read from %d want the table (%d): %#x %#x (log %#x); K in %v, at rest %#x %#x (log %#x); hookcalls %d (reported, not judged)",
 		src, srcTable, rw0, rw1, dripOf(rw0), fs, w0, w1, dripOf(w0), hc)
 }
 
 // TestDripRegrowReadBound: the snapshot's bound of 4 attempts. K, touched
-// once, holds a valid log with the field 0x7ff. testHookSlotWords, on each of
+// once, holds a valid log with the field 0x7ff. testHookSlotRead, on each of
 // its first four calls, records word0 (what the attempt loaded first: there
 // is no other writer) and then pushes a gap-0 event into it by hand (next0 at
 // the last touch, by a CAS), so that every attempt's re-read differs within
@@ -396,7 +392,7 @@ func TestDripRegrowReadBound(t *testing.T) {
 	logs := [5]uint64{dripV | 0x7ff, dripV | 0x7fe, dripV | 0x7fc, dripV | 0x7f8, dripV | 0x7f0}
 	var seen [4]uint64 // the first four calls' word0
 	calls, lost := 0, 0
-	testHookSlotWords = func(j int) {
+	testHookSlotRead = func(j int) {
 		if j != i {
 			return
 		}
@@ -409,9 +405,9 @@ func TestDripRegrowReadBound(t *testing.T) {
 			lost++
 		}
 	}
-	t.Cleanup(func() { testHookSlotWords = nil })
+	t.Cleanup(func() { testHookSlotRead = nil })
 	rw0, rw1, src := f.read(k, rgL0, -1)
-	testHookSlotWords = nil
+	testHookSlotRead = nil
 
 	e0, e1 := rgWords(f, i)
 	n := min(calls, len(seen))
@@ -487,4 +483,29 @@ func rgPanic(fn func()) (p string) {
 	}()
 	fn()
 	return ""
+}
+
+// TestSlotWordsSnapHandOver: word0 changes within its unit on the first three
+// attempts, and on the last another key of the same tag takes the slot, in
+// the same unit, between the loads of word0 and word1. The attempts are
+// spent, but the pair (the old key's word0, the new key's register) must be
+// refused.
+func TestSlotWordsSnapHandOver(t *testing.T) {
+	f := newTest(t, 1000, time.Minute)
+	const fpd, tg = 0x1234 << 1, 0x5a5
+	last := 100*f.unit + 1
+	f.words[0], f.words[1] = fpd<<47|last, tg<<tagShift|1
+	n := 0
+	testHookSlotRead = func(int) {
+		if n++; n < 4 {
+			atomic.AddUint64(&f.words[0], 1)
+			return
+		}
+		atomic.StoreUint64(&f.words[0], 0x4321<<48|last)
+		atomic.StoreUint64(&f.words[1], tg<<tagShift|9)
+	}
+	defer func() { testHookSlotRead = nil }()
+	if w0, w1, ok := f.slotWords(0, fpd, tg); ok || n != 4 {
+		t.Errorf("after %d attempts slotWords returns %x, %x as the key's", n, w0, w1)
+	}
 }

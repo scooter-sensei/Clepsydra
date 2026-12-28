@@ -434,3 +434,50 @@ func skipBuzzCT(t *testing.T) {
 		t.Skip("ConstantTime filters keep TouchIfUnder as without buzz entries")
 	}
 }
+
+// TestBuzzLogLag: an admission a horizon after two logged events drops both
+// from the log; a caller whose clock is behind still has them in its window.
+// The log says from which tick on it is complete, so that caller must be
+// refused, not admitted a second time in their place.
+func TestBuzzLogLag(t *testing.T) {
+	skipBuzzCT(t)
+	defer func(b bool) { buzzOff = b }(buzzOff)
+	over := [2]int{}
+	for a := range over {
+		buzzOff = a == 0
+		for seed := range uint64(1000) {
+			r := rand.New(rand.NewPCG(seed, 1))
+			f := newTest(t, 1000, time.Minute)
+			H := f.horizon
+			h, limit := mix64(seed+1), 1+r.Uint64N(8)
+			T := 10*H + r.Uint64N(H)
+			var ev []uint64
+			for range 300 {
+				if r.IntN(3) == 0 {
+					T += r.Uint64N(H / 4)
+				} else {
+					T += r.Uint64N(H / 30_000)
+				}
+				now := T - r.Uint64N(H/64)
+				if _, ok := f.TouchIfUnderAt(h, H, limit, now); !ok {
+					continue
+				}
+				n := uint64(1)
+				for _, e := range ev {
+					if e <= now && e+H > now {
+						n++
+					}
+				}
+				if n > limit {
+					over[a]++
+				}
+				ev = append(ev, now)
+			}
+		}
+	}
+	// Without the log a few go over: the filter forgets an event a horizon
+	// older than the newest clock it saw. The log must not add to them.
+	if over[1] > 2*over[0]+5 {
+		t.Errorf("%d admissions past the limit with the log, %d without", over[1], over[0])
+	}
+}

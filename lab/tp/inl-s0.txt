@@ -1,0 +1,5 @@
+# M9: hot-path call sites the default (no-profile) regrow build must inline: <caller> <callee>
+Filter.touch (*Filter).slotWords
+Filter.claimAt (*Filter).slotID
+Filter.evict (*Filter).slotID
+Filter.miss (*Filter).hotGone

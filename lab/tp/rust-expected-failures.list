@@ -1,0 +1,54 @@
+# R1: the Rust port's expected failures, by build and mode (lab/tp/rust-gates.sh sanity). Each line:
+# <build> <mode>: --- FAIL: <test>  # <cause>. Modes: unit-plain (TF_SHORT=1), unit-ct (TF_CT=1), unit-bg (TF_BG=1),
+# unit-nocas2 (TF_NOCAS2=1), conformance-list (TestConformance alone). Written before the first drip run, from Go's
+# stored lists (lab/tp/expected-<build>/known-failures.list, e6646c1, which differ by mode) and the port's own tests
+# judged by Go's two causes. The default build fails none.
+#
+# Go's causes: the drip log moves a count a test hard-codes (TestConformance's vectors, TestCountsLastTouchWhole's
+# window of 200 ms, TestMerge's merged error at 1 s against 1.5x the single filter's: a summed history's log says
+# nothing, the single filter's log counts); the 34-bit MaxTick refuses a Horizon at its Resolution
+# (TestUnitOfMatchesDivision: "Horizon too large for Resolution"). TestMerge skips under ConstantTime and Background.
+drip conformance-list: --- FAIL: TestConformance  # the drip log moves the vectors' counts
+drip unit-plain: --- FAIL: TestConformance  # the drip log moves the vectors' counts
+drip unit-plain: --- FAIL: TestMerge  # merged error at 1 s over 1.5x the single filter's: the summed log says nothing
+drip unit-plain: --- FAIL: TestUnitOfMatchesDivision  # MaxTick 2^34-1 refuses its Horizon at its Resolution
+drip unit-plain: --- FAIL: TestCountsLastTouchWhole  # the drip log counts the 200 ms window 1, the test wants 2
+drip unit-ct: --- FAIL: TestConformance  # as plain
+drip unit-ct: --- FAIL: TestUnitOfMatchesDivision  # as plain
+drip unit-ct: --- FAIL: TestCountsLastTouchWhole  # as plain
+drip unit-bg: --- FAIL: TestConformance  # as plain
+drip unit-bg: --- FAIL: TestUnitOfMatchesDivision  # as plain
+drip unit-bg: --- FAIL: TestCountsLastTouchWhole  # as plain
+drip unit-nocas2: --- FAIL: TestConformance  # as plain
+drip unit-nocas2: --- FAIL: TestMerge  # as plain
+drip unit-nocas2: --- FAIL: TestUnitOfMatchesDivision  # as plain
+drip unit-nocas2: --- FAIL: TestCountsLastTouchWhole  # as plain
+regrow conformance-list: --- FAIL: TestConformance  # as drip
+regrow unit-plain: --- FAIL: TestConformance  # as drip
+regrow unit-plain: --- FAIL: TestMerge  # as drip
+regrow unit-plain: --- FAIL: TestUnitOfMatchesDivision  # as drip
+regrow unit-plain: --- FAIL: TestCountsLastTouchWhole  # as drip
+regrow unit-ct: --- FAIL: TestConformance  # as drip
+regrow unit-ct: --- FAIL: TestUnitOfMatchesDivision  # as drip
+regrow unit-ct: --- FAIL: TestCountsLastTouchWhole  # as drip
+regrow unit-bg: --- FAIL: TestConformance  # as drip
+regrow unit-bg: --- FAIL: TestUnitOfMatchesDivision  # as drip
+regrow unit-bg: --- FAIL: TestCountsLastTouchWhole  # as drip
+regrow unit-nocas2: --- FAIL: TestConformance  # as drip
+regrow unit-nocas2: --- FAIL: TestMerge  # as drip
+regrow unit-nocas2: --- FAIL: TestUnitOfMatchesDivision  # as drip
+regrow unit-nocas2: --- FAIL: TestCountsLastTouchWhole  # as drip
+#
+# The port's own tests that read counts, judged before the run: all expected to pass in drip and regrow builds.
+#   TestHotKeepsBurstsExact: 2000 events at one tick, every window reaching back past them: no bucket cut, so the
+#     log is never read; Horizon a minute at 1 ms is 60,000 ticks, under MaxTick.
+#   TestResizeKeepsCounts: windows of 60,000 reach the whole history (uncut); the count after the transition is 1
+#     either way (the 70,000-tick gap leaves the log valid and empty).
+#   TestExactBoundaryContains: Seen from the last touch's age; one event, which the log counts 1 as the register does.
+#   TestMergeSums: every count's window (a minute) reaches back past every event: the merged logs aren't read; Seen at
+#     1 s from the last touch.
+#   TestPanicReleasesStripe: a fresh key's count 1, and Seen.
+#   TestPanicBalancesMoves: Seen only.
+#   TestSmokeOptional: Resolution 1 us with a minute's Horizon is 6e7 ticks, under 2^34; every window a minute, uncut.
+# A known flaw, not R1's: TestDisplacedBitTracksLine's primary-line check fails on a key whose two lines are one
+# (fixed on main's branch test/disp-self-alt). If it fails here, it is recorded, not listed.

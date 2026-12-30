@@ -69,3 +69,24 @@ TEST(TestCTBeginOwnStart) {
       ERRORF("op %d: own work starts %dns after the call with nothing to place", op, nsOf(s - t0));
   }
 }
+
+// With a key waiting, the call's own work starts after the placing, not at the
+// call: the pad is spun out from there.
+TEST(TestCTBeginOwnStartAfterPlacing) {
+  Config cfg = cfgOf(1024, std::chrono::minutes(1), 1ms);
+  cfg.ConstantTime = AutoPad;
+  Filter f(cfg);
+  Core& core_ = core(f);
+  for (int op : {opCount, opTouch}) {
+    // Placing nothing can end within one tick of a coarse clock, so call until
+    // the clock is seen to move. Without the second clock read s is t0 on
+    // every call.
+    bool moved = false;
+    for (int n = 0; n < 1'000'000 && !moved; n++) {
+      core_.deferred.store(1);  // as if one waited; there is none to find
+      auto [t0, s, pad] = core_.ctBegin(op, 1);
+      moved = s > t0;
+    }
+    if (!moved) ERRORF("op %d: own work starts at the call, before the placing", op);
+  }
+}

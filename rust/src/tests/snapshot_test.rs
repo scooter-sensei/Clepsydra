@@ -637,3 +637,18 @@ fn TestCoarseClockRestoreRefresh() {
         errorf!(t, "the restored clock reads {now}, want about {SHIFT}");
     }
 }
+
+/// The refresher reads the clock, then stores: a restore that moved the cached
+/// tick on in between must not be undone by the older reading.
+#[test]
+fn TestCoarseClockRefreshNeverGoesBack() {
+    let t = T::new("TestCoarseClockRefreshNeverGoesBack");
+    let f = must(Config { capacity: 1, horizon: MINUTE, coarse_clock: ms(1), ..Config::default() });
+    let ahead = f.now() + (1 << 30);
+    f.coarse.store(ahead, SeqCst); // as a restore leaves it, ahead of the refresher's reading
+    std::thread::sleep(ms(100)); // many refreshes
+    let now = f.now();
+    if now < ahead {
+        errorf!(t, "a refresh moved the clock back, from {ahead} to {now}");
+    }
+}

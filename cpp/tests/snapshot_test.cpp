@@ -508,3 +508,17 @@ TEST(TestCoarseClockRestoreRefresh) {
   if (u64 now = f.Now(); now < shift || now > shift + shift / 2)
     ERRORF("the restored clock reads %d, want about %d", now, shift);
 }
+
+// The refresher reads the clock, then stores: a restore that moved the cached
+// tick on in between must not be undone by the older reading.
+TEST(TestCoarseClockRefreshNeverGoesBack) {
+  Config cfg;
+  cfg.Capacity = 1;
+  cfg.Horizon = 1min;
+  cfg.CoarseClock = 1ms;
+  Filter f(cfg);
+  u64 ahead = f.Now() + (u64{1} << 30);
+  core(f).coarse.store(ahead);         // as a restore leaves it, ahead of the refresher's reading
+  std::this_thread::sleep_for(100ms);  // many refreshes
+  if (u64 now = f.Now(); now < ahead) ERRORF("a refresh moved the clock back, from %d to %d", ahead, now);
+}

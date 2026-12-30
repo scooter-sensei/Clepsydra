@@ -729,3 +729,52 @@ TEST(TestRealignCAS2) {
              f.Promoted());
   }
 }
+
+// TestCountMovesWithLastTouch: a touch inside the last touch's unit moves
+// word0 (the last touch) and the count by one swap (claims A50). One thread
+// touches K at a new tick each time; another reads word0, word1 and word0
+// again: ticks don't repeat, so equal word0s were there with that word1, whose
+// newest bucket must count every touch of the unit up to word0's tick. A word0
+// written ahead of its count shows as a count one short.
+TEST(TestCountMovesWithLastTouch) {
+  realignModes([] {
+    auto f = newMinuteFilter(1000);
+    Core& c = core(*f);
+    const u64 k = mix64(1), start = c.unit * 40;
+    f->TouchAt(k, 0, start);
+    const i64 i = c.locate(k, fingerprint(k), tag(k));
+    const u64 perUnit = 24;  // below a bucket's and a promotion's limit
+    std::atomic<bool> done{false};
+    std::thread toucher([&] {
+      for (u64 u = 0; u < 20'000; u++)
+        for (u64 j = 0; j < perUnit; j++) f->TouchAt(k, 0, start + (u + 1) * c.unit + j);
+      done.store(true);
+    });
+    i64 pairs = 0, bad = 0;
+    u64 badLast = 0, badTouch = 0, badW1 = 0, badN = 0;  // the first bad pair
+    while (!done.load()) {
+      u64 a = word(c, i), w1 = word(c, i + 1);
+      if (word(c, i) != a || w1 >> tagShift != tag(k) || isHot(w1)) continue;
+      u64 last = a & tsMask, j = last % c.unit;
+      if (last < start + c.unit || j == 0) continue;  // a unit's first touch stamps and realigns
+      pairs++;
+      if (u64 n = w1 & ((u64{1} << bucketBits0) - 1); n != j + 1 && ++bad == 1) {
+        badLast = last;
+        badTouch = j + 1;
+        badW1 = w1;
+        badN = n;
+      }
+    }
+    toucher.join();
+    LOGF("%d pairs read, %d bad", pairs, bad);
+    if (pairs < 1000) {
+      LOGF("--- SKIP: only %d pairs read", pairs);
+      return;
+    }
+    if (bad > 0)
+      ERRORF(
+          "%d of %d pairs hold a last touch without its count; first: last touch %d, touch %d of its unit, word1 %#x "
+          "counts %d",
+          bad, pairs, badLast, badTouch, badW1, badN);
+  });
+}

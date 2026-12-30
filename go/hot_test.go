@@ -341,3 +341,27 @@ func TestHotOnsetLowered(t *testing.T) {
 		}
 	}
 }
+
+// The same through miss: a hot key back from the stash, restored by a caller
+// whose clock is behind its last touch, lowers its entry's onset too.
+func TestHotOnsetLoweredOnRestore(t *testing.T) {
+	f := newTest(t, 1000, time.Minute)
+	h, at := mix64(1), 100*f.unit
+	for range 60 {
+		f.TouchAt(h, f.horizon, at+f.unit*12/16)
+	}
+	fp, tg := fingerprint(h), tag(h)
+	i, w0, w1 := f.lookupStable(h, fp, tg, false)
+	if i < 0 || !isHot(w1) {
+		t.Fatalf("slot %d, hot %v: want a hot entry in the table", i, isHot(w1))
+	}
+	f.stashPut(f.stashID(h, fp, tg), w0, w1, at+f.unit*12/16)
+	atomic.StoreUint64(&f.words[i], 0)
+	atomic.StoreUint64(&f.words[i+1], 0)
+	f.TouchAt(h, f.horizon, at+f.unit*4/16)
+	_, w0, w1 = f.lookupStable(h, fp, tg, false)
+	v, ok := f.viewOf(f.stashID(h, fp, tg), w1, w0&tsMask)
+	if want := f.onsetOf(at+f.unit*4/16, 100); !ok || !isHot(w1) || v.on != want || v.c[0] != 61 {
+		t.Fatalf("restored: hot %v, onset %d (want %d), count %d (want 61)", isHot(w1), v.on, want, v.c[0])
+	}
+}

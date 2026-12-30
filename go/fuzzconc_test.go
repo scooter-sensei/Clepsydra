@@ -43,8 +43,8 @@ import (
 // aside, counts no event from further back than the window reaches by
 // reach; and when a case's goroutines are done, at rest, every live key's
 // drip log (with tfdrip) holds no more events from any quantum on than the
-// key had. Both are off with TF_CFUZZ_TAGS, where a same-tag hand-over is
-// made common, which reads one high (claims A29).
+// key had. With TF_CFUZZ_TAGS they look for a count that lands in a same-tag
+// newcomer, which one swap of both words closed (claims A29, A50).
 //
 // W10b: the overflow table's part is the one the call added (recordParts),
 // and a case goes on past a failure: every failing answer and log is
@@ -217,7 +217,7 @@ func cfuzzCase(seed uint64) (res fuzzResult) {
 			})
 		}
 	}
-	if amp == nil { // W10: every live key's drip log, at rest (W10b: every over counted, whatever failed before)
+	{ // W10: every live key's drip log, at rest (W10b: every over counted, whatever failed before)
 		now := newest.Load()
 		for g, tr := range trs {
 			if straggle && g == 0 {
@@ -300,8 +300,8 @@ func cfuzzWorker(f *Filter, g, seed uint64, ops, share int, H, maxLag uint64, pe
 	for i := range heavy {
 		heavy[i] = key(1<<40 | uint64(i))
 	}
-	// W10's checks: on this goroutine's own keys, unless it straggles or tags are amplified
-	cc, reach := amp == nil && !straggler, f.countReach(maxLag)
+	// W10's checks: on this goroutine's own keys, unless it straggles
+	cc, reach := !straggler, f.countReach(maxLag)
 	tr = &fuzzTruth{ev: map[uint64][]uint64{}, horizon: H, newest: newest.Load(), keep: reach + maxLag}
 	tr.latest = newest.Load
 	pools := []float64{0.25, 0.5, 1, 2, 4, 8}

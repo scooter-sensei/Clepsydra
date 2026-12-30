@@ -34,9 +34,11 @@ use crate::{Config, Filter, Result};
 /// Upper, the overflow table's part aside, counts no event of the key from
 /// further back than the window reaches; and at the end, at rest, every live
 /// key's drip log (with tfdrip) holds no more events from any quantum on than
-/// the key had. Both are off with TF_STRESS_TAGS, where a same-tag hand-over
-/// is made common, which reads one high (claims A29). The overflow table's
-/// part is the one the call added (W10b: record_parts).
+/// the key had. They run with TF_STRESS_TAGS too, since one swap of both words
+/// closed the count that lands in a same-tag newcomer (claims A29, A50); with
+/// that swap split in two again two minutes of the soak find nothing, and
+/// TestCountMovesWithLastTouch fails at once.
+/// The overflow table's part is the one the call added (W10b: record_parts).
 #[test]
 fn TestStressSoak() {
     let t = T::new("TestStressSoak");
@@ -125,15 +127,13 @@ fn TestStressSoak() {
                         logs.entry(h).or_default().push(now);
                     } else if op < 9 {
                         let w = 1 + rng.uint64_n(HORIZON);
-                        if amp.is_none() {
-                            arm_part(h);
-                        }
+                        arm_part(h);
                         let r = f.count_at(h, w, now);
                         let (gh, mine) = part_of(h);
-                        if amp.is_none() && !mine {
+                        if !mine {
                             // W10b: the cell another key's call took over
                             high_taken.fetch_add(1, SeqCst);
-                        } else if amp.is_none() {
+                        } else {
                             // W10b: the overflow table's part, as the call added it
                             high_checks.fetch_add(1, SeqCst);
                             if gh > 0 {
@@ -228,9 +228,7 @@ fn TestStressSoak() {
     if n > 0 {
         errorf!(t, "{n} unflagged answers with Upper below the true count; first: {}", first_low.lock().unwrap().clone().unwrap_or_default());
     }
-    if amp.is_some() {
-        logf!(t, "W10b: checks off (TF_STRESS_TAGS)");
-    } else {
+    {
         let now = clock.get();
         let (mut log_checks, mut log_vacuous, mut log_over, mut log_shared, mut expired) = (0, 0, 0, 0, 0);
         let mut first_log = String::new();
@@ -981,9 +979,9 @@ fn fuzz_run(
 /// countcheck.rs): an answer's Upper, the overflow table's part aside, counts
 /// no event from further back than the window reaches by reach; and when a
 /// case's threads are done, at rest, every live key's drip log (with tfdrip)
-/// holds no more events from any quantum on than the key had. Both are off
-/// with TF_CFUZZ_TAGS, where a same-tag hand-over is made common, which reads
-/// one high (claims A29).
+/// holds no more events from any quantum on than the key had. With
+/// TF_CFUZZ_TAGS they look for a count that lands in a same-tag newcomer, which
+/// one swap of both words closed (claims A29, A50).
 ///
 /// W10b: the overflow table's part is the one the call added (record_parts),
 /// and a case goes on past a failure: every failing answer and log is counted
@@ -1133,7 +1131,7 @@ fn cfuzz_case(seed: u64) -> FuzzResult {
         handles.into_iter().map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
     });
     let mut res = total.into_inner().unwrap();
-    if amp.is_none() {
+    {
         // W10: every live key's drip log, at rest (W10b: every over counted, whatever failed before)
         let now = newest.load(SeqCst);
         for (g, tr) in trs.iter().enumerate() {
@@ -1234,8 +1232,8 @@ impl CfuzzWorker<'_> {
         let amp = self.amp;
         let mut key = |k: u64| amp_h(amp, mix64((g << 48) ^ k), Some(&mut cache));
         let heavy: Vec<u64> = (0..1 + rng.int_n(4) as u64).map(|i| key((1 << 40) | i)).collect();
-        // W10's checks: on this thread's own keys, unless it straggles or tags are amplified
-        let (cc, reach, max_lag) = (amp.is_none() && !self.straggler, count_reach(f, self.max_lag), self.max_lag);
+        // W10's checks: on this thread's own keys, unless it straggles
+        let (cc, reach, max_lag) = (!self.straggler, count_reach(f, self.max_lag), self.max_lag);
         let mut tr = FuzzTruth { ev: HashMap::new(), horizon: hz, newest: newest.load(SeqCst), keep: reach + max_lag };
         const POOLS: [f64; 6] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0];
         let (mut pool, mut phase_left) = (self.share as u64, 0i64);

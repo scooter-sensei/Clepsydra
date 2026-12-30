@@ -28,8 +28,10 @@ import (
 // Count's Upper, the overflow table's part aside, counts no event of the
 // key from further back than the window reaches; and at the end, at rest,
 // every live key's drip log (with tfdrip) holds no more events from any
-// quantum on than the key had. Both are off with TF_STRESS_TAGS, where a
-// same-tag hand-over is made common, which reads one high (claims A29).
+// quantum on than the key had. They run with TF_STRESS_TAGS too, since one swap
+// of both words closed the count that lands in a same-tag newcomer (claims
+// A29, A50); with that swap split in two again two minutes of the soak find
+// nothing, and TestCountMovesWithLastTouch fails at once.
 // The overflow table's part is the one the call added (W10b: recordParts).
 func TestStressSoak(t *testing.T) {
 	d, err := time.ParseDuration(os.Getenv("TF_STRESS"))
@@ -116,13 +118,11 @@ func TestStressSoak(t *testing.T) {
 					logs[h] = append(logs[h], now)
 				case op < 9:
 					w := 1 + rng.Uint64N(horizon)
-					if amp == nil {
-						armPart(h)
-					}
+					armPart(h)
 					r := f.CountAt(h, w, now)
-					if gh, mine := partOf(h); amp == nil && !mine { // W10b: the cell another key's call took over
+					if gh, mine := partOf(h); !mine { // W10b: the cell another key's call took over
 						highTaken.Add(1)
-					} else if amp == nil { // W10b: the overflow table's part, as the call added it
+					} else { // W10b: the overflow table's part, as the call added it
 						highChecks.Add(1)
 						if gh > 0 {
 							highGhost.Add(1)
@@ -195,9 +195,7 @@ func TestStressSoak(t *testing.T) {
 	if n := low.Load(); n > 0 {
 		t.Errorf("%d unflagged answers with Upper below the true count; first: %v", n, firstLow.Load())
 	}
-	if amp != nil {
-		t.Logf("W10b: checks off (TF_STRESS_TAGS)")
-	} else {
+	{
 		now := clock.Load()
 		var logChecks, logVacuous, logOver, logShared, expired int
 		var firstLog string

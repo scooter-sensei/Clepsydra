@@ -1,10 +1,12 @@
 # Parked experiments
 
-This branch keeps the commits of experiments that are closed or not adopted. Its files are `main`'s plus this
-page: each experiment was merged for its history only, so none of its code is in the tree. **Don't merge this branch
+This branch keeps the commits of experiments that are closed or not adopted. Its files are `main`'s at bde72d0 plus
+this page: each experiment was merged for its history only, so none of its code is in the tree. **Don't merge this branch
 into `main`**: git would then take every experiment below for merged, though its code is not there.
 
 To look at one, or to take it up again: `git switch -c <name> <tip>`, with the tip from the tables.
+Every tip but agy's and agy-arm's is older than the fixes of [changes 105 to 124](docs/record/changes.md), and all are older than 125: merge
+`main` into it before building on one.
 Work in progress is on `lab/throughput`, not here.
 
 ## Head to head, and the saturation shortcut

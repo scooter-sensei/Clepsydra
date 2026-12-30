@@ -107,19 +107,26 @@ inline std::string whereIs(Core& f, u64 h, u64 now) {
 
 // floorLive: one of h's overflow buckets has a floor live within window that
 // covers h's fingerprint.
-inline bool floorLive(Core& f, u64 h, u64 window, u64 now) {
+// loaded runs after each load of the epoch (TestFloorLiveAcrossEpoch). A floor
+// is decoded against the epoch it was read under, as in estimate: against an
+// epoch that has since moved, one just written reads four slices old, dead,
+// and the excuse was withheld.
+inline bool floorLive(Core& f, u64 h, u64 window, u64 now, const std::function<void()>& loaded = {}) {
   Ghost* g = f.gh.load();
   if (!g) return false;
-  u64 ep = g->epoch.load();
   std::array<i64, 2> bases;
   int nb;
   u64 fp;
   g->slot(f.stashID(h, fingerprint(h), tag(h)), bases, nb, fp);
-  for (int i = 0; i < nb; i++) {
-    u64 e = (g->words[static_cast<std::size_t>(bases[i])].load() >> g->floorShift(fp)) & ghSubMask;
-    if (ep != 0 && e != 0 && g->live(g->real(e, ep), std::min(window, g->horizon), now)) return true;
+  for (;;) {
+    u64 ep = g->epoch.load();
+    if (loaded) loaded();
+    for (int i = 0; i < nb; i++) {
+      u64 e = (g->words[static_cast<std::size_t>(bases[i])].load() >> g->floorShift(fp)) & ghSubMask;
+      if (ep != 0 && e != 0 && g->live(g->real(e, ep), std::min(window, g->horizon), now)) return true;
+    }
+    if (g->epoch.load() == ep) return false;
   }
-  return false;
 }
 
 // TagAmp remaps each key's hash so its 12-bit tag is one of n values and its
@@ -307,6 +314,39 @@ inline int keySlots(Core& f, u64 k) {
   return n;
 }
 
+// hotRefs checks a quiescent filter's hot entries (go/hot.go): a way of the
+// stash or the wait room points only to its own key's entry, and an entry that
+// is a key's has one reference by the key. It returns what is wrong, if
+// anything.
+inline std::string hotRefs(const Core& f) {
+  const HotTable* t = f.hot.load();
+  if (!t) return "";
+  std::vector<int> refs(t->e.size());
+  auto entry = [&](u64 w1) { return static_cast<std::size_t>(hotIdx(w1)); };
+  for (std::size_t i = 0; i < f.nwords; i += 2) {
+    u64 w0 = f.words[i].load(), w1 = f.words[i + 1].load();
+    if (w0 != 0 && (w1 >> tagShift) != tagBusy && isHot(w1) &&
+        t->e[entry(w1)].id.load() == f.slotID(i / wordsPerLine, w0, w1))
+      refs[entry(w1)]++;
+  }
+  for (const StashTable* p : {f.stash.load(), f.room.load()}) {
+    for (std::size_t k = 0; p && k < p->e.size(); k++) {
+      const StashEntry& e = p->e[k];
+      if (e.id == 0 || (e.w1 >> tagShift) == tagBusy || !isHot(e.w1)) continue;
+      if (u64 id = t->e[entry(e.w1)].id.load(); id != e.id)
+        return "a way of key " + std::to_string(e.id) + " points to hot entry " + std::to_string(entry(e.w1)) +
+               ", which is " + std::to_string(id) + "'s";
+      refs[entry(e.w1)]++;
+    }
+  }
+  for (std::size_t i = 0; i < refs.size(); i++) {
+    if (u64 id = t->e[i].id.load(); id != 0 && refs[i] != 1)
+      return "hot entry " + std::to_string(i) + " has " + std::to_string(refs[i]) + " references by its key " +
+             std::to_string(id) + ", want 1";
+  }
+  return "";
+}
+
 // newMinuteFilter: Capacity capacity, a minute's horizon in 1 ms ticks, a
 // Clock that reads 1, and the plain paths whatever TF_CT and TF_BG say (the
 // races these tests drive are in the plain paths' order of steps).
@@ -392,7 +432,9 @@ struct Hooks {
     reset(testHookStamping);
     reset(testHookPlacing);
     reset(testHookSweeping);
+    reset(testHookHotDropping);
     reset(testHookGhostRead);
+    reset(testHookGhostReading);
     reset(testHookGhostAdding);
     reset(testHookGhostFloor);
     reset(testHookPicked);
@@ -403,6 +445,10 @@ struct Hooks {
     reset(testHookSweepSeen);
     reset(testHookSweepRead);
     reset(testHookHotAdding);
+    reset(testHookSlotRead);
+    reset(testHookHotTaken);
+    reset(testHookUnpointing);
+    reset(testHookClearing);
   }
 };
 
@@ -426,7 +472,7 @@ inline Config cfgOf(std::int64_t capacity, Duration horizon, Duration res = Dura
 
 namespace helpers {
 // realignModes runs fn with realign's 16-byte CAS, when the CPU has it, and
-// then with its hold (go/cas2_amd64_test.go).
+// then with its hold (go/cas2_test.go).
 inline void realignModes(const std::function<void()>& fn) {
   if (cpu::HasCAS2) {
     check::log("-- cas2");

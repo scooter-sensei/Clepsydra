@@ -322,7 +322,10 @@ i64 Core::readFrom(std::istream& r) {
   if (v >= 3) s.end();
   if (s.err.empty() && r.peek() != std::char_traits<char>::eof()) s.fail("trailing bytes");
   if (s.err.empty()) {
-    if (std::string why = snapSane(); !why.empty()) s.fail(why);
+    if (std::string why = snapSane(); !why.empty())
+      s.fail(why);
+    else
+      hotSettle();
   }
   if (s.err.empty() && ownClock) {
     u64 target = continued(oldNow, wall);
@@ -330,7 +333,9 @@ i64 Core::readFrom(std::istream& r) {
       s.fail("the continued clock is past MaxTick");
     } else if (u64 cur = clock(); target > cur) {
       clockAdd.fetch_add(target - cur);
-      if (coarseOn) coarse.fetch_add(target - cur);  // CoarseClock (closed or not): the cached tick moves on too
+      if (testHookClockMoved) testHookClockMoved();  // before the cached tick follows
+      // CoarseClock (closed or not): the cached tick moves on too, unless a refresh has read the clock since
+      if (coarseOn) raise(coarse, target);
     }
   }
   return done();
@@ -396,7 +401,7 @@ void Core::snapScrub() {
     t->free.clear();
     t->next = 1;
     t->hand = 0;
-    t->full.store(0);
+    t->full.store(satNone);
     t->inUse.store(0);
   }
 }

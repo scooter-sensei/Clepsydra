@@ -93,7 +93,7 @@ Neither removes placement's effect; each moves it. By the rule (half the sd on t
 
 ### What the benchmark made the code do [X36]
 
-`BenchmarkCheckAndTouchHitHot` has timed refused promotions since hot entries (964b518): its 4,096 keys return ~4,000 times within one unit, every register fills, and with the 37 hot entries taken every touch runs `bump` → `promote` → `hotEntryFor` and an atomic add on `hotRefused` (perf: 16% of its cycles in those three: hotEntryFor 8.6%, promote 3.8%, nextRegU 3.3%). Its loop stays under its name, since comparisons across commits match names; its comment says what it times. `BenchmarkCheckAndTouchHitCached` times the hit it meant: a clock of 64 ticks a touch, ~10 touches per key per unit, no register filled (checked after the loop).
+`BenchmarkCheckAndTouchHitHot` has timed refused promotions since hot entries (964b518): its 4,096 keys return ~4,000 times within one unit, every register fills, and with the 37 hot entries taken every touch runs `bump` → `promote` → `hotEntryFor` and an atomic add on `hotRefused` (perf: 16% of its cycles in those three: hotEntryFor 8.6%, promote 3.8%, nextRegU 3.3%). Since 5c5018d those touches take `bumpFull`, which asks only whether an allocation found no entry in this unit (S88). Its loop stays under its name, since comparisons across commits match names; its comment says what it times. `BenchmarkCheckAndTouchHitCached` times the hit it meant: a clock of 64 ticks a touch, ~10 touches per key per unit, no register filled (checked after the loop).
 
 ### False sharing of the per-call flag [S60]
 

@@ -3,9 +3,11 @@
 # N runs each (default 20), each run its own process; MODE=-short (default)
 # or MODE= for full length. One summary line per cell, also in LAB/results.
 #   CPPV: name:pin:inject:k:vary (ghost_lab_test.cpp's LAB_* knobs). The
-#   defaults are cpp/README.md's columns: the reference's arrangement
-#   ported, the same on 2 CPUs, and the suite's stops; GOPROCS: the Go
-#   test at GOMAXPROCS(2) (its own) and on every core (0).
+#   defaults are cpp/README.md's C++ columns: the reference's arrangement
+#   ported, the same on 2 CPUs, and the suite's stops. GOPROCS: the Go
+#   test as it is, with its stops, on 2 processors and on every core (0,
+#   its own). The README's two Go columns were measured before the test had
+#   its stops (changes 101); the lab doesn't build that test.
 set -u
 LAB=${LAB:-${TMPDIR:-/tmp}/clepsydra-ghost-race}
 N=${N:-20}

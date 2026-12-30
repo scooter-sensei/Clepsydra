@@ -377,3 +377,35 @@ TEST(TestBuzzReading) {
     }
   }
 }
+
+// TestBuzzLogLag: an admission a horizon after two logged events drops both
+// from the log; a caller whose clock is behind still has them in its window.
+// The log says from which tick on it is complete, so that caller must be
+// refused, not admitted a second time in their place.
+TEST(TestBuzzLogLag) {
+  if (forceCT) SKIP("ConstantTime filters keep TouchIfUnder as without buzz entries");
+  bool saved = buzzOff;
+  Defer restoreOff{[saved] { buzzOff = saved; }};
+  int over[2] = {};
+  for (int a = 0; a < 2; a++) {
+    buzzOff = a == 0;
+    for (u64 seed = 0; seed < 1000; seed++) {
+      gorand::Rand r(seed, 1);
+      auto f = newTest(1000, 1min);
+      const u64 H = core(*f).horizon, h = mix64(seed + 1), limit = 1 + r.Uint64N(8);
+      u64 T = 10 * H + r.Uint64N(H);
+      std::vector<u64> ev;
+      for (int k = 0; k < 300; k++) {
+        T += r.IntN(3) == 0 ? r.Uint64N(H / 4) : r.Uint64N(H / 30'000);
+        const u64 now = T - r.Uint64N(H / 64);
+        if (!f->TouchIfUnderAt(h, H, limit, now).second) continue;
+        auto in = std::count_if(ev.begin(), ev.end(), [&](u64 e) { return e <= now && e + H > now; });
+        if (static_cast<u64>(in) + 1 > limit) over[a]++;
+        ev.push_back(now);
+      }
+    }
+  }
+  // Without the log a few go over: the filter forgets an event a horizon
+  // older than the newest clock it saw. The log must not add to them.
+  if (over[1] > 2 * over[0] + 5) ERRORF("%d admissions past the limit with the log, %d without", over[1], over[0]);
+}

@@ -6,7 +6,7 @@
 #                          [lints] table), rustfmt, rustdoc with its lints as errors, the doctests, every public
 #                          operation once (TestSmoke, TestSmokeOptional), SipHash vectors
 #   ./test.sh sanity       smoke + the unit suite (-short) + ConstantTime (TF_CT=1) and Background (TF_BG=1)
-#                          modes + realign's hold instead of its 16-byte CAS on x86-64 (TF_NOCAS2=1) +
+#                          modes + realign's hold instead of its 16-byte CAS on x86-64 and arm64 (TF_NOCAS2=1) +
 #                          conformance vectors
 #   ./test.sh regression   conformance vectors, bug-fix tests (TestRegress*), and every deterministic result
 #                          against the Go reference's go/verify/expected/ byte for byte (tfbench -exact, the
@@ -141,8 +141,8 @@ gov() {
 	return $rc
 }
 
-x86=0
-case "$(uname -m)" in x86_64 | amd64) x86=1 ;; esac
+cas2=0
+case "$(uname -m)" in x86_64 | amd64 | aarch64 | arm64) cas2=1 ;; esac
 
 smoke() {
 	check build build_suite
@@ -160,7 +160,7 @@ sanity() {
 	check unit run TF_SHORT=1 -- -v
 	check constant-time run TF_SHORT=1 TF_CT=1 -- -v
 	check background run TF_SHORT=1 TF_BG=1 -- -v
-	if [ $x86 = 1 ]; then check no-cas2 run TF_SHORT=1 TF_NOCAS2=1 -- -v; fi
+	if [ $cas2 = 1 ]; then check no-cas2 run TF_SHORT=1 TF_NOCAS2=1 -- -v; fi
 	check conformance run -- -run '^TestConformance$' -v
 }
 
@@ -322,13 +322,16 @@ stress() {
 	else
 		check build-tsan build_tsan
 		[ -x "$TSAN_BIN" ] && tsan=1
+		if [ $tsan = 0 ]; then
+			for n in race-full race-constant-time race-background race-no-cas2; do skip $n "no ThreadSanitizer build"; done
+		fi
 	fi
 	if [ $tsan = 1 ]; then
 		# The suite under the race detector, without the soak and the fuzzer (their own checks follow).
 		check race-full run_tsan "${quiet[@]}" -- --nocapture
 		check race-constant-time run_tsan "${quiet[@]}" TF_CT=1 -- --nocapture
 		check race-background run_tsan "${quiet[@]}" TF_BG=1 -- --nocapture
-		if [ $x86 = 1 ]; then check race-no-cas2 run_tsan "${quiet[@]}" TF_NOCAS2=1 -- --nocapture; fi
+		if [ $cas2 = 1 ]; then check race-no-cas2 run_tsan "${quiet[@]}" TF_NOCAS2=1 -- --nocapture; fi
 	fi
 	check racy-regressions racy_regressions "${STRESS_RUNS:-300}"
 	check soak run TF_STRESS="${TF_STRESS:-60s}" -- -run '^TestStressSoak$' -v

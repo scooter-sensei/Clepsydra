@@ -40,7 +40,7 @@ bool coarseTimer(Core* c, Duration period, const Read& read) {
   for (;;) {
     if (!SetWaitableTimer(t, &due, 0, nullptr, nullptr, FALSE)) break;
     if (WaitForMultipleObjects(2, hs, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) break;  // stopped, or failed
-    c->coarse.store(read());
+    raise(c->coarse, read());  // never back: read before a restore moved the clock on, it is an old tick
   }
   CloseHandle(t);
   return true;
@@ -123,7 +123,7 @@ Core::Core(const Config& in) {
         if (coarseStop && coarseTimer(this, period, read)) return;
 #endif
         std::unique_lock<std::mutex> lk(stopMu);
-        while (!stopCv.wait_for(lk, period, [this] { return stopping; })) coarse.store(read());
+        while (!stopCv.wait_for(lk, period, [this] { return stopping; })) raise(coarse, read());
       });
       clock = [this] { return coarse.load(); };
     }

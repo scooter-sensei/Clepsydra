@@ -1,7 +1,10 @@
+//go:build amd64 || (arm64 && (linux || (darwin && !ios)))
+
 package temporalfilter
 
 import (
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -27,7 +30,7 @@ func realignModes(t *testing.T, fn func(t *testing.T)) {
 
 func TestCAS2(t *testing.T) {
 	if !cpu.HasCAS2 {
-		t.Skip("no CMPXCHG16B, or TF_NOCAS2")
+		t.Skip("no 16-byte CAS, or TF_NOCAS2")
 	}
 	f := newMinuteFilter(t, 1000)
 	p := &f.words[2] // a slot: 16-byte aligned
@@ -50,6 +53,48 @@ func TestCAS2(t *testing.T) {
 	}
 }
 
+// TestCAS2Atomic: goroutines swap both words of one slot, each up by one,
+// while another adds to word1 alone and a last one to word0. No step is
+// lost, so a swap that succeeds compared both words and wrote both at once,
+// against other swaps and against 8-byte atomics on either word.
+func TestCAS2Atomic(t *testing.T) {
+	if !cpu.HasCAS2 {
+		t.Skip("no 16-byte CAS, or TF_NOCAS2")
+	}
+	f := newMinuteFilter(t, 1000)
+	p, q := &f.words[2], &f.words[3]
+	const swappers, each = 3, 20_000
+	var wg sync.WaitGroup
+	for g := range swappers + 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for n := 0; n < each; {
+				switch g {
+				case swappers:
+					atomic.AddUint64(p, 1)
+				case swappers + 1:
+					w := atomic.LoadUint64(q)
+					if !atomic.CompareAndSwapUint64(q, w, w+1) {
+						continue
+					}
+				default:
+					w0, w1 := atomic.LoadUint64(p), atomic.LoadUint64(q)
+					if !cpu.CAS2(p, w0, w1, w0+1, w1+1) {
+						continue
+					}
+				}
+				n++
+			}
+		}()
+	}
+	wg.Wait()
+	const want = (swappers + 1) * each
+	if *p != want || *q != want || f.words[1] != 0 || f.words[4] != 0 {
+		t.Fatalf("words %d, want 0 %d %d 0", f.words[1:5], want, want)
+	}
+}
+
 // TestRealignCAS2 (claims A33): K's register is full and its next touch is
 // 10 units on, so realign's advance spills and K is promoted. The entry is
 // published with both words by one CAS, with no move counted; if word0
@@ -57,7 +102,7 @@ func TestCAS2(t *testing.T) {
 // closed again.
 func TestRealignCAS2(t *testing.T) {
 	if !cpu.HasCAS2 {
-		t.Skip("no CMPXCHG16B, or TF_NOCAS2")
+		t.Skip("no 16-byte CAS, or TF_NOCAS2")
 	}
 	for _, moved := range []bool{false, true} {
 		f := newMinuteFilter(t, 1000)

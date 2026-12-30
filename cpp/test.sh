@@ -5,7 +5,7 @@
 #   ./test.sh smoke        configure, build with warnings as errors, every public operation once
 #                          (TestSmoke, TestSmokeOptional), SipHash reference vectors
 #   ./test.sh sanity       smoke + the unit suite (-short) + ConstantTime (TF_CT=1) and Background (TF_BG=1)
-#                          modes + realign's hold instead of its 16-byte CAS on x86-64 (TF_NOCAS2=1) +
+#                          modes + realign's hold instead of its 16-byte CAS on x86-64 and arm64 (TF_NOCAS2=1) +
 #                          conformance vectors
 #   ./test.sh regression   conformance vectors, bug-fix tests (TestRegress*), and every deterministic result
 #                          against the Go reference's go/verify/expected/ byte for byte (tfbench -exact, the
@@ -93,8 +93,8 @@ run() {
 	env "${envs[@]}" "${pre[@]}" "$dir/clepsydra_test" "$@"
 }
 
-x86=0
-case "$(uname -m)" in x86_64 | amd64) x86=1 ;; esac
+cas2=0
+case "$(uname -m)" in x86_64 | amd64 | aarch64 | arm64) cas2=1 ;; esac
 
 smoke() {
 	check build build rel -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCLEPSYDRA_WERROR=ON
@@ -106,7 +106,7 @@ sanity() {
 	check unit run rel -- -short -v
 	check constant-time run rel TF_CT=1 -- -short -v
 	check background run rel TF_BG=1 -- -short -v
-	if [ $x86 = 1 ]; then check no-cas2 run rel TF_NOCAS2=1 -- -short -v; fi
+	if [ $cas2 = 1 ]; then check no-cas2 run rel TF_NOCAS2=1 -- -short -v; fi
 	check conformance run rel -- -run '^TestConformance$' -v
 }
 
@@ -222,7 +222,7 @@ stress() {
 	SETARCH=1 check race-full run tsan "${quiet[@]}" -- -v
 	SETARCH=1 check race-constant-time run tsan "${quiet[@]}" TF_CT=1 -- -v
 	SETARCH=1 check race-background run tsan "${quiet[@]}" TF_BG=1 -- -v
-	if [ $x86 = 1 ]; then SETARCH=1 check race-no-cas2 run tsan "${quiet[@]}" TF_NOCAS2=1 -- -v; fi
+	if [ $cas2 = 1 ]; then SETARCH=1 check race-no-cas2 run tsan "${quiet[@]}" TF_NOCAS2=1 -- -v; fi
 	check racy-regressions racy_regressions "${STRESS_RUNS:-300}"
 	local soak=(-run '^TestStressSoak$' -v)
 	check soak run rel TF_STRESS="${TF_STRESS:-60s}" -- "${soak[@]}"

@@ -338,6 +338,12 @@ TEST(TestTickRange) {
     if (Result r = f->CountAt(h, c.horizon, MaxTick); !r.Seen || r.Count != 2)
       ERRORF("touches at MaxTick-10 units and MaxTick (after a caught throw) read %+v", r);
   }
+  {
+    auto f = newTest(1000, 1min);
+    for (int k = 0; k < 60; k++) f->TouchAt(h, w, MaxTick - 10 * core(*f).unit);  // hot: later units move word0 alone
+    if (!panics([&] { f->TouchAt(h, w, MaxTick + 1); }))
+      ERRORF("a hot key's touch past MaxTick in a later unit did not throw");
+  }
   for (u64 now : {MaxTick, MaxTick + 1}) {
     auto f = newTest(1000, 1min);
     core(*f).clock = [now] { return now; };

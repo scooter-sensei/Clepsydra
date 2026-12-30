@@ -485,3 +485,40 @@ TEST(TestSnapshotSize) {
     for (int j = 0; j < 64; j++) f.TouchAt(mix64(k + (u64{1} << 45)), 0, 30'001);
   checkF("Capacity 200000, Stash 64, SpillMin 1", f, true);
 }
+
+// TestCoarseClockRestoreRefresh: a refresh of CoarseClock's cached tick
+// between a restore's two writes has read the clock already moved on: the
+// restore must not move the tick again. Before, it did, and the clock read the
+// shift twice, here an hour ahead, until the next refresh.
+TEST(TestCoarseClockRestoreRefresh) {
+  if (snapModes()) SKIP("snapshots refuse ConstantTime and Background filters");
+  const u64 shift = 3'600'000'000;  // an hour of 1 us ticks
+  Config cfg;
+  cfg.Capacity = 1;
+  cfg.Horizon = 1min;
+  Filter old(cfg);
+  core(old).clockAdd.store(shift);
+  std::string b = snapshotOf(old), err;
+  cfg.CoarseClock = 100ms;
+  Filter f(cfg);
+  testHookClockMoved = [] { std::this_thread::sleep_for(250ms); };  // a refresh or two
+  bool ok = restore(f, b, &err);
+  testHookClockMoved = nullptr;
+  if (!ok) FATALF("%s", err);
+  if (u64 now = f.Now(); now < shift || now > shift + shift / 2)
+    ERRORF("the restored clock reads %d, want about %d", now, shift);
+}
+
+// The refresher reads the clock, then stores: a restore that moved the cached
+// tick on in between must not be undone by the older reading.
+TEST(TestCoarseClockRefreshNeverGoesBack) {
+  Config cfg;
+  cfg.Capacity = 1;
+  cfg.Horizon = 1min;
+  cfg.CoarseClock = 1ms;
+  Filter f(cfg);
+  u64 ahead = f.Now() + (u64{1} << 30);
+  core(f).coarse.store(ahead);         // as a restore leaves it, ahead of the refresher's reading
+  std::this_thread::sleep_for(100ms);  // many refreshes
+  if (u64 now = f.Now(); now < ahead) ERRORF("a refresh moved the clock back, from %d to %d", ahead, now);
+}

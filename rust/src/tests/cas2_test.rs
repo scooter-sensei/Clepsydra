@@ -1,7 +1,8 @@
-//! cas2_amd64_test.go (realignModes is in helpers.rs; the suite's TF_NOCAS2
+//! cas2_test.go (realignModes is in helpers.rs; the suite's TF_NOCAS2
 //! switch in check.rs).
 
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::thread;
 
 use super::check::*;
 use super::helpers::*;
@@ -14,7 +15,7 @@ use crate::slots::*;
 fn TestCAS2() {
     let t = T::new("TestCAS2");
     if !cpu::has_cas2() {
-        skip!(t, "no CMPXCHG16B, or TF_NOCAS2");
+        skip!(t, "no 16-byte CAS, or TF_NOCAS2");
     }
     let f = new_minute_filter(1000);
     let p = &f.words[2..4]; // a slot: 16-byte aligned
@@ -31,6 +32,47 @@ fn TestCAS2() {
             let words: Vec<u64> = f.words[..5].iter().map(ld).collect();
             fatalf!(t, "after cas2 from {old0}, {old1}: words {}", gov(&words));
         }
+    }
+}
+
+/// TestCAS2Atomic: threads swap both words of one slot, each up by one, while
+/// another adds to word1 alone and a last one to word0. No step is lost, so a
+/// swap that succeeds compared both words and wrote both at once, against
+/// other swaps and against 8-byte atomics on either word.
+#[test]
+fn TestCAS2Atomic() {
+    let t = T::new("TestCAS2Atomic");
+    if !cpu::has_cas2() {
+        skip!(t, "no 16-byte CAS, or TF_NOCAS2");
+    }
+    let f = new_minute_filter(1000);
+    let p = &f.words[2..4];
+    const SWAPPERS: u64 = 3;
+    const EACH: u64 = 20_000;
+    thread::scope(|s| {
+        for g in 0..SWAPPERS + 2 {
+            s.spawn(move || {
+                let mut n = 0;
+                while n < EACH {
+                    let done = if g == SWAPPERS {
+                        p[0].fetch_add(1, SeqCst);
+                        true
+                    } else if g == SWAPPERS + 1 {
+                        let w = ld(&p[1]);
+                        p[1].compare_exchange(w, w + 1, SeqCst, SeqCst).is_ok()
+                    } else {
+                        let (w0, w1) = (ld(&p[0]), ld(&p[1]));
+                        cpu::cas2(p, w0, w1, w0 + 1, w1 + 1)
+                    };
+                    n += u64::from(done);
+                }
+            });
+        }
+    });
+    const WANT: u64 = (SWAPPERS + 1) * EACH;
+    let words: Vec<u64> = f.words[1..5].iter().map(ld).collect();
+    if words != [0, WANT, WANT, 0] {
+        fatalf!(t, "words {}, want 0 {WANT} {WANT} 0", gov(&words));
     }
 }
 
@@ -69,7 +111,7 @@ fn cas2_in_a_loop(p: &[AtomicU64]) -> bool {
 fn TestCAS2AddressAcrossCalls() {
     let t = T::new("TestCAS2AddressAcrossCalls");
     if !cpu::has_cas2() {
-        skip!(t, "no CMPXCHG16B, or TF_NOCAS2");
+        skip!(t, "no 16-byte CAS, or TF_NOCAS2");
     }
     let f = new_minute_filter(1000);
     for looped in [false, true] {
@@ -93,7 +135,7 @@ fn TestCAS2AddressAcrossCalls() {
 fn TestRealignCAS2() {
     let t = T::new("TestRealignCAS2");
     if !cpu::has_cas2() {
-        skip!(t, "no CMPXCHG16B, or TF_NOCAS2");
+        skip!(t, "no 16-byte CAS, or TF_NOCAS2");
     }
     for moved in [false, true] {
         let f = new_minute_filter(1000);

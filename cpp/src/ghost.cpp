@@ -81,6 +81,8 @@ void Ghost::add(u64 id, u64 n, u64 last, bool isSat, u64 now) {
   int nbk = 0;
   u64 fp = 0;
   slot(id, bases, nbk, fp);
+  // counted: an earlier pass counted, in floored, the history this add pushes out.
+  bool counted = false;
   for (;;) {  // Go: outer
     // A write is committed only if ep is still the epoch.
     u64 ep = epoch.load();
@@ -145,12 +147,13 @@ void Ghost::add(u64 id, u64 n, u64 last, bool isSat, u64 now) {
     }
     if (epoch.load() != ep) continue;
     // Full: the lightest history leaves (the newcomer if it is the lightest)
-    // and its bucket's floor rises to cover it. The floor goes up first.
+    // and its bucket's floor rises to cover it. The floor goes up first, and
+    // a read loads it last, so no reader sees the history in neither place.
     if (n <= vc) {
       // The newcomer may go to either bucket's floor: the one already higher.
       int fb = 0;
       if (nbk > 1 && floorOf(bases[1], fp, ep, now) > floorOf(bases[0], fp, ep, now)) fb = 1;
-      raiseFloor(bases[fb], fp, n, sl, now);
+      raiseFloor(bases[fb], fp, n, sl, now, counted);
       return;
     }
     unsigned sh = 0;
@@ -158,15 +161,20 @@ void Ghost::add(u64 id, u64 n, u64 last, bool isSat, u64 now) {
     u64 old = w->load();
     u64 e = (old >> sh) & ghEntryMask;
     if (ghCnt(e) != vc || ghFP(e) == fp) continue;
-    raiseFloor(bases[vb], ghFP(e), vc, real(e, ep), now);
+    raiseFloor(bases[vb], ghFP(e), vc, real(e, ep), now, counted);
+    counted = true;
     if (epoch.load() == ep && cas(*w, old, (old & ~(ghEntryMask << sh)) | (ghEntry(fp, n, sl) << sh))) return;
   }
 }
 
 // raiseFloor lifts the bucket's floor covering fingerprint fp to at least n
-// events, live until slice sl's events expire.
-void Ghost::raiseFloor(i64 base, u64 fp, u64 n, u64 sl, u64 now) {
-  floored.fetch_add(1);
+// events, live until slice sl's events expire. It counts in floored the
+// history that leaves to it, unless an earlier pass of the same add did
+// (counted): an add pushes out one history, but a pass that raises a floor is
+// repeated if the entry's word changed under it, as word 0, which holds the
+// floors too, does whenever the raise writes (TestGhostFlooredOnce).
+void Ghost::raiseFloor(i64 base, u64 fp, u64 n, u64 sl, u64 now, bool counted) {
+  if (!counted) floored.fetch_add(1);  // before the floor is written: see estimate
   AU64& w = words[static_cast<std::size_t>(base)];
   unsigned sh = floorShift(fp);
   for (;;) {
@@ -218,6 +226,12 @@ void Ghost::advance(u64 ns) {
 // estimate is id's dropped events within window: matching entries count in
 // Count and Upper, the floors in Upper only. The lines are decoded against
 // the epoch they were loaded under (claims A34).
+//
+// Each line's word 0, which holds the floors, is loaded last. An add that
+// pushes a history out of a full bucket raises the floor over it, then
+// overwrites its entry: a read that finds the entry overwritten loads the
+// floor after that, raised. Loaded first, the floor could be the old one and
+// the entry gone, and Upper read below the truth (TestGhostReadAcrossFloor).
 std::pair<Result, bool> Ghost::estimate(u64 id, u64 window, u64 now) const {
   std::array<i64, 2> bases{};
   int nbk = 0;
@@ -230,11 +244,15 @@ std::pair<Result, bool> Ghost::estimate(u64 id, u64 window, u64 now) const {
     if (ep == 0 || now > until.load()) return {Result{}, false};
     bool empty = true;
     for (int bi = 0; bi < nbk; bi++) {
-      for (int i = 0; i < ghWords; i++) {
+      for (int i = 1; i < ghWords; i++) {
         u64 w = words[static_cast<std::size_t>(bases[bi] + i)].load();
         line[bi][i] = w;
         if (w != 0) empty = false;
       }
+      if (testHookGhostReading) testHookGhostReading();
+      u64 w = words[static_cast<std::size_t>(bases[bi])].load();  // the floors' word last
+      line[bi][0] = w;
+      if (w != 0) empty = false;
     }
     if (empty) return {Result{}, false};
     if (testHookGhostRead) testHookGhostRead();

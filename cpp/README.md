@@ -17,7 +17,7 @@ The same with CMake's presets (`CMakePresets.json`; `sanitize` and `tsan` beside
 
 Layout and lint (LLVM 18, as zig's Clang and Ubuntu 24.04 ship): `.clang-format` is Google's style at 120 columns, checked with `clang-format --dry-run --Werror` (`.clang-format-ignore` names the generated `tests/goexp.inc`); `.clang-tidy` holds the checks that find defects in the library, kept at zero findings, and says why each check left out flags the port's Go shape; run it on the `dev` preset's compile database: `clang-tidy -p build/dev src/*.cpp`.
 
-`test.sh` takes `CXX`, `CMAKE`, `GENERATOR`, `BUILD` (build root, default `./build`) and `OUT` (reports, default `./verify-report/<tier>`) from the environment. The suite reads the same switches as the Go suite: `TF_CT=1` (every filter ConstantTime), `TF_BG=1` (every filter Background), `TF_NOCAS2=1` (realign, stamp, unpoint and demotion hold word1 instead of using CMPXCHG16B).
+`test.sh` takes `CXX`, `CMAKE`, `GENERATOR`, `BUILD` (build root, default `./build`) and `OUT` (reports, default `./verify-report/<tier>`) from the environment. The suite reads the same switches as the Go suite: `TF_CT=1` (every filter ConstantTime), `TF_BG=1` (every filter Background), `TF_NOCAS2=1` (realign, stamp, unpoint, demotion, a count that sets the saturated bit and the bit's clear hold word1 instead of using CMPXCHG16B).
 
 On a Linux host without a system C++ compiler, zig's bundled Clang works: a wrapper `zcxx` running `zig c++ -target x86_64-linux-gnu "$@"`, then `CXX=zcxx ./test.sh sanity`. ThreadSanitizer needs ASLR off on kernels with high mmap entropy ("unexpected memory mapping"); the stress tier runs its binaries under `setarch -R`.
 
@@ -35,9 +35,9 @@ Undefined behaviour and memory errors, which Go rules out and C++ doesn't, have 
 
 ### The suite
 
-156 tests. 139 are Go's (of the reference's 150), under their Go names, with Go's constants, windows, rounds and skip conditions: every test of the library's files, the race tests and their hooks (the overflow table's two interleaving tests among them, [below](#the-overflow-tables-race-tests)), the white-box unit tests, the experiments the regression tier diffs (`TF_EXP=1`), the timing-leak measurement (`TF_TIMING=1`), the batch hash's (`go/internal/siphash`) and the register simulation's (`go/internal/registersim`). 17 are the port's own: the format's optional operations (`TestSmokeOptional`, `TestSnapshotRoundTrip`, `TestSnapshotRefusals`, `TestSnapshotRefusesWildIndices`, `TestMergeSums`, `TestTouchIfUnderNeverOverLimit`, `TestHotKeepsBurstsExact`, `TestResizeKeepsCounts`), configuration edges (`TestConfigDefaults`, `TestConfigUnaddressable`, `TestMaxTick`, `TestTicksNegative`, `TestExactBoundaryContains`), C++'s exceptions (`TestThrowReleasesStripe`, `TestThrowBalancesMoves`), `TestConformanceScenarios`, and `TestGoRand` (the port of `math/rand/v2` reproduces Go's streams).
+189 tests. 172 are Go's (of the reference's 186), under their Go names, with Go's constants, windows, rounds and skip conditions: every test of the library's files, the race tests and their hooks (the overflow table's two interleaving tests among them, [below](#the-overflow-tables-race-tests)), the white-box unit tests, the experiments the regression tier diffs (`TF_EXP=1`), the timing-leak measurement (`TF_TIMING=1`), the batch hash's (`go/internal/siphash`) and the register simulation's (`go/internal/registersim`). 17 are the port's own: the format's optional operations (`TestSmokeOptional`, `TestSnapshotRoundTrip`, `TestSnapshotRefusals`, `TestSnapshotRefusesWildIndices`, `TestMergeSums`, `TestTouchIfUnderNeverOverLimit`, `TestHotKeepsBurstsExact`, `TestResizeKeepsCounts`), configuration edges (`TestConfigDefaults`, `TestConfigUnaddressable`, `TestMaxTick`, `TestTicksNegative`, `TestExactBoundaryContains`), C++'s exceptions (`TestThrowReleasesStripe`, `TestThrowBalancesMoves`), `TestConformanceScenarios`, and `TestGoRand` (the port of `math/rand/v2` reproduces Go's streams).
 
-Not ported, 11 of Go's 150: the host experiments behind `TF_EXP` and `TF_CTEXP` that the regression tier doesn't diff (`TestThroughput`, `TestHostFloor`, `TestHostGaps`, `TestMemProbe`, `TestInsertTail`, `TestPlacerInterference`, `TestSweepLatency`, `TestCTPads`, `TestCTParallel`: they measure the host and the Go runtime), and `go/internal/ecm`'s two (`TestHistogramError`, `TestSketchBounds`: the comparison sketch of `cmd/h2h`, not the filter). `go/cmd/tfbench` is ported for `-exact` (`tools/tfbench.cpp`); its speed scorecard is the perf tier's job. Of `go/bench_test.go`, the twelve `PERF_BENCH` benchmarks.
+Not ported, 14 of Go's 186: the host experiments behind `TF_EXP` and `TF_CTEXP` that the regression tier doesn't diff (`TestThroughput`, `TestHostFloor`, `TestHostGaps`, `TestMemProbe`, `TestInsertTail`, `TestPlacerInterference`, `TestSweepLatency`, `TestCTPads`, `TestCTParallel`: they measure the host and the Go runtime), `TestResizableStopsClocks` (a dropped filter stops its clock itself), `TestBumpAsBumpSlow` and `TestFullBucketRace` (Go's `bump` split into the usual counts and the rest; here it is one function), and `go/internal/ecm`'s two (`TestHistogramError`, `TestSketchBounds`: the comparison sketch of `cmd/h2h`, not the filter). `go/cmd/tfbench` is ported for `-exact` (`tools/tfbench.cpp`); its speed scorecard is the perf tier's job. Of `go/bench_test.go`, the twelve `PERF_BENCH` benchmarks.
 
 `clepsydra_test [-run REGEX] [-v] [-short] [-count N]` runs as `go test` does: `-count N` runs every repeat whatever the others did. The harness (`tests/check.hpp`) prints Go's formats: `%v` of a float as strconv's shortest `'g'`, NaN and infinities as Go's, a duration as `time.Duration` prints.
 
@@ -83,7 +83,7 @@ The two deterministic tests fail on every run of the mutants they cover (the fre
 | `ct.go` | `src/ct.cpp` | ConstantTime's pads and the placement steps |
 | `batch.go` | `src/batch.cpp` | the batches and their prefetching |
 | `decay.go` | `src/decay.cpp` | the decay sweep |
-| `register.go` | `src/register.cpp` | the velocity register, `bump`, `unpoint`, `strayed`, `mass`, `estimate` |
+| `register.go` | `src/register.cpp` | the velocity register, `bump`, `unpoint`, `mass`, `estimate` |
 | `hot.go` | `src/hot.cpp` | hot entries |
 | `ghost.go` | `src/ghost.cpp` | the overflow table |
 | `overflow.go` | `src/overflow.cpp` | `spill`, the overflow table's allocation, and the count-min sketch the ghost table replaced (behind `Core::cms`, for the experiments and the answer digest) |
@@ -91,7 +91,7 @@ The two deterministic tests fail on every run of the mutants they cover (the fre
 | `merge.go` | `src/merge.cpp` | `Merge` |
 | `snapshot.go` | `src/snapshot.cpp` | `WriteTo`, `ReadFrom` (version 3, reads version 2) |
 | `resize.go` | `src/resize.cpp` | `Resizable` |
-| `internal/cpu` | `src/cpu.hpp` | `CAS2` (LOCK CMPXCHG16B, CPUID probe for CX16), `PrefetchLines` |
+| `internal/cpu` | `src/cpu.hpp` | `CAS2` (LOCK CMPXCHG16B, CPUID probe for CX16; `CASPAL` on arm64, `HWCAP_ATOMICS`), `PrefetchLines` |
 | `internal/siphash` | `src/siphash.hpp` | SipHash-2-4 |
 | `hash/crc32` (Castagnoli) | `src/crc32c.hpp` | the snapshot's check words |
 | `math/bits` | `src/bits.hpp` | `Mul64`, `Div64` (`unsigned __int128`, or MSVC's intrinsics) |
@@ -122,7 +122,7 @@ The two deterministic tests fail on every run of the mutants they cover (the fre
 | `sync/atomic` on `[]uint64` | `std::atomic<std::uint64_t>` arrays | Go's atomics are sequentially consistent: every operation here is `seq_cst` (the default); a plain Go access to a word others access atomically is an atomic access too |
 | `atomic.CompareAndSwap(p, old, new)` | `detail::cas(a, old, new)` | takes `old` by value (`compare_exchange` writes it back) |
 | `atomic.Pointer[T]` | `std::atomic<T*>` plus an owning `unique_ptr` | Go's garbage collector frees a replaced table; here the filter owns every table until it is destroyed |
-| `cpu.CAS2` | inline `lock cmpxchg16b` / `_InterlockedCompareExchange128` | over two `std::atomic<std::uint64_t>`, as the reference over two words; mixed-size atomics are outside the C++ model, inside every x86-64 CPU's |
+| `cpu.CAS2` | inline `lock cmpxchg16b` / `_InterlockedCompareExchange128`; `caspal`, as its encoding | over two `std::atomic<std::uint64_t>`, as the reference over two words; mixed-size atomics are outside the C++ model, inside every x86-64 CPU's and the Arm architecture's |
 | `sync.Mutex`, `TryLock` | `std::mutex`, `try_lock` | `paddedMutex` is `alignas(64)`; where an allocation can throw while a lock is held by hand (`touch`'s and `placeSet`'s claim stripes), a `std::unique_lock` holds it and is unlocked by hand where Go unlocks |
 | `defer` | `std::unique_lock`, `detail::Defer` at function scope | Go runs a defer at function return, never at a block's end: a guard is never declared inside a block a Go defer sat in |
 | goroutine (CoarseClock) | `std::thread`, stopped by `Close` or the destructor | |
@@ -196,12 +196,12 @@ Each was found by a test or a review of the port, fixed, and is covered since:
 
 ## Portability
 
-x86-64 uses CMPXCHG16B after a CPUID check, as the reference does; other architectures take the hold path (`HasCAS2` false), as the reference does on arm64. GCC and Clang get `unsigned __int128` for `Mul64` and `Div64`, MSVC `_umul128`, `__umulh` and `_udiv128`.
+x86-64 uses CMPXCHG16B after a CPUID check, and arm64 `CASPAL` on Linux where `HWCAP_ATOMICS` reports it, or without asking where the target promises it (Apple M1 and later, `-march=armv8.1-a`), as the reference does; the rest take the hold path (`HasCAS2` false). GCC and Clang get `unsigned __int128` for `Mul64` and `Div64`, MSVC `_umul128`, `__umulh` and `_udiv128`.
 
 | Platform | Compiler, library | What has run |
 |---|---|---|
 | x86-64 Linux | Clang 18, libc++ (zig 0.13) | every tier; ThreadSanitizer over the suite in each mode; UBSan (trap mode) with libc++'s extensive bounds checks over the suite in each mode |
-| arm64 Linux | Clang 18, musl, static (zig), under `qemu-aarch64` | conformance, the suite in plain, `TF_CT=1` and `TF_BG=1`, the ten regression outputs byte for byte (no 16-byte CAS: every slot change takes the hold path) |
+| arm64 Linux | Clang 18, musl, static (zig), under `qemu-aarch64` | conformance, the suite in plain, `TF_CT=1` and `TF_BG=1`, the ten regression outputs byte for byte; with `CASPAL` the same, and under `TF_NOCAS2=1` and on a CPU without it (`-cpu cortex-a72`) |
 | x86-64 Windows | Clang 18, libc++, mingw-w64 (zig, cross-built), run natively | the suite in each mode (built with `-Wall -Wextra`: no warning) |
 | x86-64 Linux | Clang 18, libstdc++ (CI, Ubuntu 24.04) | sanity, and the ten regression outputs byte for byte |
 | x86-64 Linux | Clang 18 with ASan and UBSan, libstdc++ (CI) | the suite in each mode |

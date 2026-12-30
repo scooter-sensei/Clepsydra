@@ -603,3 +603,32 @@ flood's median holds six of each order. Medians by order:
 heavy2x and heavy4x are short in both orders. heavy8x and heavy16x fall on either side of 1.00 by order, so their
 results, one short and one met, are close calls. The cause of the order's effect is not known. Raw lines:
 `lab/tp/readings/r3-map.txt`.
+
+## The overflow buckets fetched early, and a shorter hash (Rust only)
+
+Two changes to the Rust port, after a profile of `rs-r2` on heavy2x and heavy4x found no single step that covers
+heavy4x's gap: a touch that will read the overflow table prefetches the key's two buckets before it works on the main
+table (not under ConstantTime, nor in `CheckAndTouch`), and SipHash-1-3, the hash without `Config::key`, is written
+out for 8-byte keys instead of going through the standard library's hasher. `Config::key` stays SipHash-2-4. Built
+from 5eb8ce9; on the branch as 64849ce. The Go reference and the C++ port do not have them. No answer changes.
+
+### The rule
+
+Written before the reading (2026-12-28) and committed after it, word for word:
+
+> **Speed look: early fetch and faster hash. Written before the run (2026-12-28 12:06:38)**
+>
+> - Arms: rs-eh-new, sha256 adc078185679292d1cd655e1bba19ff9f847fe759ee6a79333375f72eabc032f (5eb8ce9 plus try-eh/both.patch,
+>   sha256 74c9fd5caedb951fcbd30da95d9dff8091a44d284f49a820f9c1dfbf90f5ee78); rs-eh-base, sha256 e6078e2ac7e5d9acb62c510c96957212b6e659931811e331d11f31683ee767de
+>   (5eb8ce9, built the same way); the exact map, pinned (lab/tp/pinned.txt). Both Rust arms: --features lab.
+> - Run once, from ~/lab-tp, 12 threads, 12 alternating pairs a flood, floods heavy2x and heavy4x:
+>   first new against map, then new against base (lab/tp/set.sh).
+> - New against map: a flood reaches 1.00 only if its median of these 12 pairs is at least 1.00. This is not the bar,
+>   which needs all six floods in one reading.
+> - New against base says whether the change helps; median, range and pairs at or above 1.00 are reported.
+> - Read once, no rereading, nothing pooled. A stop before the first pair is no reading; a stop after it is reported
+>   as a failure and not run again without the user's word.
+> - Host: Ryzen host, kernel 6.18.58.1-microsoft-standard-WSL2, Windows power plan Balanced, on AC. Antigravity not running.
+
+`both.patch` is that change on 5eb8ce9; 64849ce is the same change on 7c23e4b, whose library code is 5eb8ce9's. The
+binaries read are the patch's, not a build of 64849ce.

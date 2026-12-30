@@ -1,0 +1,6 @@
+regrowdigest seed=1 mode=cas2 answers=babf6987018ab691 end=684b913a0506d407
+regrowdigest seed=2 mode=cas2 answers=417a607b80c72770 end=dacb3936e7f74991
+regrowdigest seed=3 mode=cas2 answers=f0ad0c1c15ce5814 end=2d4febf6e4fa823c
+regrowdigest seed=1 mode=hold answers=babf6987018ab691 end=684b913a0506d407
+regrowdigest seed=2 mode=hold answers=417a607b80c72770 end=dacb3936e7f74991
+regrowdigest seed=3 mode=hold answers=f0ad0c1c15ce5814 end=2d4febf6e4fa823c

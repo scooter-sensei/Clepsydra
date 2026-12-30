@@ -8,9 +8,9 @@ name: rust
 # expected outputs).
 on:
   push:
-    paths: ["rust/**", "spec/**", "go/testdata/**", "go/verify/expected/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "spec/**", "go/testdata/**", "go/verify/expected/**", "lab/tp/**", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "spec/**", "go/testdata/**", "go/verify/expected/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "spec/**", "go/testdata/**", "go/verify/expected/**", "lab/tp/**", ".github/workflows/rust.yml"]
 
 defaults:
   run:
@@ -46,6 +46,24 @@ jobs:
         with:
           name: verify-report-linux
           path: rust/verify-report/
+
+  # The lab builds (tfdrip; tfdrip,tfregrow) against the lab's stored outputs and list of expected failures
+  # (lab/tp/rust-gates.sh).
+  lab:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [drip, regrow]
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt && rustup default "$RUST_TOOLCHAIN"
+      - run: bash ../lab/tp/rust-gates.sh "$GITHUB_WORKSPACE" ci ${{ matrix.build }} sanity regression regrowdigest
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-gates-${{ matrix.build }}
+          path: ~/lab-tp-gates/ci/
 
   # Cargo.toml's rust-version: the library, the suite and the tools build.
   msrv:

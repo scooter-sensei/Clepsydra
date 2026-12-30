@@ -3,8 +3,12 @@
 # (a go/ directory: this clone's, an arm's worktree, or an export) in one build: default (no tags), drip (tfdrip) or
 # regrow (tfdrip,tfregrow). Each check's output goes to ~/lab-tp-gates/<name>/<build>/<check>.txt through
 # verify/lib/checks.sh's check, which prints PASS or FAIL; with GATES_EXPECT=1 an output must also equal
-# lab/tp/expected-<build>/<check>.txt (this script's clone), byte for byte. Steps:
-#   equal   tfbench -exact and the regression tier's deterministic outputs; TestRegress*, TestConformance as pass/fail lists
+# lab/tp/expected-ported/<build>/<check>.txt (this script's clone), byte for byte; GATES_REF=base compares with
+# lab/tp/expected-<build>/, the outputs from before main's fixes were ported. Steps:
+#   equal   tfbench -exact and the regression tier's deterministic outputs; TestRegress*, TestConformance as pass/fail lists.
+#           A test that fails behind the expected output is named, and fails its check unless the build's log is known to
+#           fail it (the velocity tests, in drip and regrow)
+#   digest  TestRegrowDigest's lines, which tell the regrow build from the drip build
 #   snap    the snapshot check's tpsnap lines (TF_TP_SNAP=1) and TestTPMaxTick's tpmaxtick line
 #   tallies the one-thread Upper fuzzer's cases 1-60, one at a time (TF_FUZZ_CASE), each case's summary line
 #   suites  build, vet (and vet under lab/sw's tag sets), gofmt; the unit suite -short plain, TF_CT, TF_BG, TF_NOCAS2,
@@ -17,13 +21,13 @@
 #   perf    verify/ab.sh $GATES_BASE . (hit, batch, miss-insert) 6 rounds
 #   tail    TestInsertTail default and TF_BG=1, interleaved, 3 each
 #   ct      TestCTPads and TestCTParallel (checks.sh's ct_pads), 3 runs
-# GATES_TAGS=<tags> adds tags to the build's own (and to its tfpush build's): S5's tpnolinebytes.
+# GATES_PATH=<dir> puts another Go first (CI's). GATES_TAGS=<tags> adds tags to the build's own (and to its tfpush build's): S5's tpnolinebytes.
 set -u
-export PATH=$HOME/sdk/go1.24.7/bin:$HOME/go/bin:$HOME/bin:/usr/local/bin:/usr/bin:/bin GOTOOLCHAIN=local CGO_ENABLED=0
+export PATH=${GATES_PATH:+$GATES_PATH:}$HOME/sdk/go1.24.7/bin:$HOME/go/bin:$HOME/bin:/usr/local/bin:/usr/bin:/bin GOTOOLCHAIN=local CGO_ENABLED=0
 unset TF_CT TF_BG TF_NOCAS2 TF_EXP TF_TP_SNAP TF_STRESS TF_STRESS_TAGS TF_FUZZ TF_CFUZZ TF_CFUZZ_TAGS TF_CFUZZ_STRAGGLE \
 	TF_DRIP_RACE_ROUNDS TF_DRIP_FRESH_ROUNDS TF_DRIP_ROUNDS TF_DRIP_MODES TF_DRIP_SHAPES TF_TABLES TF_CTEXP TF_TIMING
 LAB=$(cd "$(dirname "$0")" && pwd)
-[ $# -ge 4 ] || { sed -n '2,24p' "$0"; exit 2; }
+[ $# -ge 4 ] || { sed -n '2,28p' "$0"; exit 2; }
 tree=$1 name=$2 build=$3
 shift 3
 case $build in
@@ -47,7 +51,11 @@ check() {
 	if [ "$2" != - ] && [ ! -s "$2" ]; then say "FAIL  $1 (stored output $2 is missing or empty)"; failed=1; return; fi
 	checks_check "$@"
 }
-E=$LAB/expected-$build
+case ${GATES_REF:-ported} in
+ported) E=$LAB/expected-ported/$build ;;
+base) E=$LAB/expected-$build ;;
+*) echo "gates: unknown GATES_REF $GATES_REF"; exit 2 ;;
+esac
 want() { if [ "${GATES_EXPECT:-0}" = 1 ]; then echo "$E/$1.txt"; else echo -; fi; }
 race() { env CGO_ENABLED=1 CC=$HOME/bin/zcc GOFLAGS="-tags=$tags -ldflags=-linkmode=external" "$@"; }
 strip() { sed -E 's/\t[0-9.]+s$//; s/ \([0-9.]+s\)//g; s/^(ok|FAIL)(\s+\S+)\s+[0-9.]+s$/\1\2/'; }
@@ -56,6 +64,20 @@ suite() { env "$@" go test -short -count=1 ./... 2>&1 | strip; return 0; }
 fmtcheck() { local f; f=$(gofmt -l .); [ -z "$f" ] || { echo "not gofmt-ed: $f"; return 1; }; }
 tpsnap() { TF_TP_SNAP=1 TF_EXP=1 go test -count=1 -run '^TestAnswerDigest$' -v . | grep '^tpsnap '; }
 maxtick() { go test -count=1 -run '^TestTPMaxTick$' -v . | grep -o 'tpmaxtick [0-9]*'; }
+regrowdigest() { TF_EXP=1 go test -count=1 -run '^TestRegrowDigest$' -v . | sed -nE 's/^ *[a-z_]+\.go:[0-9]+: (regrowdigest )/\1/p'; }
+# checks.sh's pipelines end in sed or grep, whose exit status hides the test's. judged runs one with pipefail, keeps that
+# status in $OUT/<check>.rc and leaves the output to check; verdict then reads the status.
+judged() { local n=$1; shift; (set -o pipefail; "$@"); echo $? >"$OUT/$n.rc"; }
+verdict() { # verdict <check>
+	local rc
+	rc=$(cat "$OUT/$1.rc" 2>/dev/null)
+	[ "$rc" = 0 ] && return
+	case $build:$1 in
+	drip:velocity-bound | drip:velocity-information | regrow:velocity-bound | regrow:velocity-information)
+		say "NOTE  $1: its test fails, as the drip log's builds do (exit $rc); the output alone is judged" ;;
+	*) say "FAIL  $1: its test failed (exit ${rc:-unknown}) behind the output above"; failed=1 ;;
+	esac
+}
 w13only() { "$@" 2>&1 | grep -E 'W13|^(--- |ok|FAIL|PASS)' | strip; }
 tallies() {
 	local b c
@@ -74,10 +96,15 @@ for step in "$@"; do
 		check exact "$(want exact)" go run ./cmd/tfbench -exact
 		for c in placement register_experiment velocity_bound velocity_information attacks rates sketch_experiments \
 			flood_sizing answer_digest; do
-			check "${c//_/-}" "$(want "${c//_/-}")" "$c"
+			check "${c//_/-}" "$(want "${c//_/-}")" judged "${c//_/-}" "$c"
+			verdict "${c//_/-}"
 		done
 		check regress-list "$(want regress-list)" passfail '^TestRegress'
 		check conformance-list "$(want conformance-list)" passfail '^TestConformance$'
+		;;
+	digest)
+		check regrowdigest "$(want regrowdigest)" judged regrowdigest regrowdigest
+		verdict regrowdigest
 		;;
 	tallies)
 		check tallies "$(want tallies)" tallies

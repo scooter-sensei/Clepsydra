@@ -1,0 +1,8 @@
+ok  	github.com/scooter-sensei/clepsydra/go
+?   	github.com/scooter-sensei/clepsydra/go/cmd/h2h	[no test files]
+?   	github.com/scooter-sensei/clepsydra/go/cmd/tfbench	[no test files]
+?   	github.com/scooter-sensei/clepsydra/go/internal/cpu	[no test files]
+ok  	github.com/scooter-sensei/clepsydra/go/internal/ecm
+ok  	github.com/scooter-sensei/clepsydra/go/internal/registersim
+ok  	github.com/scooter-sensei/clepsydra/go/internal/siphash
+?   	github.com/scooter-sensei/clepsydra/go/internal/workload	[no test files]

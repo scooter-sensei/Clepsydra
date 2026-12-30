@@ -26,3 +26,25 @@ jobs:
         with:
           name: verify-report
           path: go/verify-report/
+
+  # The lab builds (tfdrip; tfdrip,tfregrow) against the lab's stored outputs, whose failure lists hold the tests the
+  # drip log fails on purpose (lab/tp/gates.sh). Go 1.24.7 made them.
+  lab:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [drip, regrow]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.7"
+          cache-dependency-path: go/go.mod
+      - run: bash ../lab/tp/gates_empty_test.sh
+      - run: GATES_PATH=$(dirname "$(command -v go)") GATES_EXPECT=1 bash ../lab/tp/gates.sh "$PWD" ci ${{ matrix.build }} equal digest suites
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-gates-${{ matrix.build }}
+          path: ~/lab-tp-gates/ci/

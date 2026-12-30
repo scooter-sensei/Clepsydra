@@ -1,0 +1,3 @@
+--- PASS: TestRegressEmptyBatch
+--- PASS: TestRegressNegativeTicks
+--- PASS: TestRegressTickPastRange

@@ -3,20 +3,21 @@
 # build: default (no features), drip (tfdrip) or regrow (tfdrip,tfregrow). Outputs go to ~/lab-tp-gates/<name>/<build>/,
 # PASS/FAIL lines to its summary.txt and to stdout, as gates.sh's. Steps:
 #   regression    the ten deterministic outputs of rust/test.sh regression, against the ported Go stack's
-#                 (~/lab-tp-gates/port-tip2/<build>/, real Bytes()); its conformance and TestRegress* runs are sanity's
+#                 (lab/tp/expected-ported/<build>/, from 26f6d86, real Bytes()); its conformance and TestRegress* runs are sanity's
 #   tallies       the one-thread Upper fuzzer's cases 1-60, one at a time (TF_FUZZ_CASE), each case's line against
-#                 lab/tp/expected-<build>/tallies.txt (Go's, file:line prefix stripped; here TF_LOG's indent)
-#   regrowdigest  TestRegrowDigest's lines (TF_EXP=1) against ~/lab-tp-gates/port-tip2/<build>/regrowdigest-ported.txt
+#                 lab/tp/expected-ported/<build>/tallies.txt (Go's, file:line prefix stripped; here TF_LOG's indent)
+#   regrowdigest  TestRegrowDigest's lines (TF_EXP=1) against lab/tp/expected-ported/<build>/regrowdigest.txt
 #   sanity        rust/test.sh sanity; each mode's failing tests against lab/tp/rust-expected-failures.list
-#   stress        rust/test.sh stress
+#   stress        rust/test.sh stress: its verdicts are printed, not judged (the listed failures fail its race runs too)
 #   perf          rust/test.sh perf $GATES_BASE (default 8b3ba44, the port's base), default build only
-# CARGO_TARGET_DIR defaults to ~/lab-tp-rs-target.
+# Exits 1 if a check of this run failed, differed or had nothing to compare. CARGO_TARGET_DIR defaults to
+# ~/lab-tp-rs-target.
 set -u
 export PATH=$HOME/.cargo/bin:$HOME/bin:/usr/local/bin:/usr/bin:/bin
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/lab-tp-rs-target}
 unset TF_CT TF_BG TF_NOCAS2 TF_EXP TF_SHORT TF_STRESS TF_FUZZ TF_FUZZ_CASE TF_CFUZZ TF_CFUZZ_TAGS TF_LOG TF_TIMING
 LAB=$(cd "$(dirname "$0")" && pwd)
-[ $# -ge 4 ] || { sed -n '2,15p' "$0"; exit 2; }
+[ $# -ge 4 ] || { sed -n '2,17p' "$0"; exit 2; }
 tree=$1 name=$2 build=$3
 shift 3
 case $build in
@@ -29,7 +30,10 @@ R=$tree/rust
 OUT=$HOME/lab-tp-gates/$name/$build
 mkdir -p "$OUT"
 SUM=$OUT/summary.txt
+touch "$SUM"
+before=$(wc -l <"$SUM") # the summary is appended to: the exit status is this run's lines'
 say() { printf '%s\n' "$*" | tee -a "$SUM"; }
+run_bad() { tail -n +"$((before + 1))" "$SUM" | grep -qE '^(FAIL|DIFF|EMPTY|MISSING|rust-gates: unknown) ?'; }
 feat=()
 [ -z "$feats" ] || feat=(--features "$feats")
 BIN=
@@ -62,14 +66,14 @@ for step in "$@"; do
 	say "== $name $build $step ($(date +%T))"
 	case $step in
 	regression)
-		(cd "$R" && CARGO=./cg.sh FEATURES=$feats EXPECTED=$HOME/lab-tp-gates/port-tip2/$build OUT=$OUT/regression \
+		(cd "$R" && CARGO=./cg.sh FEATURES=$feats EXPECTED=$LAB/expected-ported/$build OUT=$OUT/regression \
 			./test.sh regression >/dev/null 2>&1)
 		# Judged as Go's gates judge them: the output against the stored one, byte for byte (go/verify/lib/checks.sh's
 		# pipelines end in sed, so a failing test with the expected output passes there; test.sh's expect also wants
 		# exit 0, as the drip build's velocity tests, which fail as Go's do, never give). test.sh's own verdict beside.
 		for c in exact placement register-experiment velocity-bound velocity-information attacks rates sketch-experiments flood-sizing answer-digest; do
 			l=$(grep -E "^(PASS|FAIL)  $c " "$OUT/regression/summary.txt" | head -1)
-			regression_line "$c" "$HOME/lab-tp-gates/port-tip2/$build/$c.txt" "$OUT/regression/$c.txt" "$l"
+			regression_line "$c" "$LAB/expected-ported/$build/$c.txt" "$OUT/regression/$c.txt" "$l"
 		done
 		;;
 	tallies)
@@ -82,7 +86,7 @@ for step in "$@"; do
 			grep -hE 'case [0-9]+:|FAIL|panic' "$log" "$log.err" | sed -E 's/^    //' >>"$OUT/tallies.txt"
 			rm -f "$log" "$log.err"
 		done
-		cmp_out tallies "$LAB/expected-$build/tallies.txt" "$OUT/tallies.txt"
+		cmp_out tallies "$LAB/expected-ported/$build/tallies.txt" "$OUT/tallies.txt"
 		;;
 	regrowdigest)
 		suite || { say "FAIL  regrowdigest (no build)"; continue; }
@@ -90,7 +94,7 @@ for step in "$@"; do
 		TF_EXP=1 TF_LOG=$log "$BIN" --test-threads=1 --exact "$(path TestRegrowDigest)" >/dev/null 2>&1
 		grep -h '^    regrowdigest ' "$log" | sed -E 's/^    //' >"$OUT/regrowdigest.txt"
 		rm -f "$log"
-		cmp_out regrowdigest "$HOME/lab-tp-gates/port-tip2/$build/regrowdigest-ported.txt" "$OUT/regrowdigest.txt"
+		cmp_out regrowdigest "$LAB/expected-ported/$build/regrowdigest.txt" "$OUT/regrowdigest.txt"
 		;;
 	sanity)
 		(cd "$R" && CARGO=./cg.sh FEATURES=$feats OUT=$OUT/sanity ./test.sh sanity >/dev/null 2>&1)
@@ -123,3 +127,4 @@ for step in "$@"; do
 	*) say "rust-gates: unknown step $step" ;;
 	esac
 done
+if run_bad; then exit 1; fi

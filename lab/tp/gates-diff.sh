@@ -1,5 +1,6 @@
 #!/bin/bash
-# lab/tp/gates-diff.sh <name> <build>: each stored output of lab/tp/expected-<build>/ against the same check's output
+# lab/tp/gates-diff.sh <name> <build>: each stored output of lab/tp/expected-<build>/ (from before main's fixes were
+# ported; gates.sh with GATES_EXPECT=1 compares with the later ones, lab/tp/expected-ported/<build>/) against the same check's output
 # in ~/lab-tp-gates/<name>/<build>/: "same <check>", or "DIFF <check>" and the diff's first 20 lines, or
 # "MISSING <check>". Exits 1 if any differs or is missing.
 set -u

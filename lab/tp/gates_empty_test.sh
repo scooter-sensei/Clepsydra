@@ -1,5 +1,5 @@
 #!/bin/bash
-# lab/tp/gates_empty_test.sh: an empty output must not pass a comparison gate. A gate whose check printed nothing on
+# lab/tp/gates_empty_test.sh: an empty output, or a failing test behind the expected one, must not pass a comparison gate. A gate whose check printed nothing on
 # both sides (the regrow digest on a tree without TestRegrowDigest) read as "same". Tries rust-gates.sh's cmp_out and
 # regression lines, gates.sh's check against a stored output, and gates-diff.sh, each with empty files.
 set -u
@@ -37,6 +37,28 @@ eval "$(sed -n '/^# an empty stored output compares/,/^}/p' "$LAB/gates.sh")"
 want "gates.sh fails a check against an empty stored output" '^FAIL' "$(check maxtick "$T/empty" true)"
 want "gates.sh fails a check against a missing stored output" '^FAIL' "$(check maxtick "$T/none" true)"
 want "gates.sh runs a check with no stored output" '^PASS' "$(check build - true)"
+
+# gates.sh's verdict on a test whose failure the pipeline hides, by build
+eval "$(sed -n '/^judged() {/p; /^verdict() {/,/^}/p' "$LAB/gates.sh")"
+hides() { false | cat; }
+judged exact hides; judged velocity-bound hides
+build=default
+want "verdict fails a failing test behind the expected output" '^FAIL' "$(verdict exact)"
+want "verdict fails a velocity test in the default build" '^FAIL' "$(verdict velocity-bound)"
+build=regrow
+want "verdict fails an unlisted test in a lab build" '^FAIL' "$(verdict exact)"
+want "verdict notes the velocity tests in a lab build" '^NOTE' "$(verdict velocity-bound)"
+judged exact true
+want "verdict says nothing of a passing test" '^$' "$(verdict exact)"
+want "verdict fails a check that left no status" '^FAIL' "$(verdict none)"
+
+# rust-gates.sh's exit status
+eval "$(sed -n '/^run_bad() {/p' "$LAB/rust-gates.sh")"
+SUM=$T/sum before=1
+printf 'DIFF exact\nsame exact\n    FAIL  unit (listed)\n' >"$SUM"
+want "run_bad passes over an earlier run's lines and the tiers' own" '^good$' "$(run_bad && echo bad || echo good)"
+before=0
+want "run_bad sees this run's difference" '^bad$' "$(run_bad && echo bad || echo good)"
 
 # gates-diff.sh
 mkdir -p "$T/lab/expected-default" "$T/home/lab-tp-gates/n/default"

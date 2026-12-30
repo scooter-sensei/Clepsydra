@@ -771,3 +771,31 @@ Written before the reading and committed after it, word for word:
 > - Read once, no rereading. A stop at quiet.sh or pinned.sh before the first pair is no reading; a stop after it is
 >   reported as a failure and not run again without the user's word.
 > - Host: Ryzen host, kernel 6.18.58.1-microsoft-standard-WSL2, Windows power plan Balanced, on AC. Antigravity not running.
+
+The branch's `rust/src` differs from the tree the rule names by one comment in a test.
+
+### Against the map, the merged build (12 pairs a flood, t12)
+
+Read once.
+
+| flood | median | range | pairs at or above 1.00 | bar |
+|---|---|---|---|---|
+| heavy1x | 1.0392 | 0.9838-1.2410 | 11 | met |
+| heavy2x | 0.9466 | 0.8789-1.0342 | 1 | short |
+| heavy4x | 0.8857 | 0.8515-0.9682 | 0 | short |
+| heavy8x | 0.9943 | 0.9231-1.1035 | 5 | short |
+| heavy16x | 0.9845 | 0.5657-1.2542 | 3 | short |
+| light16x | 1.2384 | 1.1186-1.3670 | 12 | met |
+
+G 1.0092, reported only. **The bar is not met**: heavy2x, heavy4x, heavy8x and heavy16x are short, heavy4x by 11%.
+heavy8x and heavy16x are within 2% of 1.00. Medians by order:
+
+| flood | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x | G |
+|---|---|---|---|---|---|---|---|
+| Clepsydra first, 6 pairs | 1.0276 | 0.9476 | 0.9093 | 1.0248 | 0.9674 | 1.2513 | 1.0158 |
+| map first, 6 pairs | 1.0410 | 0.9267 | 0.8749 | 0.9652 | 0.9926 | 1.2333 | 0.9995 |
+
+heavy2x, heavy4x and heavy16x are short in both orders; heavy8x falls on either side of 1.00 by order. Two of heavy16x's
+pairs read far below the rest (0.5657 and 0.7049, Clepsydra's rate down and the map's not); they are kept, and the cause is not known. R3's
+reading (R2's build) had heavy16x at 1.0579. The two readings are of different builds in different sets, so the differences
+between them say nothing of the changes. Raw lines: `lab/tp/readings/merged-map.txt`.

@@ -659,3 +659,92 @@ Read once. t12, 12 pairs a flood, two floods.
 
 The change is worth about 4% on both floods. **Neither reaches the map.** The reading covers two of the six floods, so
 it is not a reading of the bar, and R3's result stands. Raw lines: `lab/tp/readings/eh-map.txt`, `eh-base.txt`.
+
+## `main` merged into the lab (changes 105 to 128)
+
+The lab's Go and Rust carried `main`'s fixes since the port (R1) as commits of their own; its C++ port and its documents
+were still those of 8b3ba44, where the lab left `main`. Each of `main`'s commits was compared with the lab's code in
+each language by its added lines, and the lines the lab does not have were read. Where the two had both changed a file, the
+lab's side was kept:
+
+| `main` | Go | Rust | C++ |
+|---|---|---|---|
+| 105-123, 126: the fixes, the exact count, the fuzzers' checks | in the lab already | in the lab already | **missing, all of them**; now `main`'s |
+| 124: a hit's usual counts apart from the rare ones (speed only) | left out: the lab's `bump` also moves the drip log and its counts go through the one-step; its test `TestFullBucketRace` is in | not in `main`'s either | not in `main`'s either |
+| 125: the 16-byte swap on arm64 | missing; now in | missing; now in | missing; now in |
+| 127: the tests on 32-bit x86 | missing; now in | - | - |
+| 128: tests for fixes without one | in the lab already | in the lab already | now in |
+
+The lab changed no C++ file, so its `cpp/` is now `main`'s, file for file. With 125, `cpu.HasCAS2` is true on arm64, so
+the one-step (S4, S6) and the drip log's swaps run there for the first time.
+
+### Checks changed
+
+- **The high-count checks (W10b) run with shared tags again**, in the concurrent fuzzer and the soak, in Go and Rust.
+  They were off under `TF_CFUZZ_TAGS` and `TF_STRESS_TAGS` because a count could land in a same-tag newcomer (A29);
+  the one swap of both words closed that (A50). Eight runs of 45 s with tags shared 8 ways (fuzzer and soak, both languages,
+  default build and `tfdrip,tfregrow`) checked 315 million answers and found none high. With the swap split in two again,
+  Go's fuzzer finds a count one high (Upper 49 for 48 events, case 220) in 75 s; without the split, 75 s find none. Rust's
+  (`tfdrip,tfregrow`) finds three in 60 s under `TF_NOCAS2` (the first in case 52), and **none in a 60 s run with the 16-byte
+  swap**: there it takes one case run again (150 rounds each of cases 52 and 220 allowed; both fail). The right build passes
+  all 150 rounds of both. So a clean minute of the fuzzer is weak evidence for this fault. The soak's check never
+  finds it: two minutes each in Go and in both of Rust's modes, 72, 54 and 57 million answers, none high. It does find a plain double
+  count (one touch in 100,000 counted twice) within 20 s in both languages, with and without shared tags. The test for this
+  fault is `TestCountMovesWithLastTouch`, which fails on it in every run, in under a second (Go 5 of 5, Rust 3 of 3).
+- `TestCTBeginOwnStartAfterPlacing` (Go) calls until the clock is seen to move, as the Rust port's does: placing nothing
+  can end within one tick of a coarse clock (Windows).
+
+### Gates
+
+| gate | result |
+|---|---|
+| Go, default build: sanity, regression | pass |
+| Go, `tfdrip` and `tfdrip,tfregrow`: the suite in four modes | only the listed drip-log failures |
+| Go vet, three builds: 32-bit x86 and arm, arm64 Linux and macOS, x86-64 Windows (default and lab build) | pass |
+| Rust, default build: sanity, regression | pass |
+| Rust, `tfdrip` and `tfdrip,tfregrow`: the suite in four modes | only the listed drip-log failures |
+| Rust clippy, three builds: x86-64 Linux and Windows, arm64 Linux and macOS | pass |
+| Go and Rust as arm64 code (qemu-user, `-cpu max`), default and lab build, four modes | only the listed failures and the emulator's: the two huge-page tests (Go's start the test binary again, which fails there with an exec format error; Rust's read 0 kB of huge pages in `/proc/self/smaps`, where the host's view of the same process shows them), and Go's `TestCTPadEndIsDithered`, whose clock read is too slow there |
+| C++: sanity, regression | pass (zig's clang; GCC and MSVC have not built the four new tests) |
+| C++: clang-tidy 18 on `cpp/src` | clean |
+| Go, `gates.sh` equal, digest, snap, tallies and suites, three builds | equal to the stored outputs, but for the snapshot check's reference, which was older than the lab's M4 (below) |
+| Rust, `rust-gates.sh` sanity, regression, regrowdigest and tallies, three builds | equal to the stored outputs and the list of failures |
+| Go race detector on the whole suite, default and `tfdrip,tfregrow` | no race; default passes, the lab build fails the four listed drip-log tests |
+| Rust ThreadSanitizer on the whole suite in four modes and a 20 s soak, default and `tfdrip,tfregrow` (vector scan off) | no race; default passes, the lab build fails only the listed tests |
+| C++ ThreadSanitizer on the whole suite in four modes and a 20 s soak | pass, no race |
+| the stress tier's other legs, Go and Rust in both builds, C++: the racy regressions 300 times, three 60 s soaks, 1e9 fuzzer operations, two 5 min concurrent fuzzers | pass |
+
+Go's race runs first stopped at the tier's 30 min limit, with other suites on the host; the runs above are the same
+command with a longer limit.
+
+On x86-64 the library's code is the lab's before the merge, comments and one renamed function aside (Go and Rust; what the
+merge adds is arm64's): `bench/h2h` built from fad1436 and from this tree in one place has the same machine code (`.text`),
+byte for byte. Not run on this tree: arm64 hardware.
+
+### The gates' scripts
+
+- **The references are in the repository.** `rust-gates.sh` compared with outputs kept outside it, and `gates.sh` with
+  `lab/tp/expected-<build>/`, from before `main`'s fixes were ported. Both now compare with `lab/tp/expected-ported/<build>/`: the Go
+  reference's outputs at 26f6d86, unchanged, but for the snapshot check's, which are fad1436's. M4 (345b912) moved the
+  snapshot's stash gate, as its commit says; the answers are the same, and 03ccb41 on top of it leaves the bytes alone.
+  `GATES_REF=base` still compares with the old ones.
+- **A failing test no longer passes behind its expected output** in `gates.sh`: its pipelines end in `sed` or `grep`, whose
+  exit status hid the test's. The two velocity tests, which fail in the lab builds as Rust's do, are named and
+  judged by their output.
+- `gates.sh` has a regrow-digest step (`digest`), and `rust-gates.sh` exits 1 when a check fails or differs; it exited 0.
+- **CI runs the lab builds**: a `lab` job in `go.yml` and `rust.yml` runs these gates in `tfdrip` and `tfdrip,tfregrow`. The jobs'
+  steps were run by hand here, not yet on CI's hosts.
+
+### Left as they are
+
+- The four drip-log tests that fail in the lab builds (`TestConformance`, `TestMerge`, `TestUnitOfMatchesDivision`,
+  `TestCountsLastTouchWhole`) test what the drip log changes on purpose.
+- `touch` reads word0 again for the drip log after its count. A touch at the same tick in between can pair its newer log with
+  the older register. By reading, not by a test: only `Count` reads the log, `Upper` never does, and the pair counts at most
+  that other touch, whose event is real.
+- Whether `dripForget` is still needed after a hot entry's count, now that a touch is one swap: open. No test tells the
+  two apart in the `tfregrow` build.
+- No model covers S3 to S5 (the vector scan, the one-step, the full-line bits).
+- The fuzzer's tallies that the fixes moved beyond the saturated ones (one case: folded, low and evictions) were not traced
+  to a fix each.
+- `TestCheckAndTouchMatchesTouchSeen` depends on its fixed key (above).

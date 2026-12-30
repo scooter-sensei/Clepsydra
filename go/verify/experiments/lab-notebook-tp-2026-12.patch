@@ -1,9 +1,9 @@
 diff --git a/TP-RESULTS.md b/TP-RESULTS.md
 new file mode 100644
-index 0000000..c97e739
+index 0000000..704fbc2
 --- /dev/null
 +++ b/TP-RESULTS.md
-@@ -0,0 +1,551 @@
+@@ -0,0 +1,801 @@
 +# Throughput lab 2026-12
 +
 +Branch `lab/tp-2026-12` from `lab/sw-2026-11` (e6646c1); instruments at e4cc28f. Goal: Clepsydra
@@ -126,6 +126,22 @@ index 0000000..c97e739
 +  - the stage's own code changes, undone or altered one at a time, each fail a test.
 +- **Shared tags.** `TestAbandonedMoveKeepsCounts` with every cold key on a hot key's tag, 1,500 runs of the stage and
 +  of the last kept one: reported, with A29's signature checked on every high; any low fails the stage.
++
++## The rule (R3)
++
++The bar's reading in Rust. Written before the reading (2026-12-26) and committed after it, unchanged in what it judges.
++
++- **Before it**, an hour's soak (`TestStressSoak`, `TF_STRESS=1h`) of each language's lab build under its race
++  detector, one at a time. It fails on a race report, a test failure, a non-zero exit, or a run that ends before its
++  hour. No failure is expected.
++- **Arms**: the Rust lab build `rs-r2` (`lab/tp-rust` 5eb8ce9, `tfdrip,tfregrow`; sha256 745a0a23...), not rebuilt,
++  against the exact map. The map's runner and the traces are those of `lab/tp/pinned.txt`.
++- **Read once**: `set.sh rs:<rs-r2> map 12`, t12, 12 alternating pairs on each of the six floods.
++- **Met** only if every flood's median is at or above 1.00, on these 12 pairs alone: R2's quick look at the same
++  binary is not pooled. G and the ranges are reported and judge nothing. One thread is not run.
++- **Short** on any flood: the bar is reported as not met, with no rereading.
++- A stop at `quiet.sh` or `pinned.sh` before the first pair is no reading. A stop after the first pair, or a run the
++  host cuts off, is reported as a failure and not run again by default.
 +
 +## Readings
 +
@@ -555,3 +571,237 @@ index 0000000..c97e739
 +S0-S2 are worth about 11% at twelve threads and cost about 7% at one. Against the map the build is a quick look, not
 +a reading of the bar: four floods' medians are under 1.00, and every flood but light16x has pairs on both sides of
 +1.00. The bar is not met. Raw lines: `lab/tp/readings/r2-r1f.txt`, `r2-map.txt`, `r2-r1f-t1.txt`.
++
++## The bar in Rust (R3)
++
++`rs-r2` (`lab/tp-rust` 5eb8ce9) against the exact map on the Ryzen host, read once by R3's rule.
++
++### Soaks (R3)
++
++An hour each, 24 workers, `tfdrip,tfregrow`.
++
++| build | detector | operations | counts checked | lost | over `Upper` | result |
++|---|---|---|---|---|---|---|
++| Go, `lab/tp-r1ref` b2b003c | `-race` (vector scan off) | 578,855,256 | 173,655,061 | 0 | 0 | pass, no report |
++| Rust, `lab/tp-rust` 5eb8ce9 | ThreadSanitizer, vector scan on | 715,924,246 | 214,773,407 | 0 | 0 | pass, no report |
++
++### Against the map (R3, 12 pairs a flood, t12)
++
++| flood | median | range | pairs at or above 1.00 | bar |
++|---|---|---|---|---|
++| heavy1x | 1.0187 | 0.9647-1.1481 | 9 | met |
++| heavy2x | 0.9423 | 0.8723-1.0107 | 1 | short |
++| heavy4x | 0.8363 | 0.7813-1.0385 | 1 | short |
++| heavy8x | 0.9798 | 0.8695-1.1938 | 5 | short |
++| heavy16x | 1.0579 | 0.8425-1.2122 | 7 | met |
++| light16x | 1.2543 | 0.5430-1.4667 | 10 | met |
++
++G 1.0071, reported only. **The bar is not met in Rust**: three floods' medians are under 1.00, heavy4x's by 16%.
++
++The arm that runs first in a pair reads faster on most floods. Reported, not judged; the pairs alternate, so each
++flood's median holds six of each order. Medians by order:
++
++| flood | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x | G |
++|---|---|---|---|---|---|---|---|
++| Clepsydra first, 6 pairs | 1.0122 | 0.9681 | 0.8869 | 1.0721 | 1.1141 | 1.3064 | 1.0521 |
++| map first, 6 pairs | 1.0187 | 0.9083 | 0.8317 | 0.9409 | 0.9218 | 1.1976 | 0.9634 |
++
++heavy2x and heavy4x are short in both orders. heavy8x and heavy16x fall on either side of 1.00 by order, so their
++results, one short and one met, are close calls. The cause of the order's effect is not known. Raw lines:
++`lab/tp/readings/r3-map.txt`.
++
++## The overflow buckets fetched early, and a shorter hash (Rust only)
++
++Two changes to the Rust port, after a profile of `rs-r2` on heavy2x and heavy4x found no single step that covers
++heavy4x's gap: a touch that will read the overflow table prefetches the key's two buckets before it works on the main
++table (not under ConstantTime, nor in `CheckAndTouch`), and SipHash-1-3, the hash without `Config::key`, is written
++out for 8-byte keys instead of going through the standard library's hasher. `Config::key` stays SipHash-2-4. Built
++from 5eb8ce9; on the branch as 64849ce. The Go reference and the C++ port do not have them. No answer changes.
++
++### The rule
++
++Written before the reading (2026-12-28) and committed after it, word for word:
++
++> **Speed look: early fetch and faster hash. Written before the run (2026-12-28 12:06:38)**
++>
++> - Arms: rs-eh-new, sha256 adc078185679292d1cd655e1bba19ff9f847fe759ee6a79333375f72eabc032f (5eb8ce9 plus try-eh/both.patch,
++>   sha256 74c9fd5caedb951fcbd30da95d9dff8091a44d284f49a820f9c1dfbf90f5ee78); rs-eh-base, sha256 e6078e2ac7e5d9acb62c510c96957212b6e659931811e331d11f31683ee767de
++>   (5eb8ce9, built the same way); the exact map, pinned (lab/tp/pinned.txt). Both Rust arms: --features lab.
++> - Run once, from ~/lab-tp, 12 threads, 12 alternating pairs a flood, floods heavy2x and heavy4x:
++>   first new against map, then new against base (lab/tp/set.sh).
++> - New against map: a flood reaches 1.00 only if its median of these 12 pairs is at least 1.00. This is not the bar,
++>   which needs all six floods in one reading.
++> - New against base says whether the change helps; median, range and pairs at or above 1.00 are reported.
++> - Read once, no rereading, nothing pooled. A stop before the first pair is no reading; a stop after it is reported
++>   as a failure and not run again without the user's word.
++> - Host: Ryzen host, kernel 6.18.58.1-microsoft-standard-WSL2, Windows power plan Balanced, on AC. Antigravity not running.
++
++`both.patch` is that change on 5eb8ce9; 64849ce is the same change on 7c23e4b, whose library code is 5eb8ce9's. The
++binaries read are the patch's, not a build of 64849ce.
++
++### Gates
++
++| gate | result |
++|---|---|
++| the ten deterministic outputs, three builds | equal to the build without the change, byte for byte |
++| the unit suites, three builds, four modes | the seven new tests pass; the only failures are the listed drip-log ones, the same in both builds |
++| 36 traces in lockstep against the build without the change | same answers |
++| ThreadSanitizer, 11 legs | no data race; no test fails that passes without the change |
++| 16 faults put into the change | all caught |
++
++`TestCheckAndTouchMatchesTouchSeen` passes with its fixed key. With 200 other keys it fails on the same 72 in both
++builds, each time on its check that some answer was "never seen", not on an answer.
++
++### Speed
++
++Read once. t12, 12 pairs a flood, two floods.
++
++| flood | median | range | pairs at or above 1.00 |
++|---|---|---|---|
++| new / map, heavy2x | 0.9570 | 0.8946-1.0757 | 2 |
++| new / map, heavy4x | 0.8787 | 0.8199-1.0425 | 1 |
++| new / base, heavy2x | 1.0407 | 1.0280-1.0641 | 12 |
++| new / base, heavy4x | 1.0363 | 1.0266-1.0615 | 12 |
++
++The change is worth about 4% on both floods. **Neither reaches the map.** The reading covers two of the six floods, so
++it is not a reading of the bar, and R3's result stands. Raw lines: `lab/tp/readings/eh-map.txt`, `eh-base.txt`.
++
++## `main` merged into the lab (changes 105 to 128)
++
++The lab's Go and Rust carried `main`'s fixes since the port (R1) as commits of their own; its C++ port and its documents
++were still those of 8b3ba44, where the lab left `main`. Each of `main`'s commits was compared with the lab's code in
++each language by its added lines, and the lines the lab does not have were read. Where the two had both changed a file, the
++lab's side was kept:
++
++| `main` | Go | Rust | C++ |
++|---|---|---|---|
++| 105-123, 126: the fixes, the exact count, the fuzzers' checks | in the lab already | in the lab already | **missing, all of them**; now `main`'s |
++| 124: a hit's usual counts apart from the rare ones (speed only) | left out: the lab's `bump` also moves the drip log and its counts go through the one-step; its test `TestFullBucketRace` is in | not in `main`'s either | not in `main`'s either |
++| 125: the 16-byte swap on arm64 | missing; now in | missing; now in | missing; now in |
++| 127: the tests on 32-bit x86 | missing; now in | - | - |
++| 128: tests for fixes without one | in the lab already | in the lab already | now in |
++
++The lab changed no C++ file, so its `cpp/` is now `main`'s, file for file. With 125, `cpu.HasCAS2` is true on arm64, so
++the one-step (S4, S6) and the drip log's swaps run there for the first time.
++
++### Checks changed
++
++- **The high-count checks (W10b) run with shared tags again**, in the concurrent fuzzer and the soak, in Go and Rust.
++  They were off under `TF_CFUZZ_TAGS` and `TF_STRESS_TAGS` because a count could land in a same-tag newcomer (A29);
++  the one swap of both words closed that (A50). Eight runs of 45 s with tags shared 8 ways (fuzzer and soak, both languages,
++  default build and `tfdrip,tfregrow`) checked 315 million answers and found none high. With the swap split in two again,
++  Go's fuzzer finds a count one high (Upper 49 for 48 events, case 220) in 75 s; without the split, 75 s find none. Rust's
++  (`tfdrip,tfregrow`) finds three in 60 s under `TF_NOCAS2` (the first in case 52), and **none in a 60 s run with the 16-byte
++  swap**: there it takes one case run again (150 rounds each of cases 52 and 220 allowed; both fail). The right build passes
++  all 150 rounds of both. So a clean minute of the fuzzer is weak evidence for this fault. The soak's check never
++  finds it: two minutes each in Go and in both of Rust's modes, 72, 54 and 57 million answers, none high. It does find a plain double
++  count (one touch in 100,000 counted twice) within 20 s in both languages, with and without shared tags. The test for this
++  fault is `TestCountMovesWithLastTouch`, which fails on it in every run, in under a second (Go 5 of 5, Rust 3 of 3).
++- `TestCTBeginOwnStartAfterPlacing` (Go) calls until the clock is seen to move, as the Rust port's does: placing nothing
++  can end within one tick of a coarse clock (Windows).
++
++### Gates
++
++| gate | result |
++|---|---|
++| Go, default build: sanity, regression | pass |
++| Go, `tfdrip` and `tfdrip,tfregrow`: the suite in four modes | only the listed drip-log failures |
++| Go vet, three builds: 32-bit x86 and arm, arm64 Linux and macOS, x86-64 Windows (default and lab build) | pass |
++| Rust, default build: sanity, regression | pass |
++| Rust, `tfdrip` and `tfdrip,tfregrow`: the suite in four modes | only the listed drip-log failures |
++| Rust clippy, three builds: x86-64 Linux and Windows, arm64 Linux and macOS | pass |
++| Go and Rust as arm64 code (qemu-user, `-cpu max`), default and lab build, four modes | only the listed failures and the emulator's: the two huge-page tests (Go's start the test binary again, which fails there with an exec format error; Rust's read 0 kB of huge pages in `/proc/self/smaps`, where the host's view of the same process shows them), and Go's `TestCTPadEndIsDithered`, whose clock read is too slow there |
++| C++: sanity, regression | pass (zig's clang; GCC and MSVC have not built the four new tests) |
++| C++: clang-tidy 18 on `cpp/src` | clean |
++| Go, `gates.sh` equal, digest, snap, tallies and suites, three builds | equal to the stored outputs, but for the snapshot check's reference, which was older than the lab's M4 (below) |
++| Rust, `rust-gates.sh` sanity, regression, regrowdigest and tallies, three builds | equal to the stored outputs and the list of failures |
++| Go race detector on the whole suite, default and `tfdrip,tfregrow` | no race; default passes, the lab build fails the four listed drip-log tests |
++| Rust ThreadSanitizer on the whole suite in four modes and a 20 s soak, default and `tfdrip,tfregrow` (vector scan off) | no race; default passes, the lab build fails only the listed tests |
++| C++ ThreadSanitizer on the whole suite in four modes and a 20 s soak | pass, no race |
++| the stress tier's other legs, Go and Rust in both builds, C++: the racy regressions 300 times, three 60 s soaks, 1e9 fuzzer operations, two 5 min concurrent fuzzers | pass |
++
++Go's race runs first stopped at the tier's 30 min limit, with other suites on the host; the runs above are the same
++command with a longer limit.
++
++On x86-64 the library's code is the lab's before the merge, comments and one renamed function aside (Go and Rust; what the
++merge adds is arm64's): `bench/h2h` built from fad1436 and from this tree in one place has the same machine code (`.text`),
++byte for byte. Not run on this tree: arm64 hardware.
++
++### The gates' scripts
++
++- **The references are in the repository.** `rust-gates.sh` compared with outputs kept outside it, and `gates.sh` with
++  `lab/tp/expected-<build>/`, from before `main`'s fixes were ported. Both now compare with `lab/tp/expected-ported/<build>/`: the Go
++  reference's outputs at 26f6d86, unchanged, but for the snapshot check's, which are fad1436's. M4 (345b912) moved the
++  snapshot's stash gate, as its commit says; the answers are the same, and 03ccb41 on top of it leaves the bytes alone.
++  `GATES_REF=base` still compares with the old ones.
++- **A failing test no longer passes behind its expected output** in `gates.sh`: its pipelines end in `sed` or `grep`, whose
++  exit status hid the test's. The two velocity tests, which fail in the lab builds as Rust's do, are named and
++  judged by their output.
++- `gates.sh` has a regrow-digest step (`digest`), and `rust-gates.sh` exits 1 when a check fails or differs; it exited 0.
++- **CI runs the lab builds**: a `lab` job in `go.yml` and `rust.yml` runs these gates in `tfdrip` and `tfdrip,tfregrow`. The jobs'
++  steps were run by hand here, not yet on CI's hosts.
++
++### Left as they are
++
++- The four drip-log tests that fail in the lab builds (`TestConformance`, `TestMerge`, `TestUnitOfMatchesDivision`,
++  `TestCountsLastTouchWhole`) test what the drip log changes on purpose.
++- `touch` reads word0 again for the drip log after its count. A touch at the same tick in between can pair its newer log with
++  the older register. By reading, not by a test: only `Count` reads the log, `Upper` never does, and the pair counts at most
++  that other touch, whose event is real.
++- Whether `dripForget` is still needed after a hot entry's count, now that a touch is one swap: open. No test tells the
++  two apart in the `tfregrow` build.
++- No model covers S3 to S5 (the vector scan, the one-step, the full-line bits).
++- The fuzzer's tallies that the fixes moved beyond the saturated ones (one case: folded, low and evictions) were not traced
++  to a fix each.
++- `TestCheckAndTouchMatchesTouchSeen` depends on its fixed key (above).
++
++## The bar in Rust, the merged build
++
++The early fetch and the shorter hash were read on two floods only, so no reading of the bar held them. This one does.
++
++### The rule
++
++Written before the reading and committed after it, word for word:
++
++> **The bar in Rust again, on the merged build. Written before the run (2026-12-30 16:10:43)**
++>
++> - Arms: rs-merged, sha256 1a8828156de742ef05c6683651350225a65e7227a8582164de262be0240fd5a7: bench/h2h of this branch with
++>   main merged, --features lab, rustc 1.99.1 (rust/src is tree 1b22a37e6f51a81eb833f4c41ab07fa6b9df880e); the exact map, pinned (lab/tp/pinned.txt).
++> - The build has not been read. Its machine code (.text) equals, byte for byte, that of fad1436 built the same way and
++>   in the same place, the lab before the merge. The early fetch's reading was of another binary with the same change, on
++>   heavy2x and heavy4x alone, and neither reached 1.00.
++> - Run once, from ~/lab-tp, 12 threads, 12 alternating pairs a flood, all six floods, by lab/tp/set.sh.
++> - The bar: met only if the median ratio of every one of the six floods is at least 1.00, on these 12 pairs alone.
++>   Nothing is pooled with an earlier reading. The geometric mean, the ranges and the pairs at or above 1.00 are
++>   reported and judge nothing.
++> - Read once, no rereading. A stop at quiet.sh or pinned.sh before the first pair is no reading; a stop after it is
++>   reported as a failure and not run again without the user's word.
++> - Host: Ryzen host, kernel 6.18.58.1-microsoft-standard-WSL2, Windows power plan Balanced, on AC. Antigravity not running.
++
++The branch's `rust/src` differs from the tree the rule names by one comment in a test.
++
++### Against the map, the merged build (12 pairs a flood, t12)
++
++Read once.
++
++| flood | median | range | pairs at or above 1.00 | bar |
++|---|---|---|---|---|
++| heavy1x | 1.0392 | 0.9838-1.2410 | 11 | met |
++| heavy2x | 0.9466 | 0.8789-1.0342 | 1 | short |
++| heavy4x | 0.8857 | 0.8515-0.9682 | 0 | short |
++| heavy8x | 0.9943 | 0.9231-1.1035 | 5 | short |
++| heavy16x | 0.9845 | 0.5657-1.2542 | 3 | short |
++| light16x | 1.2384 | 1.1186-1.3670 | 12 | met |
++
++G 1.0092, reported only. **The bar is not met**: heavy2x, heavy4x, heavy8x and heavy16x are short, heavy4x by 11%.
++heavy8x and heavy16x are within 2% of 1.00. Medians by order:
++
++| flood | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x | G |
++|---|---|---|---|---|---|---|---|
++| Clepsydra first, 6 pairs | 1.0276 | 0.9476 | 0.9093 | 1.0248 | 0.9674 | 1.2513 | 1.0158 |
++| map first, 6 pairs | 1.0410 | 0.9267 | 0.8749 | 0.9652 | 0.9926 | 1.2333 | 0.9995 |
++
++heavy2x, heavy4x and heavy16x are short in both orders; heavy8x falls on either side of 1.00 by order. Two of heavy16x's
++pairs read far below the rest (0.5657 and 0.7049, Clepsydra's rate down and the map's not); they are kept, and the cause is not known. R3's
++reading (R2's build) had heavy16x at 1.0579. The two readings are of different builds in different sets, so the differences
++between them say nothing of the changes. Raw lines: `lab/tp/readings/merged-map.txt`.

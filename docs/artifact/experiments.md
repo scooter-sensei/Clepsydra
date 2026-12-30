@@ -437,7 +437,7 @@ Mean MAE is the same within 0.001, and the 60 s error is **0.038 vs 0.024**. The
 | drip-log | 8b3ba44 and later | lab/sw-2026-11's arm W4c (with sw-information): with the build tag `tfdrip`, word0 = fp(16), displaced, saturated, valid(1), drip log(11), last touch(34) (`MaxTick` 2^34-1); every event shifts its gap to the touch before into the log as a unary code in quanta of unit/16 (`next0`, in the CAS that moves the last touch; one push per touch, a retry pushing again only into a history from before it); a gap of 11 quanta or more sets the field to all ones and valid; a count at a later unit than its event, a summed history in `Merge` and a word written without the log clear the valid bit; `Count` reads a valid log with the register and onset when the window cuts a bucket (`dripCount`: logged events out of their buckets, counted by quantum, each bucket's other events spread below the bound the field's cut code gives). Without the tag nothing changes (`drip_off.go`). Checked: applies to 8b3ba44, vets with and without the tag | [below](#the-lab-branches-every-arm-and-where-it-is-recorded) |
 | wrapped-last-touch-w5a, wrapped-last-touch | after drip-log | lab/sw-2026-11's arms W5a and W5b/W5c: -w5a reads every stored tick through `lastOf(w0, ref)` and writes it through `tsOf` (no behaviour change); the second (which contains -w5a) makes the `tfdrip` build's stored last touch wrap at 34 bits, read against the caller's tick, with `MaxTick` 2^46-1 for callers and Horizon at most 2^31 ticks: the decay cursor never skips ahead and sweeps the stash's and wait room's sets with its lines, a step 2^30 ticks behind its bound sweeps 64 lines, and a call 2^31 behind catches the whole table up first (`wrap.go`); `TestWrapAlias` (a key unseen a whole wrap later, idle, with other keys' calls, from the stash), `TF_TICK_OFFSET` for `TestAnswerDigest`, and `TestWrapTranslateDiverge` (`TF_EXP=1`: one digest cell at two offsets in lockstep). Checked: applies after drip-log, vets, `TestWrapAlias` passes | [below](#the-lab-branches-every-arm-and-where-it-is-recorded) |
 | lab-notebook-sw-2026-11 | 8b3ba44 and later (`git apply` from the root) | the notebook of lab/sw-2026-11, `SW-RESULTS.md`: each arm's rule, reading and verdict, W1 to W16; the raw readings and scripts are on the lab's branches under `lab/` | [below](#the-lab-branches-every-arm-and-where-it-is-recorded) |
-| lab-notebook-tp-2026-12 | e6646c1 and later (`git apply` from the root) | the notebook of lab/tp-2026-12, `TP-RESULTS.md`: the rules, gates and speed readings of S0 to S6 and the Rust port's R1 and R2; the raw readings are on the branch under `lab/tp/readings/` | [below](#the-lab-branches-every-arm-and-where-it-is-recorded) |
+| lab-notebook-tp-2026-12 | e6646c1 and later (`git apply` from the root) | the notebook of lab/tp-2026-12, `TP-RESULTS.md`: the rules, gates and speed readings of S0 to S6, the Rust port's R1 and R2, the bar's reading in Rust (R3), the early fetch and shorter hash, the merge of `main` into the lab, and the bar's reading on the merged build; the raw readings are on `lab/throughput` under `lab/tp/readings/` | [below](#the-lab-branches-every-arm-and-where-it-is-recorded) |
 
 ## The lab branches: every arm and where it is recorded
 
@@ -548,7 +548,7 @@ The audit's other arms were proposed and not run; each gap is stated where its c
 
 **lab/h2h-2026-11** (from c0000a1)
 
-The head-to-head lab: the floods of [head-to-head.md](head-to-head.md) faster on the Ryzen host at the same bytes per key, with no answer worse, each arm's rule committed before its reading (6a41545; H6's 0eec769). Its notebook (`H2H-RESULTS.md`, every reading in `lab/`) is on `lab/h2h-2026-11`, each arm on a branch of its own (`lab/h2h-H0` … `lab/h2h-H6`) and their combination on `lab/h2h-stack`. The branches are kept while H1, H4 and H6 wait for decisions ([paper §8.4](../paper/08-limitations.md#84-decisions-left-to-the-user)).
+The head-to-head lab: the floods of [head-to-head.md](head-to-head.md) faster on the Ryzen host at the same bytes per key, with no answer worse, each arm's rule committed before its reading (6a41545; H6's 0eec769). Its notebook (`H2H-RESULTS.md`, every reading in `lab/`) is on `lab/h2h-2026-11`, each arm on a branch of its own (`lab/h2h-H0` … `lab/h2h-H6`) and their combination on `lab/h2h-stack`. The commits are kept, on `lab/parked-experiments`, while H1, H4 and H6 wait for decisions ([paper §8.4](../paper/08-limitations.md#84-decisions-left-to-the-user)).
 
 | Arm | Verdict | Recorded as | Code |
 |---|---|---|---|
@@ -563,7 +563,7 @@ The head-to-head lab: the floods of [head-to-head.md](head-to-head.md) faster on
 
 **lab/bio-2026-11** (from f430207)
 
-Mechanisms taken from biology, each arm's rule committed before its reading, but for B1b and B1c, whose rules were written after B1's work reading and say so. It ran on the WSL2 guest of the Ryzen host without performance counters: its ns/op are 3 interleaved rounds in one test binary (B1's rule named 8), indicative only; the deterministic readings (answers, counters, lines touched) are what the verdicts rest on. The branch is in a clone outside this repository; its notebook and code are the three patches above. No arm has a claim id: none was read by the claims' own checks.
+Mechanisms taken from biology, each arm's rule committed before its reading, but for B1b and B1c, whose rules were written after B1's work reading and say so. It ran on the WSL2 guest of the Ryzen host without performance counters: its ns/op are 3 interleaved rounds in one test binary (B1's rule named 8), indicative only; the deterministic readings (answers, counters, lines touched) are what the verdicts rest on. Its notebook and code are the three patches above, and its commits are on `lab/parked-experiments`. No arm has a claim id: none was read by the claims' own checks.
 
 | Arm | Verdict | Recorded as | Code |
 |---|---|---|---|
@@ -574,7 +574,7 @@ Mechanisms taken from biology, each arm's rule committed before its reading, but
 
 **lab/bio2-2026-11** (from 2959e45)
 
-More mechanisms taken from biology, both arms models read by deterministic counts (nothing is timed), each arm's rule committed before its reading, but for B5b, whose rule was written after B5's reading and says so. It ran on the WSL2 guest of the Ryzen host. The branch is in a clone outside this repository; its notebook and code are the three patches above. No arm has a claim id: none was read by the claims' own checks.
+More mechanisms taken from biology, both arms models read by deterministic counts (nothing is timed), each arm's rule committed before its reading, but for B5b, whose rule was written after B5's reading and says so. It ran on the WSL2 guest of the Ryzen host. Its notebook and code are the three patches above, and its commits are on `lab/parked-experiments`. No arm has a claim id: none was read by the claims' own checks.
 
 | Arm | Verdict | Recorded as | Code |
 |---|---|---|---|
@@ -586,7 +586,7 @@ Two postulates are written in the notebook and were not run: B6, an arena for ho
 
 **lab/bio3-2026-11** (from a3cf1ba)
 
-A third set of mechanisms taken from biology, each arm's rule committed before its reading, but for B8b and B9b, whose rules were written after the reading of B8 and B9 and say so. B8 and B8b ran the filter itself and count placements and answers; B9 and B9b are placement models. Nothing is timed. It ran on the WSL2 guest of the Ryzen host. The branch is in a clone outside this repository; its notebook and code are the three patches above. No arm has a claim id: none was read by the claims' own checks.
+A third set of mechanisms taken from biology, each arm's rule committed before its reading, but for B8b and B9b, whose rules were written after the reading of B8 and B9 and say so. B8 and B8b ran the filter itself and count placements and answers; B9 and B9b are placement models. Nothing is timed. It ran on the WSL2 guest of the Ryzen host. Its notebook and code are the three patches above, and its commits are on `lab/parked-experiments`. No arm has a claim id: none was read by the claims' own checks.
 
 | Arm | Verdict | Recorded as | Code |
 |---|---|---|---|
@@ -599,7 +599,7 @@ Two postulates are written in the notebook and were not run: B10, a reclaimer wi
 
 **lab/bio4-2026-11** (from 145dd52)
 
-A fourth set of mechanisms taken from biology, each arm's rule committed before its reading, but for B12b, whose rule was written after B12's reading and says so; B12b's rule was in the tree before its reading but committed after the reading began (a commit step failed unnoticed), its text unchanged, as the notebook records. Every arm ran the filter itself, none a model: the verdicts rest on deterministic counts, the test tiers and the concurrent checks, and the one timing is 3 interleaved rounds in one test binary, indicative only. It ran on the WSL2 guest of the Ryzen host. The branch is in a clone outside this repository; its notebook and code are the three patches above. No arm has a claim id: none was read by the claims' own checks.
+A fourth set of mechanisms taken from biology, each arm's rule committed before its reading, but for B12b, whose rule was written after B12's reading and says so; B12b's rule was in the tree before its reading but committed after the reading began (a commit step failed unnoticed), its text unchanged, as the notebook records. Every arm ran the filter itself, none a model: the verdicts rest on deterministic counts, the test tiers and the concurrent checks, and the one timing is 3 interleaved rounds in one test binary, indicative only. It ran on the WSL2 guest of the Ryzen host. Its notebook and code are the three patches above, and its commits are on `lab/parked-experiments`. No arm has a claim id: none was read by the claims' own checks.
 
 | Arm | Verdict | Recorded as | Code |
 |---|---|---|---|
@@ -612,7 +612,7 @@ Three postulates are written in the notebook and were not run: B14, an evergreen
 
 **lab/sw-2026-11** (from 8b3ba44)
 
-The short-window lab: target 7's gap, which the record held to be one of information near now (D18, D19, E34, E59; the 1 s window 0.1671 of a 0.0671 mean), priced first as models and then built on the filter, each arm's rule committed before its reading; W4b's, W4c's and W5c's rules were written after the reading of the arm before them and say so. The models are deterministic; the filter's arms rest on `tfbench -exact`, the answer digest, the test tiers in every mode and the concurrent checks under the race detector; speed is 3 interleaved rounds in one binary, indicative only. It ran on the WSL2 guest of the Ryzen host. The branches are `lab/sw-2026-11`, `lab/sw-w5`, `lab/sw-w5b` and `lab/sw-w16-reading`; the notebook (`SW-RESULTS.md`, with each rule and reading) is the patch above and the raw outputs are on the branches. No arm has a claim id, no target status is changed, and nothing is adopted: the drip log is behind the build tags `tfdrip` and `tfregrow`.
+The short-window lab: target 7's gap, which the record held to be one of information near now (D18, D19, E34, E59; the 1 s window 0.1671 of a 0.0671 mean), priced first as models and then built on the filter, each arm's rule committed before its reading; W4b's, W4c's and W5c's rules were written after the reading of the arm before them and say so. The models are deterministic; the filter's arms rest on `tfbench -exact`, the answer digest, the test tiers in every mode and the concurrent checks under the race detector; speed is 3 interleaved rounds in one binary, indicative only. It ran on the WSL2 guest of the Ryzen host. The branches are `lab/sw-2026-11`, `lab/sw-w5`, `lab/sw-w5b` and `lab/sw-w16-reading`; the notebook (`SW-RESULTS.md`, with each rule and reading) is the patch above and the raw outputs are on the branches (under `lab/` on `lab/throughput`). No arm has a claim id, no target status is changed, and nothing is adopted: the drip log is behind the build tags `tfdrip` and `tfregrow`.
 
 | Arm | Verdict | Recorded as | Code |
 |---|---|---|---|
@@ -641,7 +641,7 @@ Where it leaves the weakness, at the same 16 bytes a slot: target 7's metric 0.0
 
 **lab/tp-2026-12** (from e6646c1)
 
-The throughput lab: the drip-log build (`tfdrip,tfregrow`) against the head-to-head's exact map at twelve threads, bar 1.00 on each of six floods. Branches `lab/tp-2026-12` (notebook `TP-RESULTS.md`, gates and raw readings), the stages `lab/tp-s0` to `lab/tp-s6`, the Go reference `lab/tp-r1ref` and the Rust port `lab/tp-rust`; the notebook is the patch above. Nothing is adopted. Ryzen host.
+The throughput lab: the drip-log build (`tfdrip,tfregrow`) against the head-to-head's exact map at twelve threads, bar 1.00 on each of six floods. Branches `lab/tp-2026-12` (notebook `TP-RESULTS.md`, gates and raw readings), the stages `lab/tp-s0` to `lab/tp-s6`, the Go reference `lab/tp-r1ref` and the Rust port `lab/tp-rust`, all now part of `lab/throughput`; the notebook is the patch above. Nothing is adopted. Ryzen host.
 
 | Stage | Reading (geometric mean over the six floods, t12) |
 |---|---|
@@ -650,8 +650,11 @@ The throughput lab: the drip-log build (`tfdrip,tfregrow`) against the head-to-h
 | S6 the one-step takes emptied logs | kept, 1.1161 of S5; 0.8010 of the map |
 | R1 the Rust port of the drip build | 0.8509 of the map |
 | R2 S0-S2 in the Rust port | 1.1129 of R1, 0.9304 of it at one thread; 0.9825 of the map |
+| R3 the bar, read once: R2's build against the map, 12 pairs a flood | **not met**: heavy2x 0.9423, heavy4x 0.8363 and heavy8x 0.9798 are under 1.00; heavy1x 1.0187, heavy16x 1.0579 and light16x 1.2543 are not. 1.0071 of the map |
+| the overflow buckets fetched early and SipHash-1-3 inlined (64849ce; Rust only), on two floods | 1.0407 of the build before on heavy2x and 1.0363 on heavy4x, ahead in all 24 pairs; 0.9570 and 0.8787 of the map |
+| the bar, read once more: the lab with `main` merged and the early fetch, against the map, 12 pairs a flood | **not met**: heavy2x 0.9466, heavy4x 0.8857, heavy8x 0.9943 and heavy16x 0.9845 are under 1.00; heavy1x 1.0392 and light16x 1.2384 are not. 1.0092 of the map |
 
-The bar is not met: after R2 four floods' medians against the map are under 1.00, on a six-pair look.
+The bar is not met in either reading of it: it asks every flood's median to be at or above 1.00. Three were under it in R3, heavy4x by 16%, and four in the merged build's, heavy4x by 11%. The early fetch narrows heavy2x and heavy4x and closes neither; its own reading covers those two floods, so it is not a reading of the bar. An hour's soak of each language's lab build under its race detector passed before R3.
 
 **agy/flood** (from 2743307): the 4x and 8x floods
 

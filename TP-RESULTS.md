@@ -632,3 +632,30 @@ Written before the reading (2026-12-28) and committed after it, word for word:
 
 `both.patch` is that change on 5eb8ce9; 64849ce is the same change on 7c23e4b, whose library code is 5eb8ce9's. The
 binaries read are the patch's, not a build of 64849ce.
+
+### Gates
+
+| gate | result |
+|---|---|
+| the ten deterministic outputs, three builds | equal to the build without the change, byte for byte |
+| the unit suites, three builds, four modes | the seven new tests pass; the only failures are the listed drip-log ones, the same in both builds |
+| 36 traces in lockstep against the build without the change | same answers |
+| ThreadSanitizer, 11 legs | no data race; no test fails that passes without the change |
+| 16 faults put into the change | all caught |
+
+`TestCheckAndTouchMatchesTouchSeen` passes with its fixed key. With 200 other keys it fails on the same 72 in both
+builds, each time on its check that some answer was "never seen", not on an answer.
+
+### Speed
+
+Read once. t12, 12 pairs a flood, two floods.
+
+| flood | median | range | pairs at or above 1.00 |
+|---|---|---|---|
+| new / map, heavy2x | 0.9570 | 0.8946-1.0757 | 2 |
+| new / map, heavy4x | 0.8787 | 0.8199-1.0425 | 1 |
+| new / base, heavy2x | 1.0407 | 1.0280-1.0641 | 12 |
+| new / base, heavy4x | 1.0363 | 1.0266-1.0615 | 12 |
+
+The change is worth about 4% on both floods. **Neither reaches the map.** The reading covers two of the six floods, so
+it is not a reading of the bar, and R3's result stands. Raw lines: `lab/tp/readings/eh-map.txt`, `eh-base.txt`.

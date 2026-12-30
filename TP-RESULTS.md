@@ -748,3 +748,26 @@ byte for byte. Not run on this tree: arm64 hardware.
 - The fuzzer's tallies that the fixes moved beyond the saturated ones (one case: folded, low and evictions) were not traced
   to a fix each.
 - `TestCheckAndTouchMatchesTouchSeen` depends on its fixed key (above).
+
+## The bar in Rust, the merged build
+
+The early fetch and the shorter hash were read on two floods only, so no reading of the bar held them. This one does.
+
+### The rule
+
+Written before the reading and committed after it, word for word:
+
+> **The bar in Rust again, on the merged build. Written before the run (2026-12-30 16:10:43)**
+>
+> - Arms: rs-merged, sha256 1a8828156de742ef05c6683651350225a65e7227a8582164de262be0240fd5a7: bench/h2h of this branch with
+>   main merged, --features lab, rustc 1.99.1 (rust/src is tree 1b22a37e6f51a81eb833f4c41ab07fa6b9df880e); the exact map, pinned (lab/tp/pinned.txt).
+> - The build has not been read. Its machine code (.text) equals, byte for byte, that of fad1436 built the same way and
+>   in the same place, the lab before the merge. The early fetch's reading was of another binary with the same change, on
+>   heavy2x and heavy4x alone, and neither reached 1.00.
+> - Run once, from ~/lab-tp, 12 threads, 12 alternating pairs a flood, all six floods, by lab/tp/set.sh.
+> - The bar: met only if the median ratio of every one of the six floods is at least 1.00, on these 12 pairs alone.
+>   Nothing is pooled with an earlier reading. The geometric mean, the ranges and the pairs at or above 1.00 are
+>   reported and judge nothing.
+> - Read once, no rereading. A stop at quiet.sh or pinned.sh before the first pair is no reading; a stop after it is
+>   reported as a failure and not run again without the user's word.
+> - Host: Ryzen host, kernel 6.18.58.1-microsoft-standard-WSL2, Windows power plan Balanced, on AC. Antigravity not running.

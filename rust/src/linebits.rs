@@ -176,7 +176,6 @@ impl Core {
     /// warmAltsUnlessFull is warm_alts for the alternate lines whose bit
     /// doesn't hold at quarter q: the depth-0 search skips those.
     pub(crate) fn warm_alts_unless_full(&self, lines: [u64; 2], q: u64) {
-        let mut sink = 0u64;
         for line in lines {
             let base = (line * WORDS_PER_LINE) as isize;
             let mut s = 0;
@@ -185,12 +184,11 @@ impl Core {
                 if w0 != 0 {
                     let a = self.alt(line, w0 >> 48);
                     if !self.line_is_full(a, q) {
-                        sink = sink.wrapping_add(ld(&self.words[(a * WORDS_PER_LINE) as usize]));
+                        crate::cpu::prefetch(&self.words[(a * WORDS_PER_LINE) as usize]);
                     }
                 }
                 s += 2;
             }
         }
-        std::hint::black_box(sink);
     }
 }

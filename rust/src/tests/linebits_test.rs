@@ -15,7 +15,7 @@ use crate::{Config, Filter, Result};
 
 /// fullLine fills line's slots with entries last touched at last (made-up
 /// fingerprints and tags, one event each) and returns its first word index.
-fn full_line(f: &Filter, line: u64, last: u64) -> isize {
+pub(super) fn full_line(f: &Filter, line: u64, last: u64) -> isize {
     let base = (line * WORDS_PER_LINE) as isize;
     let mut s = 0;
     while s < WORDS_PER_LINE as isize {

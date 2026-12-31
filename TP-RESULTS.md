@@ -813,3 +813,157 @@ heavy2x, heavy4x and heavy16x are short in both orders; heavy8x falls on either 
 pairs read far below the rest (0.5657 and 0.7049, Clepsydra's rate down and the map's not); they are kept, and the cause is not known. R3's
 reading (R2's build) had heavy16x at 1.0579. The two readings are of different builds in different sets, so the differences
 between them say nothing of the changes. Raw lines: `lab/tp/readings/merged-map.txt`.
+
+## A cheaper search in a full table (Rust only)
+
+Under a flood larger than the table most new keys' cuckoo searches fail, so whatever a failing search does besides
+searching is paid at nearly every first touch. Three changes in `rust/src/cuckoo.rs` and `rust/src/linebits.rs`:
+
+- `claim_at` stops calling `relocate` once the search budget is spent. The call only returned false.
+- The search pressure is stored only when it moves. It rests at 65,536 in an overfull table and at 7 or less in one with
+  room, and there every search stored the value it had read, which passed the line between cores at every first touch.
+- The entries' alternate lines are prefetched before the search instead of loaded into a discarded sum.
+
+The Go reference and the C++ port have none of the three. **The bar has not been read again**, and the speed below is
+not a reading of it.
+
+### Answers
+
+- One thread: the same, byte for byte, on all six floods, with `lto=fat` too. The builds compared had one fixed hash key
+  written in, since a filter without `Config::key` draws its own.
+- The first change is the same in every build and mode: `relocate` returns false on a spent budget before it counts,
+  writes or runs a hook.
+- Under threads the second differs on purpose. A search that ends at the value it read used to write that value over a
+  newer one from another core; now the newer one stays (`TestPressureStoredWhenItMoves`). The pressure is a moving
+  average that was always updated without a swap, and it only sets how long a search tries.
+- The third drops a read of shared words whose value went nowhere; the search reads the lines itself.
+- Nothing in the models, the specification or `docs/paper/05-concurrency.md` rests on the pressure's store or on these loads
+  (`docs/paper/03-design.md` describes the loads, which are the reference's). In ConstantTime whether the store happens
+  depends on the pressure alone, on which the search's length depended already, not on the key.
+- ThreadSanitizer can't judge the last two: the store is atomic and a prefetch is no access. Its runs below are a
+  regression check.
+
+### Gates
+
+| gate | default | `tfdrip` | `tfdrip,tfregrow` |
+|---|---|---|---|
+| `rust-gates.sh` sanity: clippy, rustfmt, rustdoc, doctests, smoke, the suite in four modes | pass | only the listed failures | only the listed failures |
+| the ten deterministic outputs, the tallies; the regrow digest in the lab builds | equal | equal | equal |
+| the stress tier: racy regressions 300 times, three 60 s soaks, 1e9 fuzzer operations, two 5 min concurrent fuzzers | pass | pass | pass |
+| ThreadSanitizer: the suite in four modes, a 20 s soak | pass, no report | only the listed failures, no report | only the listed failures, no report |
+| ConstantTime's timing (`TestTimingLeak`, 3 µs pad, 3 runs of each build): the largest KS distance, without the change and with it | 0.021, 0.020 | not run | 0.015, 0.016 |
+
+The stress and race runs of the default and `tfregrow` builds were before `TestPressureStoredWhenItMoves` was added, the
+`tfdrip` build's after; the library is the same. With the pressure stored after every search again that test fails, plain,
+in ConstantTime and in Background.
+
+### Speed
+
+Ryzen host, 12 threads, no map runs in between (see below). Each round runs every build once over the floods, in an order
+shuffled per round; a cell is the median of the nine per-round ratios.
+
+| against the build without the change | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x |
+|---|---|---|---|---|---|---|
+| a second copy of that build | 1.0025 | 0.9995 | 0.9903 | 1.0053 | 0.9981 | 1.0002 |
+| the change | 1.0743 | 1.0689 | 1.0501 | 1.0625 | 1.0596 | 1.2092 |
+| the change and `lto=fat` | 1.1699 | 1.1292 | 1.1352 | 1.1357 | 1.1282 | 1.2208 |
+
+The change is ahead in 8 or 9 of the 9 rounds on every flood. By part, each against the step before it:
+
+| part | heavy2x | heavy4x | heavy8x |
+|---|---|---|---|
+| no call on a spent budget | 1.0326 (7 of 9) | 1.0375 (9) | 1.0547 (9) |
+| the pressure stored when it moves | 1.0165 (8) | 1.0293 (9) | 1.0128 (9) |
+| prefetches for loads | 1.0253 (9) | 1.0207 (8) | 1.0086 (6) |
+
+The prefetches were measured on a build that also held two changes since dropped (a short path for a repeat in the same
+tick, and leaving the search's loops early), neither separable from noise; on heavy8x their own gain is not either.
+Reading the overflow table before the 16-byte swap and prefetching the victim's stash set gave nothing either (0.98 to
+1.01 in `parts.txt`: `v-prescan`, `v-stashpf`) and are not in.
+
+`bench/ab.sh` against ebdb4ad, 8 alternating rounds, ratio of the medians (under 1 is faster); one thread, but for
+CheckAndTouchParallel:
+
+| benchmark | default build | `tfdrip,tfregrow` |
+|---|---|---|
+| InsertNearFull | 0.78 | 0.74 |
+| CheckAndTouchMissInsert | 0.80 | 0.80 |
+| InsertSaturated | 0.82 | 0.81 |
+| InsertSteady | 0.88 | 0.85 |
+| CheckAndTouchParallel | 0.91 | 1.00 |
+| CheckAndTouchHit, CheckAndTouchHitHot, CheckAndTouchBatch, TouchAndCount, VelocityCount | 0.98 to 1.01 | 0.99 to 1.02 |
+| ContainsAbsent, VelocityCountHot | 1.00, 1.01 | not run |
+
+CheckAndTouchParallel's first arm scattered in the default build (its fastest runs are equal), so 0.91 is not a gain.
+
+The prefetches by themselves, against the same change with the loads put back (default build, 10 alternating rounds,
+median of the per-round ratios, under 1 is faster):
+
+| benchmark | table | ratio |
+|---|---|---|
+| InsertNearFull | about 5 MB | 0.78, faster in 10 of 10 |
+| InsertSteady | about 20 MB | 0.87, faster in 10 |
+| InsertSaturated | about 5 MB | 1.00, faster in 5 |
+| InsertNearFull | about 0.6 MB, within the 4 MB last-level cache | 0.95, faster in 10 |
+| InsertSaturated | about 0.6 MB | 1.01, faster in 2 |
+
+So at one thread the prefetches make the gain where searches still find room and the other two parts where they fail. On a
+table that fits the cache the prefetches cost these two benchmarks 1% at most.
+
+What taking a part out altogether gives, which changes the answers: the most that work on it could gain.
+
+| taken out | heavy4x | heavy2x |
+|---|---|---|
+| the overflow read on repeat hits, and its prefetch | 1.24 | 1.15 |
+| the overflow add | 1.30 | 1.18 |
+| the stash put | 1.49 | 1.34 |
+| the relocation search | 1.08 | 1.09 |
+| SipHash, for a multiply hash | 1.09 | 1.06 |
+| the decay step | 1.01 | 1.00 |
+
+These nest and don't add up: without the add or the stash the overflow table stays empty, and the read on hits goes too.
+Ratios of medians of 7 runs.
+
+### A map run changes the runs after it
+
+Either arm's rate can depend on what ran just before by more than this change is worth. Medians, Mops/s, of the build
+without the change and of the pinned map:
+
+| | in the merged build's reading (alternating pairs) | no map runs | 12 s of idle before every run | right after a map run of the same flood |
+|---|---|---|---|---|
+| Clepsydra, heavy16x | 40.7 | 48.8 | 48.2 | |
+| the map, heavy4x | 56.6 | | 46.3 | 58.8 |
+
+The first column is the reading's, a day before the others. It fits a map run that slows a Clepsydra run after it on
+heavy16x (on the other floods Clepsydra's three rates lie within about 5%) and speeds up a map run after it, so
+neither order of the arms can be taken as neutral. With the 12 s of idle all six floods read above 1.00 (heavy4x
+1.072), on every flood but heavy16x because the map slows down; with Clepsydra idle before its run and the map right
+after one of its own, heavy4x reads 0.887, heavy2x 0.975 and heavy8x 0.952. Six pairs each, for diagnosis: neither is
+the bar's method. This is a possible cause of the order effect in R3's reading, which was left open there. The
+mechanism is not known; memory handed back to the host between runs (free page reporting in the WSL guest) would
+fit, and was not tested.
+
+Raw lines, in `lab/tp/search-cost/`: `candidate.txt`, `parts.txt`, `prefetch.txt`, `ceilings.txt`, `pause-12s.txt`,
+`after-map.txt`; `bench-ab.txt`, `prefetch-1t.txt` (`C` the change, `L` with the loads; `small`: InsertSteady's table is the
+same in both) and `timing.txt`. Builds of `bench/h2h --features lab`: `rs-base` is ebdb4ad's (sha256
+9bcb0630dcf252d4a325e1004ddad68434811cd0fe8d0c36828642c6a8b11918), `v-final` the change's
+(c274b48edb5549d181b4b7d20081779e41d5f8c1f7b997b908484d19b51d518e), `v-stack+b2` the one the prefetches were measured on.
+
+### Looks at the map
+
+The change was run against the map before any rule for a reading was written: six alternating pairs a flood, in the
+reading's shape. These are not a reading and can't stand for one; they are here because they were seen.
+
+| median of 6 pairs, against the map | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x |
+|---|---|---|---|---|---|---|
+| the change | 1.178 | 0.867 | 0.960 | 1.133 | 1.100 | 1.480 |
+| the change and `lto=fat` | 1.283 | 1.080 | 1.013 | 1.114 | 1.158 | 1.420 |
+
+Without `lto=fat` two floods are under 1.00, so nothing here suggests that the bar is met. Raw lines: `look-map.txt`,
+`look-map-lto.txt`, in the same folder.
+
+### Left open
+
+- Whether the bar's build may use `lto=fat`, and how its pairs are run given the effect above.
+- The Go reference and the C++ port keep the old search.
+- The arm64 and Windows builds compile and pass clippy with the change; neither has run it.

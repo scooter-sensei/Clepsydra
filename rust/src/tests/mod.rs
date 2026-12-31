@@ -47,6 +47,7 @@ mod merge_test;
 mod onestep_test;
 mod overflowread_test;
 mod placement_test;
+mod pressure_test;
 mod properties_test;
 mod race_test;
 mod rate_test;

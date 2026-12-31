@@ -1,0 +1,30 @@
+== default build
+A = ebdb4ad
+B = .
+benchmark (ns/op)                       A min   A median      B min   B median     B/A
+BenchmarkCheckAndTouchParallel-12        20.8       23.9       20.8       21.7    0.91
+BenchmarkCheckAndTouchBatch-12           68.9       69.3       68.4       68.9    0.99
+BenchmarkCheckAndTouchHit-12            163.2      164.0      162.9      164.5    1.00
+BenchmarkContainsAbsent-12              114.0      116.3      115.2      116.4    1.00
+BenchmarkTouchAndCount-12               187.7      189.5      184.6      185.9    0.98
+BenchmarkInsertNearFull-12             4495.4     4560.1     3483.6     3560.5    0.78
+BenchmarkInsertSteady-12                386.3      389.7      337.6      342.0    0.88
+BenchmarkInsertSaturated-12             838.1      843.9      686.2      694.4    0.82
+BenchmarkCheckAndTouchHitHot-12          57.5       59.0       58.1       58.2    0.99
+BenchmarkVelocityCount-12               152.9      154.0      153.4      155.1    1.01
+BenchmarkCheckAndTouchMissInsert-12     1264.5     1270.3     1003.7     1010.6    0.80
+BenchmarkVelocityCountHot-12             55.3       55.7       55.6       56.1    1.01
+== tfdrip,tfregrow
+A = ebdb4ad
+B = .
+benchmark (ns/op)                       A min   A median      B min   B median     B/A
+BenchmarkCheckAndTouchParallel-12        21.5       22.1       21.9       22.0    1.00
+BenchmarkCheckAndTouchBatch-12           80.3       81.0       80.4       82.2    1.02
+BenchmarkCheckAndTouchHit-12            172.4      173.2      171.9      173.8    1.00
+BenchmarkTouchAndCount-12               189.8      192.1      189.2      190.3    0.99
+BenchmarkInsertNearFull-12             4521.6     4785.5     3480.7     3543.7    0.74
+BenchmarkInsertSteady-12                379.8      386.1      326.8      328.8    0.85
+BenchmarkInsertSaturated-12             811.9      832.7      669.3      677.5    0.81
+BenchmarkCheckAndTouchHitHot-12          66.7       67.5       66.7       67.0    0.99
+BenchmarkVelocityCount-12               158.7      160.8      159.1      159.5    0.99
+BenchmarkCheckAndTouchMissInsert-12     1241.8     1258.4      958.7     1005.3    0.80

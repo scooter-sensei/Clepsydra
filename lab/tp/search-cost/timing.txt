@@ -1,0 +1,60 @@
+-- default base round 1
+test tests::timing_test::TestTimingLeak ...     ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  380/  531 ns, seen  200/  401/  501 ns; KS D = 0.640 (best single-timing guess right 82.0%)
+    ConstantTime 0s    Touch: unseen p50/p99/p99.9  310/ 1693/ 2926 ns, seen  221/  441/  571 ns; KS D = 0.809 (best single-timing guess right 90.5%)
+    ConstantTime 3µs   Count: unseen p50/p99/p99.9 2084/ 3266/18244 ns, seen 2063/ 3267/18805 ns; KS D = 0.018 (best single-timing guess right 50.9%)
+    ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3186/ 4128/20157 ns, seen 3186/ 4168/21179 ns; KS D = 0.010 (best single-timing guess right 50.5%)
+-- default cand round 1
+test tests::timing_test::TestTimingLeak ...     ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  401/  541 ns, seen  190/  410/  521 ns; KS D = 0.535 (best single-timing guess right 76.7%)
+    ConstantTime 0s    Touch: unseen p50/p99/p99.9  301/ 1382/ 2284 ns, seen  221/  420/  591 ns; KS D = 0.828 (best single-timing guess right 91.4%)
+    ConstantTime 3µs   Count: unseen p50/p99/p99.9 1903/ 3266/18925 ns, seen 1883/ 3266/19376 ns; KS D = 0.018 (best single-timing guess right 50.9%)
+    ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3186/ 3898/19587 ns, seen 3196/ 3967/22412 ns; KS D = 0.015 (best single-timing guess right 50.8%)
+-- tfdrip,tfregrow base round 1
+test tests::timing_test::TestTimingLeak ...     ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  420/  551 ns, seen  200/  431/  551 ns; KS D = 0.532 (best single-timing guess right 76.6%)
+    ConstantTime 0s    Touch: unseen p50/p99/p99.9  300/ 1683/ 2735 ns, seen  240/  450/  591 ns; KS D = 0.593 (best single-timing guess right 79.7%)
+    ConstantTime 3µs   Count: unseen p50/p99/p99.9 1763/ 3256/17653 ns, seen 1734/ 3266/17893 ns; KS D = 0.014 (best single-timing guess right 50.7%)
+    ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3195/ 4128/20228 ns, seen 3186/ 4158/20158 ns; KS D = 0.013 (best single-timing guess right 50.7%)
+-- tfdrip,tfregrow cand round 1
+test tests::timing_test::TestTimingLeak ...     ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  391/  561 ns, seen  200/  411/  541 ns; KS D = 0.590 (best single-timing guess right 79.5%)
+    ConstantTime 0s    Touch: unseen p50/p99/p99.9  291/ 1323/ 2515 ns, seen  240/  420/  571 ns; KS D = 0.597 (best single-timing guess right 79.9%)
+    ConstantTime 3µs   Count: unseen p50/p99/p99.9 1864/ 3266/17903 ns, seen 1853/ 3276/17853 ns; KS D = 0.016 (best single-timing guess right 50.8%)
+    ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3186/ 3947/21260 ns, seen 3186/ 3947/22001 ns; KS D = 0.010 (best single-timing guess right 50.5%)
+-- default base round 2
+test tests::timing_test::TestTimingLeak ...     ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  381/  561 ns, seen  200/  401/  511 ns; KS D = 0.625 (best single-timing guess right 81.3%)
+    ConstantTime 0s    Touch: unseen p50/p99/p99.9  291/ 1693/ 2885 ns, seen  221/  401/  561 ns; KS D = 0.836 (best single-timing guess right 91.8%)
+    ConstantTime 3µs   Count: unseen p50/p99/p99.9 1854/ 3266/18695 ns, seen 1824/ 3276/17974 ns; KS D = 0.015 (best single-timing guess right 50.8%)
+    ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3186/ 4107/21229 ns, seen 3186/ 4118/20659 ns; KS D = 0.017 (best single-timing guess right 50.8%)
+-- default cand round 2
+test tests::timing_test::TestTimingLeak ...     ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  401/  531 ns, seen  190/  411/  541 ns; KS D = 0.511 (best single-timing guess right 75.6%)
+    ConstantTime 0s    Touch: unseen p50/p99/p99.9  301/ 1373/ 2134 ns, seen  221/  401/  571 ns; KS D = 0.842 (best single-timing guess right 92.1%)
+    ConstantTime 3µs   Count: unseen p50/p99/p99.9 2024/ 3257/25829 ns, seen 2003/ 3266/32040 ns; KS D = 0.011 (best single-timing guess right 50.5%)
+    ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3186/ 3907/21550 ns, seen 3186/ 3927/40766 ns; KS D = 0.020 (best single-timing guess right 51.0%)
+-- tfdrip,tfregrow base round 2
+test tests::timing_test::TestTimingLeak ...     ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  381/  531 ns, seen  200/  401/  521 ns; KS D = 0.622 (best single-timing guess right 81.1%)
+    ConstantTime 0s    Touch: unseen p50/p99/p99.9  290/ 1653/ 2585 ns, seen  240/  420/  582 ns; KS D = 0.608 (best single-timing guess right 80.4%)
+    ConstantTime 3µs   Count: unseen p50/p99/p99.9 1704/ 3257/18605 ns, seen 1683/ 3266/17864 ns; KS D = 0.013 (best single-timing guess right 50.6%)
+    ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3195/ 4107/22411 ns, seen 3186/ 4018/20238 ns; KS D = 0.015 (best single-timing guess right 50.8%)
+-- tfdrip,tfregrow cand round 2
+test tests::timing_test::TestTimingLeak ...     ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  380/  521 ns, seen  200/  401/  551 ns; KS D = 0.616 (best single-timing guess right 80.8%)
+    ConstantTime 0s    Touch: unseen p50/p99/p99.9  300/ 1333/ 2174 ns, seen  240/  421/  581 ns; KS D = 0.595 (best single-timing guess right 79.7%)
+    ConstantTime 3µs   Count: unseen p50/p99/p99.9 2044/ 3276/29184 ns, seen 2034/ 3286/27051 ns; KS D = 0.011 (best single-timing guess right 50.5%)
+    ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3186/ 3917/20318 ns, seen 3186/ 3887/20679 ns; KS D = 0.013 (best single-timing guess right 50.6%)
+-- default base round 3
+test tests::timing_test::TestTimingLeak ...     ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  380/  521 ns, seen  200/  401/  541 ns; KS D = 0.625 (best single-timing guess right 81.3%)
+    ConstantTime 0s    Touch: unseen p50/p99/p99.9  301/ 1683/ 2635 ns, seen  221/  410/  581 ns; KS D = 0.824 (best single-timing guess right 91.2%)
+    ConstantTime 3µs   Count: unseen p50/p99/p99.9 1804/ 3256/17733 ns, seen 1783/ 3257/17132 ns; KS D = 0.018 (best single-timing guess right 50.9%)
+    ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3186/ 4188/20147 ns, seen 3186/ 4127/19436 ns; KS D = 0.021 (best single-timing guess right 51.1%)
+-- default cand round 3
+test tests::timing_test::TestTimingLeak ...     ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  381/  521 ns, seen  190/  400/  521 ns; KS D = 0.548 (best single-timing guess right 77.4%)
+    ConstantTime 0s    Touch: unseen p50/p99/p99.9  301/ 1372/ 2284 ns, seen  221/  411/  561 ns; KS D = 0.835 (best single-timing guess right 91.7%)
+    ConstantTime 3µs   Count: unseen p50/p99/p99.9 1853/ 3256/17512 ns, seen 1833/ 3266/18013 ns; KS D = 0.016 (best single-timing guess right 50.8%)
+    ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3186/ 3868/19696 ns, seen 3186/ 3907/20218 ns; KS D = 0.017 (best single-timing guess right 50.9%)
+-- tfdrip,tfregrow base round 3
+test tests::timing_test::TestTimingLeak ...     ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  401/  541 ns, seen  200/  401/  541 ns; KS D = 0.570 (best single-timing guess right 78.5%)
+    ConstantTime 0s    Touch: unseen p50/p99/p99.9  291/ 1623/ 2896 ns, seen  240/  411/  581 ns; KS D = 0.621 (best single-timing guess right 81.0%)
+    ConstantTime 3µs   Count: unseen p50/p99/p99.9 1944/ 3256/18274 ns, seen 1924/ 3266/18034 ns; KS D = 0.014 (best single-timing guess right 50.7%)
+    ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3186/ 4107/22582 ns, seen 3186/ 4117/21189 ns; KS D = 0.013 (best single-timing guess right 50.7%)
+-- tfdrip,tfregrow cand round 3
+test tests::timing_test::TestTimingLeak ...     ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  371/  491 ns, seen  200/  401/  531 ns; KS D = 0.622 (best single-timing guess right 81.1%)
+    ConstantTime 0s    Touch: unseen p50/p99/p99.9  291/ 1353/ 2245 ns, seen  240/  461/  591 ns; KS D = 0.573 (best single-timing guess right 78.7%)
+    ConstantTime 3µs   Count: unseen p50/p99/p99.9 1824/ 3266/18675 ns, seen 1804/ 3266/17983 ns; KS D = 0.013 (best single-timing guess right 50.7%)
+    ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3196/ 3908/20538 ns, seen 3195/ 3888/19967 ns; KS D = 0.012 (best single-timing guess right 50.6%)

@@ -1,6 +1,5 @@
 //! cuckoo.go: miss, claim, claimAt, eviction, install, relocation, abandon.
 
-use std::hint::black_box;
 use std::sync::MutexGuard;
 use std::sync::atomic::Ordering::SeqCst;
 use std::thread::yield_now;
@@ -273,15 +272,16 @@ impl Core {
                 let base = (line * WORDS_PER_LINE) as isize;
                 let mut s = 0;
                 while s < WORDS_PER_LINE as isize {
-                    if self.relocate(base + s, line, mine[li], w1, now, depth, &mut budget, None, put) {
-                        self.pressure.store(p - (p >> 3), SeqCst); // EWMA toward "searches succeed"
+                    // with the budget spent, relocate can only say no: not called
+                    if budget > 0 && self.relocate(base + s, line, mine[li], w1, now, depth, &mut budget, None, put) {
+                        self.set_pressure(p, p - (p >> 3)); // EWMA toward "searches succeed"
                         return base + s;
                     }
                     s += 2;
                 }
             }
         }
-        self.pressure.store(p - (p >> 3) + (PRESSURE_ONE >> 3), SeqCst); // EWMA toward "searches fail"
+        self.set_pressure(p, p - (p >> 3) + (PRESSURE_ONE >> 3)); // EWMA toward "searches fail"
         let (mut victim, mut vli, mut victim_score, mut victim_w0, mut victim_w1) = (-1isize, 0usize, u64::MAX, 0u64, 0u64);
         let mut cand = [VictimCand::default(); 2 * SLOTS_PER_LINE as usize]; // the scanned candidates, in scan order (evict_tied)
         let mut nc = 0;
@@ -475,29 +475,39 @@ impl Core {
         ok
     }
 
-    /// warmAlts loads one word of the alternate line of every entry in lines
-    /// without using it: the misses are in flight together, and the search
-    /// that follows finds the lines on their way or cached.
+    /// set_pressure stores the search pressure q over p, the value this
+    /// search read. An overfull table's pressure rests at one value: written
+    /// only when it moves, its line isn't passed between cores at every
+    /// first touch.
+    #[inline(always)]
+    fn set_pressure(&self, p: u32, q: u32) {
+        if q != p {
+            self.pressure.store(q, SeqCst);
+        }
+    }
+
+    /// warmAlts prefetches the alternate line of every entry in lines: the
+    /// misses are in flight together, and the search that follows finds the
+    /// lines on their way or cached.
     pub(crate) fn warm_alts(&self, lines: [u64; 2]) {
         self.warm_line(lines[0]);
         self.warm_line(lines[1]);
     }
 
-    /// warmLine loads one word of the alternate line of each entry in line.
-    /// Four misses at once is about what the reference's host keeps in flight
-    /// (claims S42); a whole level of the search at once (32) is not.
+    /// warmLine prefetches the alternate line of each entry in line. A
+    /// prefetch, not a load: nothing waits for the line before the search
+    /// reads it. Four misses at once is about what the reference's host keeps
+    /// in flight (claims S42); a whole level of the search at once (32) is not.
     pub(crate) fn warm_line(&self, line: u64) {
-        let mut sink = 0u64;
         let base = (line * WORDS_PER_LINE) as isize;
         let mut s = 0;
         while s < WORDS_PER_LINE as isize {
             let w0 = ld(self.w(base + s));
             if w0 != 0 {
-                sink = sink.wrapping_add(ld(&self.words[(self.alt(line, w0 >> 48) * WORDS_PER_LINE) as usize]));
+                crate::cpu::prefetch(&self.words[(self.alt(line, w0 >> 48) * WORDS_PER_LINE) as usize]);
             }
             s += 2;
         }
-        black_box(sink);
     }
 
     /// install hands slot i (word index), if it still holds w0/w1, to the

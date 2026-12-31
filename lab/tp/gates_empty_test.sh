@@ -52,6 +52,39 @@ judged exact true
 want "verdict says nothing of a passing test" '^$' "$(verdict exact)"
 want "verdict fails a check that left no status" '^FAIL' "$(verdict none)"
 
+# rust-gates.sh's modes step: the runs' failures against the list, and the 16-byte swap used
+eval "$(sed -n '/^failing() {/,/^}/p; /^swapped() {/,/^}/p' "$LAB/rust-gates.sh")"
+if declare -F failing >/dev/null && declare -F swapped >/dev/null; then
+	(
+		LAB=$T/list OUT=$T/modes build=drip
+		mkdir -p "$LAB" "$OUT"
+		echo 'drip unit-plain: --- FAIL: TestListed  # why' >"$LAB/rust-expected-failures.list"
+		for m in unit constant-time background no-cas2 conformance; do echo 'test result: ok. 1 passed' >"$OUT/$m.txt"; done
+		printf 'failures:\n    tests::a::TestListed\n\ntest result: FAILED.\n' >"$OUT/unit.txt"
+		echo "listed: $(failing "$OUT")"
+		printf 'failures:\n    tests::a::TestOther\n\ntest result: FAILED.\n' >"$OUT/background.txt"
+		echo "unlisted: $(failing "$OUT")"
+		echo 'test result: ok. 1 passed' >"$OUT/background.txt"
+		echo 'test result: ok. 1 passed' >"$OUT/unit.txt"
+		echo "gone: $(failing "$OUT")"
+		printf 'failures:\n    tests::a::TestListed\n\ntest result: FAILED.\n' >"$OUT/unit.txt"
+		echo 'signal: 11' >"$OUT/no-cas2.txt"
+		echo "crashed: $(failing "$OUT")"
+	) >"$T/failing.txt" 2>&1
+	want "failing passes the listed failures" '^listed: PASS' "$(cat "$T/failing.txt")"
+	want "failing fails an unlisted failure" '^unlisted: FAIL' "$(cat "$T/failing.txt")"
+	want "failing fails a listed test that passes" '^gone: FAIL' "$(cat "$T/failing.txt")"
+	want "failing fails a run that never ended" '^crashed: FAIL' "$(cat "$T/failing.txt")"
+	echo 'test tests::cas2_test::TestCAS2 ... ok' >"$T/ran"
+	echo 'test tests::cas2_test::TestCAS2 ... --- SKIP: TestCAS2 (no 16-byte CAS, or TF_NOCAS2)' >"$T/skipped"
+	echo 'test tests::cas2_test::TestCAS2Atomic ... ok' >"$T/other"
+	want "swapped passes a run of TestCAS2" '^PASS' "$(swapped "$T/ran")"
+	want "swapped fails a skipped TestCAS2" '^FAIL' "$(swapped "$T/skipped")"
+	want "swapped fails a run without TestCAS2" '^FAIL' "$(swapped "$T/other")"
+else
+	echo "WRONG rust-gates.sh has no failing or swapped"; bad=1
+fi
+
 # rust-gates.sh's exit status
 eval "$(sed -n '/^run_bad() {/p' "$LAB/rust-gates.sh")"
 SUM=$T/sum before=1

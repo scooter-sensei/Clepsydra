@@ -8,16 +8,18 @@
 #                 lab/tp/expected-ported/<build>/tallies.txt (Go's, file:line prefix stripped; here TF_LOG's indent)
 #   regrowdigest  TestRegrowDigest's lines (TF_EXP=1) against lab/tp/expected-ported/<build>/regrowdigest.txt
 #   sanity        rust/test.sh sanity; each mode's failing tests against lab/tp/rust-expected-failures.list
+#   modes         sanity's five runs of the suite alone, without rust/test.sh, which needs bash 4 (macOS has 3.2): the same
+#                 list of failures, and the plain run must have used the 16-byte swap (TestCAS2 not skipped)
 #   stress        rust/test.sh stress: its verdicts are printed, not judged (the listed failures fail its race runs too)
 #   perf          rust/test.sh perf $GATES_BASE (default 8b3ba44, the port's base), default build only
 # Exits 1 if a check of this run failed, differed or had nothing to compare. CARGO_TARGET_DIR defaults to
-# ~/lab-tp-rs-target.
+# ~/lab-tp-rs-target. GATES_PATH=<dir> puts another cargo first (CI's).
 set -u
-export PATH=$HOME/.cargo/bin:$HOME/bin:/usr/local/bin:/usr/bin:/bin
+export PATH=${GATES_PATH:+$GATES_PATH:}$HOME/.cargo/bin:$HOME/bin:/usr/local/bin:/usr/bin:/bin
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/lab-tp-rs-target}
 unset TF_CT TF_BG TF_NOCAS2 TF_EXP TF_SHORT TF_STRESS TF_FUZZ TF_FUZZ_CASE TF_CFUZZ TF_CFUZZ_TAGS TF_LOG TF_TIMING
 LAB=$(cd "$(dirname "$0")" && pwd)
-[ $# -ge 4 ] || { sed -n '2,17p' "$0"; exit 2; }
+[ $# -ge 4 ] || { sed -n '2,16p' "$0"; exit 2; }
 tree=$1 name=$2 build=$3
 shift 3
 case $build in
@@ -39,7 +41,7 @@ feat=()
 BIN=
 suite() { # the suite's test binary in this build
 	[ -n "$BIN" ] && return 0
-	BIN=$(cd "$R" && ./cg.sh test --lib --no-run "${feat[@]}" --message-format=json-render-diagnostics 2>>"$OUT/build.stderr" |
+	BIN=$(cd "$R" && ./cg.sh test --lib --no-run ${feat[@]+"${feat[@]}"} --message-format=json-render-diagnostics 2>>"$OUT/build.stderr" |
 		grep -o '"executable":"[^"]*"' | tail -1 | cut -d'"' -f4)
 	[ -x "$BIN" ]
 }
@@ -61,6 +63,28 @@ regression_line() { # regression_line <check> <stored> <got> <test.sh's line>
 	elif [ ! -s "$2" ] || [ ! -s "$3" ]; then say "EMPTY $1 (nothing to compare)"
 	elif cmp -s "$2" "$3"; then say "same $1${4:+ (test.sh: ${4%% *})}"
 	else say "DIFF $1${4:+ (test.sh: ${4%% *})}"; fi
+}
+failing() { # failing <dir>: the failing tests of the five runs whose output is in <dir>, against the list
+	: >"$OUT/failures.txt"
+	for m in unit:unit-plain constant-time:unit-ct background:unit-bg no-cas2:unit-nocas2 conformance:conformance-list; do
+		f=$1/${m%%:*}.txt
+		# a run that ended before libtest's closing line named no failures: it counts as one
+		grep -q "^test result:" "$f" 2>/dev/null || echo "$build ${m##*:}: no \"test result:\" line" >>"$OUT/failures.txt"
+		[ -f "$f" ] || continue
+		# libtest's closing list (under --nocapture a test's FAILED isn't on its "test" line): the names
+		# after the last "failures:" line, up to the blank line
+		awk '/^failures:$/ { n = 0; delete a; on = 1; next } on && /^    [^ ]+$/ { a[++n] = $1; next } on { on = 0 }
+			END { for (i = 1; i <= n; i++) { k = split(a[i], p, "::"); print p[k] } }' "$f" | sort -u |
+			sed "s/^/$build ${m##*:}: --- FAIL: /" >>"$OUT/failures.txt"
+	done
+	sed -E 's/ *#.*$//' "$LAB/rust-expected-failures.list" 2>/dev/null | grep "^$build " | sort >"$OUT/failures.want"
+	sort -o "$OUT/failures.txt" "$OUT/failures.txt"
+	cmp_out failures "$OUT/failures.want" "$OUT/failures.txt"
+}
+swapped() { # swapped <file>: TestCAS2 ran in that run, so its counts used the 16-byte swap
+	if ! grep -q 'TestCAS2 ' "$1" 2>/dev/null; then say "FAIL  cas2 (no TestCAS2 in $1)"
+	elif grep -q -e '--- SKIP: TestCAS2 ' "$1"; then say "FAIL  cas2 (TestCAS2 skipped: no 16-byte swap here)"
+	else say "PASS  cas2"; fi
 }
 for step in "$@"; do
 	say "== $name $build $step ($(date +%T))"
@@ -99,21 +123,21 @@ for step in "$@"; do
 	sanity)
 		(cd "$R" && CARGO=./cg.sh FEATURES=$feats OUT=$OUT/sanity ./test.sh sanity >/dev/null 2>&1)
 		grep -E '^(PASS|FAIL|SKIP) ' "$OUT/sanity/summary.txt" | sed 's/^/    /' | tee -a "$SUM"
-		: >"$OUT/failures.txt"
-		for m in unit:unit-plain constant-time:unit-ct background:unit-bg no-cas2:unit-nocas2 conformance:conformance-list; do
-			f=$OUT/sanity/${m%%:*}.txt
-			# a run that ended before libtest's closing line named no failures: it counts as one
-			grep -q "^test result:" "$f" 2>/dev/null || echo "$build ${m##*:}: no \"test result:\" line" >>"$OUT/failures.txt"
-			[ -f "$f" ] || continue
-			# libtest's closing list (under --nocapture a test's FAILED isn't on its "test" line): the names
-			# after the last "failures:" line, up to the blank line
-			awk '/^failures:$/ { n = 0; delete a; on = 1; next } on && /^    [^ ]+$/ { a[++n] = $1; next } on { on = 0 }
-				END { for (i = 1; i <= n; i++) { k = split(a[i], p, "::"); print p[k] } }' "$f" | sort -u |
-				sed "s/^/$build ${m##*:}: --- FAIL: /" >>"$OUT/failures.txt"
-		done
-		sed -E 's/ *#.*$//' "$LAB/rust-expected-failures.list" 2>/dev/null | grep "^$build " | sort >"$OUT/failures.want"
-		sort -o "$OUT/failures.txt" "$OUT/failures.txt"
-		cmp_out failures "$OUT/failures.want" "$OUT/failures.txt"
+		failing "$OUT/sanity"
+		;;
+	modes)
+		suite || { say "FAIL  modes (no build)"; continue; }
+		d=$OUT/modes
+		rm -rf "$d"
+		mkdir -p "$d"
+		(cd "$R" && TF_SHORT=1 "$BIN" --test-threads=1 --nocapture) >"$d/unit.txt" 2>&1
+		(cd "$R" && TF_SHORT=1 TF_CT=1 "$BIN" --test-threads=1 --nocapture) >"$d/constant-time.txt" 2>&1
+		(cd "$R" && TF_SHORT=1 TF_BG=1 "$BIN" --test-threads=1 --nocapture) >"$d/background.txt" 2>&1
+		(cd "$R" && TF_SHORT=1 TF_NOCAS2=1 "$BIN" --test-threads=1 --nocapture) >"$d/no-cas2.txt" 2>&1
+		(cd "$R" && "$BIN" --test-threads=1 --nocapture --exact "$(path TestConformance)") >"$d/conformance.txt" 2>&1
+		grep -H '^test result:' "$d"/*.txt | sed "s|^$d/|    |" | tee -a "$SUM"
+		failing "$d"
+		swapped "$d/unit.txt"
 		;;
 	stress)
 		(cd "$R" && CARGO=./cg.sh FEATURES=$feats OUT=$OUT/stress ./test.sh stress >/dev/null 2>&1)

@@ -65,6 +65,24 @@ jobs:
           name: lab-gates-${{ matrix.build }}
           path: ~/lab-tp-gates/ci/
 
+  # The lab builds on arm64, where their one-step and the drip log's swaps are CASPAL: the suite in four modes, its
+  # failures against the same list, and the regrow digest.
+  lab-macos:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [drip, regrow]
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - run: GATES_PATH=$(dirname "$(command -v cargo)") bash ../lab/tp/rust-gates.sh "$GITHUB_WORKSPACE" ci ${{ matrix.build }} modes regrowdigest
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-gates-macos-${{ matrix.build }}
+          path: ~/lab-tp-gates/ci/
+
   # Cargo.toml's rust-version: the library, the suite and the tools build.
   msrv:
     runs-on: ubuntu-24.04

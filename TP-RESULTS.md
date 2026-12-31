@@ -719,7 +719,8 @@ command with a longer limit.
 
 On x86-64 the library's code is the lab's before the merge, comments and one renamed function aside (Go and Rust; what the
 merge adds is arm64's): `bench/h2h` built from fad1436 and from this tree in one place has the same machine code (`.text`),
-byte for byte. Not run on this tree: arm64 hardware.
+byte for byte. On arm64 hardware, CI's `macos` job passed the Rust default build in four modes at bd3f053, with `CASPAL`; it does
+not build the lab's features (`lab-macos` below does).
 
 ### The gates' scripts
 
@@ -732,8 +733,12 @@ byte for byte. Not run on this tree: arm64 hardware.
   exit status hid the test's. The two velocity tests, which fail in the lab builds as Rust's do, are named and
   judged by their output.
 - `gates.sh` has a regrow-digest step (`digest`), and `rust-gates.sh` exits 1 when a check fails or differs; it exited 0.
-- **CI runs the lab builds**: a `lab` job in `go.yml` and `rust.yml` runs these gates in `tfdrip` and `tfdrip,tfregrow`. The jobs'
-  steps were run by hand here, not yet on CI's hosts.
+- **CI runs the lab builds**: a `lab` job in `go.yml` and `rust.yml` runs these gates in `tfdrip` and `tfdrip,tfregrow`. Both
+  passed on CI's x86-64 Linux at bd3f053.
+- **CI runs the Rust lab builds on arm64** (macOS): the `lab-macos` job in `rust.yml` runs `rust-gates.sh modes regrowdigest` in both
+  builds. `modes` is `sanity`'s suite runs without `rust/test.sh`, which needs bash 4 where macOS has 3.2; it judges the
+  failures by the same list and fails if the plain run skipped `TestCAS2`, so a pass means `CASPAL` was used. The job's
+  results are CI's, from the commit that adds it on. Go's lab builds have run as arm64 code under the emulator only.
 
 ### Left as they are
 

@@ -851,11 +851,15 @@ not a reading of it.
 | the ten deterministic outputs, the tallies; the regrow digest in the lab builds | equal | equal | equal |
 | the stress tier: racy regressions 300 times, three 60 s soaks, 1e9 fuzzer operations, two 5 min concurrent fuzzers | pass | pass | pass |
 | ThreadSanitizer: the suite in four modes, a 20 s soak | pass, no report | only the listed failures, no report | only the listed failures, no report |
+| the suite as arm64 code (qemu-user, `-cpu max`, `TF_SHORT=1`), four modes | only the emulator's two huge-page tests | not run | the listed failures and the emulator's two |
 | ConstantTime's timing (`TestTimingLeak`, 3 µs pad, 3 runs of each build): the largest KS distance, without the change and with it | 0.021, 0.020 | not run | 0.015, 0.016 |
 
 The stress and race runs of the default and `tfregrow` builds were before `TestPressureStoredWhenItMoves` was added, the
-`tfdrip` build's after; the library is the same. With the pressure stored after every search again that test fails, plain,
-in ConstantTime and in Background.
+`tfdrip` build's after; the library is the same. With the pressure stored after every search again that test fails.
+
+The two huge-page tests fail under the emulator as they did in the merged build's gates. `TestCTPadEndIsDithered`, whose
+clock reads can be too slow there, failed in two of the arm64 runs, both with other runs on the machine; those two modes,
+run again alone, passed it.
 
 ### Speed
 
@@ -904,7 +908,7 @@ median of the per-round ratios, under 1 is faster):
 | InsertNearFull | about 5 MB | 0.78, faster in 10 of 10 |
 | InsertSteady | about 20 MB | 0.87, faster in 10 |
 | InsertSaturated | about 5 MB | 1.00, faster in 5 |
-| InsertNearFull | about 0.6 MB, within the 4 MB last-level cache | 0.95, faster in 10 |
+| InsertNearFull | about 0.6 MB, which fits the last-level cache | 0.95, faster in 10 |
 | InsertSaturated | about 0.6 MB | 1.01, faster in 2 |
 
 So at one thread the prefetches make the gain where searches still find room and the other two parts where they fail. On a
@@ -966,4 +970,4 @@ Without `lto=fat` two floods are under 1.00, so nothing here suggests that the b
 
 - Whether the bar's build may use `lto=fat`, and how its pairs are run given the effect above.
 - The Go reference and the C++ port keep the old search.
-- The arm64 and Windows builds compile and pass clippy with the change; neither has run it.
+- No arm64 hardware and no Windows has run the change: there it compiles and passes clippy.

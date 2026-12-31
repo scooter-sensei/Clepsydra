@@ -167,7 +167,7 @@ sanity() {
 # expect <name> <command...>: PASS if the command exits 0 and its output equals the Go reference's
 # $EXPECTED/<name>.txt byte for byte (go/verify/lib/checks.sh's check with an expected file; EXPECTED defaults
 # to ../go/verify/expected). With EXPECTED unset, a file in verify/expected takes the Go file's place: this
-# branch's go/ is older than its reference (lab/tp-r1ref), whose answer-digest and flood-sizing it prints.
+# branch's answer-digest and flood-sizing, the same bytes as go/verify/expected-lab's.
 OWN=; [ -n "${EXPECTED:-}" ] || OWN=$PWD/verify/expected
 EXPECTED=${EXPECTED:-$(cd ../go/verify/expected 2>/dev/null && pwd)}
 expect() {

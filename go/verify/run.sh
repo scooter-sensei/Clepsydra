@@ -34,8 +34,9 @@ check velocity-information verify/expected/velocity-information.txt velocity_inf
 check attacks verify/expected/attacks.txt attacks
 check rates verify/expected/rates.txt rates
 check sketch-experiments verify/expected/sketch-experiments.txt sketch_experiments
-check flood-sizing verify/expected/flood-sizing.txt flood_sizing
-check answer-digest verify/expected/answer-digest.txt answer_digest
+# expected-lab/, as in test.sh: this branch's Go differs from main's outputs there
+check flood-sizing verify/expected-lab/flood-sizing.txt flood_sizing
+check answer-digest verify/expected-lab/answer-digest.txt answer_digest
 check h2h-ecm verify/expected/h2h-ecm.txt go run ./cmd/h2h ecm
 check fixes - verify/replay.sh fixes
 check stress - verify/replay.sh stress 300

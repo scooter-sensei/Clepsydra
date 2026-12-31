@@ -50,5 +50,4 @@ regrow unit-nocas2: --- FAIL: TestCountsLastTouchWhole  # as drip
 #   TestPanicReleasesStripe: a fresh key's count 1, and Seen.
 #   TestPanicBalancesMoves: Seen only.
 #   TestSmokeOptional: Resolution 1 us with a minute's Horizon is 6e7 ticks, under 2^34; every window a minute, uncut.
-# A known flaw, not R1's: TestDisplacedBitTracksLine's primary-line check fails on a key whose two lines are one
-# (fixed on main's branch test/disp-self-alt). If it fails here, it is recorded, not listed.
+# TestDisplacedBitTracksLine passes: its primary-line check skips a key whose two lines are one (05d529a).

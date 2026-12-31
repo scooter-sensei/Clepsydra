@@ -733,6 +733,8 @@ not build the lab's features (`lab-macos` below does).
   exit status hid the test's. The two velocity tests, which fail in the lab builds as Rust's do, are named and
   judged by their output.
 - `gates.sh` has a regrow-digest step (`digest`), and `rust-gates.sh` exits 1 when a check fails or differs; it exited 0.
+- `go/verify/run.sh` compares flood sizing and the answer digest with this branch's outputs (`go/verify/expected-lab/`), as
+  `go/test.sh` does.
 - **CI runs the lab builds**: a `lab` job in `go.yml` and `rust.yml` runs these gates in `tfdrip` and `tfdrip,tfregrow`. Both
   passed on CI's x86-64 Linux at bd3f053.
 - **CI runs the Rust lab builds on arm64** (macOS): the `lab-macos` job in `rust.yml` runs `rust-gates.sh modes regrowdigest` in both
@@ -753,6 +755,8 @@ not build the lab's features (`lab-macos` below does).
 - The fuzzer's tallies that the fixes moved beyond the saturated ones (one case: folded, low and evictions) were not traced
   to a fix each.
 - `TestCheckAndTouchMatchesTouchSeen` depends on its fixed key (above).
+- `go/verify/run.sh` and `go/test.sh regression --full` fail their `harness` check on this branch: it replays every version of
+  the library in the history, and 44 of the lab's have no output in `go/verify/expected/harness.txt`, which is `main`'s.
 
 ## The bar in Rust, the merged build
 

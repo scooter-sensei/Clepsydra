@@ -733,6 +733,11 @@ not build the lab's features (`lab-macos` below does).
   exit status hid the test's. The two velocity tests, which fail in the lab builds as Rust's do, are named and
   judged by their output.
 - `gates.sh` has a regrow-digest step (`digest`), and `rust-gates.sh` exits 1 when a check fails or differs; it exited 0.
+- **`rust-gates.sh` judges what `rust/test.sh` reports.** Its `sanity` and `stress` steps printed that script's verdicts and
+  passed whatever they said, so a clippy failure in a lab build, or a stress run that skipped every race run for want of
+  a ThreadSanitizer build, exited 0. Now the checks no listed failure touches must pass, a race run's failing tests must
+  equal the list's for its mode, and a ThreadSanitizer report or a skipped run fails. In `regression` a failing test fails
+  behind its expected output, but for the two velocity tests in the lab builds, as in `gates.sh`.
 - `go/verify/run.sh` compares flood sizing and the answer digest with this branch's outputs (`go/verify/expected-lab/`), as
   `go/test.sh` does.
 - **CI runs the lab builds**: a `lab` job in `go.yml` and `rust.yml` runs these gates in `tfdrip` and `tfdrip,tfregrow`. Both

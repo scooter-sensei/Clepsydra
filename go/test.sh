@@ -68,7 +68,7 @@ regression() {
 	if [ "${1:-}" = --full ]; then
 		check fixes - verify/replay.sh fixes
 		check history - verify/replay.sh history
-		check harness verify/expected/harness.txt verify/replay.sh harness
+		check harness verify/expected-lab/harness.txt verify/replay.sh harness # main's blocks, and the lab's versions'
 		check experiments verify/expected/experiments.txt verify/experiments.sh
 		check h2h-ecm verify/expected/h2h-ecm.txt go run ./cmd/h2h ecm
 	fi

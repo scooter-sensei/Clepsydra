@@ -740,6 +740,10 @@ not build the lab's features (`lab-macos` below does).
   behind its expected output, but for the two velocity tests in the lab builds, as in `gates.sh`.
 - `go/verify/run.sh` compares flood sizing and the answer digest with this branch's outputs (`go/verify/expected-lab/`), as
   `go/test.sh` does.
+- **The harness replay has this branch's versions.** It replays every version of the library in the history, and 44 of the
+  lab's had no stored output, so `run.sh` and `test.sh regression --full` could not pass here. Both now compare with
+  `go/verify/expected-lab/harness.txt`: `main`'s 122 blocks, which came out byte for byte the same, and the 44. A block names
+  its commit, so a commit that changes the Go library gets its block in the next one.
 - **The replay of the bug fixes runs whole again.** `go/verify/replay.sh fixes` copies a test file into the commit with the
   bug and the one with the fix, and six of its 30 cases no longer built there: the current files use names that came
   after those commits. Each now takes its file as of its fix, as seven cases did before. Four of the six fail on `main`
@@ -764,8 +768,6 @@ not build the lab's features (`lab-macos` below does).
 - The fuzzer's tallies that the fixes moved beyond the saturated ones (one case: folded, low and evictions) were not traced
   to a fix each.
 - `TestCheckAndTouchMatchesTouchSeen` depends on its fixed key (above).
-- `go/verify/run.sh` and `go/test.sh regression --full` fail their `harness` check on this branch: it replays every version of
-  the library in the history, and 44 of the lab's have no output in `go/verify/expected/harness.txt`, which is `main`'s.
 
 ## The bar in Rust, the merged build
 

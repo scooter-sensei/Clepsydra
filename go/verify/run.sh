@@ -4,7 +4,8 @@
 # offline container). Results go to $OUT (default ./verify-report):
 # summary.txt plus one log per check.
 #
-#   verify/run.sh           deterministic checks: they must match verify/expected/ byte for byte
+#   verify/run.sh           deterministic checks: they must match verify/expected/ byte for byte (flood sizing, the
+#                           answer digest and the harness replay: this branch's own, verify/expected-lab/)
 #   verify/run.sh --speed   also the speed suite (host-dependent: reported, not checked)
 #
 # Deterministic results depend only on the code and the Go version: the
@@ -34,14 +35,14 @@ check velocity-information verify/expected/velocity-information.txt velocity_inf
 check attacks verify/expected/attacks.txt attacks
 check rates verify/expected/rates.txt rates
 check sketch-experiments verify/expected/sketch-experiments.txt sketch_experiments
-# expected-lab/, as in test.sh: this branch's Go differs from main's outputs there
+# expected-lab/, as in test.sh: this branch's Go differs from main's outputs there, and has more versions to replay
 check flood-sizing verify/expected-lab/flood-sizing.txt flood_sizing
 check answer-digest verify/expected-lab/answer-digest.txt answer_digest
 check h2h-ecm verify/expected/h2h-ecm.txt go run ./cmd/h2h ecm
 check fixes - verify/replay.sh fixes
 check stress - verify/replay.sh stress 300
 check history - verify/replay.sh history
-check harness verify/expected/harness.txt verify/replay.sh harness
+check harness verify/expected-lab/harness.txt verify/replay.sh harness
 check experiments verify/expected/experiments.txt verify/experiments.sh
 if [ "${1:-}" = --speed ]; then
 	check speed - speed

@@ -4,6 +4,9 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"unsafe"
+
+	"github.com/scooter-sensei/clepsydra/go/internal/cpu"
 )
 
 const (
@@ -258,14 +261,15 @@ func (f *Filter) claimAt(lines, mine [2]uint64, w1, now, stripe uint64, mode int
 			for li, line := range lines {
 				base := int(line * wordsPerLine)
 				for s := 0; s < wordsPerLine; s += 2 {
-					if f.relocate(base+s, line, mine[li], w1, now, depth, &budget, nil, put) {
-						f.pressure.Store(p - p>>3) // EWMA toward "searches succeed"
+					// with the budget spent, relocate can only say no: not called
+					if budget > 0 && f.relocate(base+s, line, mine[li], w1, now, depth, &budget, nil, put) {
+						f.setPressure(p, p-p>>3) // EWMA toward "searches succeed"
 						return base + s
 					}
 				}
 			}
 		}
-		f.pressure.Store(p - p>>3 + pressureOne>>3) // EWMA toward "searches fail"
+		f.setPressure(p, p-p>>3+pressureOne>>3) // EWMA toward "searches fail"
 		victim, vli, victimScore, victimW0, victimW1 := -1, 0, uint64(1<<64-1), uint64(0), uint64(0)
 		var cand [2 * slotsPerLine]victimCand // the scanned candidates, in scan order (evictTied)
 		nc := 0
@@ -475,26 +479,36 @@ func (f *Filter) putOver(put putFunc, i int, w0, w1, mine0, mine1 uint64) bool {
 	return ok
 }
 
-// warmAlts loads one word of the alternate line of every entry in lines
-// without using it: the misses are in flight together, and the search that
-// follows finds the lines on their way or cached.
+// setPressure stores the search pressure q over p, the value this search read.
+// An overfull table's pressure rests at one value: written only when it moves,
+// its line isn't passed between cores at every first touch.
+func (f *Filter) setPressure(p, q uint32) {
+	if q != p {
+		f.pressure.Store(q)
+	}
+}
+
+// warmAlts prefetches the alternate line of every entry in lines: the misses
+// are in flight together, and the search that follows finds the lines on their
+// way or cached.
 func (f *Filter) warmAlts(lines [2]uint64) {
 	f.warmLine(lines[0])
 	f.warmLine(lines[1])
 }
 
-// warmLine loads one word of the alternate line of each entry in line.
-// Four misses at once is about what this host keeps in flight (claims S42);
-// a whole level of the search at once (32) is not.
+// warmLine prefetches the alternate line of each entry in line. A prefetch,
+// not a load: nothing waits for the line before the search reads it. Four
+// misses at once is about what this host keeps in flight (claims S42); a whole
+// level of the search at once (32) is not.
 func (f *Filter) warmLine(line uint64) {
-	var sink uint64
-	base := int(line * wordsPerLine)
+	var alts [slotsPerLine]uint64
+	base, n := int(line*wordsPerLine), 0
 	for s := 0; s < wordsPerLine; s += 2 {
 		if w0 := atomic.LoadUint64(&f.words[base+s]); w0 != 0 {
-			sink += atomic.LoadUint64(&f.words[f.alt(line, w0>>48)*wordsPerLine])
+			alts[n], n = f.alt(line, w0>>48), n+1
 		}
 	}
-	runtime.KeepAlive(sink)
+	cpu.PrefetchLines(unsafe.Pointer(&f.words[0]), &alts[0], n)
 }
 
 // install hands slot i (word index), if it still holds w0/w1, to the entry

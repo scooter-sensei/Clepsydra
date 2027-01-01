@@ -1,8 +1,10 @@
 package temporalfilter
 
 import (
-	"runtime"
 	"sync/atomic"
+	"unsafe"
+
+	"github.com/scooter-sensei/clepsydra/go/internal/cpu"
 )
 
 // Full-line bits (S5). A relocation at depth 0 moves an entry to its
@@ -159,16 +161,17 @@ func (f *Filter) lineSkipped(a, q uint64) {
 // warmAltsUnlessFull is warmAlts for the alternate lines whose bit doesn't
 // hold at quarter q: the depth-0 search skips those.
 func (f *Filter) warmAltsUnlessFull(lines [2]uint64, q uint64) {
-	var sink uint64
+	var alts [2 * slotsPerLine]uint64
+	n := 0
 	for _, line := range lines {
 		base := int(line * wordsPerLine)
 		for s := 0; s < wordsPerLine; s += 2 {
 			if w0 := atomic.LoadUint64(&f.words[base+s]); w0 != 0 {
 				if a := f.alt(line, w0>>48); !f.lineIsFull(a, q) {
-					sink += atomic.LoadUint64(&f.words[a*wordsPerLine])
+					alts[n], n = a, n+1
 				}
 			}
 		}
 	}
-	runtime.KeepAlive(sink)
+	cpu.PrefetchLines(unsafe.Pointer(&f.words[0]), &alts[0], n)
 }

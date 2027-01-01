@@ -1,0 +1,18 @@
+The cheaper search in Go and C++: speed. Written before the run (2027-01-01 07:12:01).
+
+- Arms, in each language: p0, the tree without the change; p1, no call on a spent budget; p2, and the pressure stored
+  when it moves; p3, and the prefetches: the whole change. p0c is a second copy of p0's binary: the null.
+- Builds: Go 1.24.7, default and tfdrip,tfregrow; C++ RelWithDebInfo, zig's clang, default (it has no lab build).
+- Benchmarks at one thread (CheckAndTouchParallel apart): the four whose calls are first touches (InsertNearFull,
+  CheckAndTouchMissInsert, InsertSaturated, InsertSteady), all five arms, 8 rounds; the other eight of PERF_BENCH, p0,
+  p0c and p3, 8 rounds. Each round runs every arm once, in an order shuffled per round.
+- Go at 12 threads on the six floods (cmd/h2h, tfdrip,tfregrow): p0, p0c and p3, 9 rounds, no map runs. C++ has no
+  runner for the floods.
+- A figure is the median of the per-round ratios to p0 (ns/op: under 1 is faster; Mops/s: over 1 is faster).
+- The port holds in a language if none of the four first-touch benchmarks reads above 1.03 and their geometric mean is
+  under 1.00, and none of the other eight reads above 1.05; for Go also if no flood reads under 0.97. A benchmark whose
+  null is off 1.00 by more than 0.05 is void.
+- Each part is reported against the step before it. One slower than 1.02 in 7 or more of 8 rounds on a first-touch
+  benchmark is named as a loss. Nothing is dropped or added on it without the user's word.
+- Run once. Not a reading of the bar: no map runs, and the bar is the Rust build's.
+- Host: Ryzen host, WSL2, nothing else of the lab's running (lab/tp/quiet.sh before each part).

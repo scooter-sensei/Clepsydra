@@ -1,0 +1,90 @@
+-- go-default p0 round 1
+ConstantTime 0s    Count: unseen p50/p99/p99.9  180/  381/  572 ns, seen  211/  411/  551 ns; KS D = 0.681 (best single-timing guess right 84.0%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  361/ 1924/ 3336 ns, seen  241/  391/  571 ns; KS D = 0.959 (best single-timing guess right 97.9%)
+ConstantTime 3µs   Count: unseen p50/p99/p99.9 1894/ 3266/18585 ns, seen 1864/ 3266/18134 ns; KS D = 0.007 (best single-timing guess right 50.4%)
+ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3216/ 4378/21410 ns, seen 3216/ 4278/20739 ns; KS D = 0.013 (best single-timing guess right 50.7%)
+-- go-lab p0 round 1
+ConstantTime 0s    Count: unseen p50/p99/p99.9  180/  381/  571 ns, seen  211/  401/  551 ns; KS D = 0.686 (best single-timing guess right 84.3%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  370/ 1963/ 3857 ns, seen  260/  461/  641 ns; KS D = 0.919 (best single-timing guess right 96.0%)
+ConstantTime 3µs   Count: unseen p50/p99/p99.9 2144/ 3276/20037 ns, seen 2114/ 3276/17603 ns; KS D = 0.008 (best single-timing guess right 50.4%)
+ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3216/ 4419/20749 ns, seen 3216/ 4368/20719 ns; KS D = 0.009 (best single-timing guess right 50.5%)
+-- cpp p0 round 1
+ConstantTime 0s    Count: unseen p50/p99/p99.9  171/  451/  631 ns, seen  200/  451/  631 ns; KS D = 0.403 (best single-timing guess right 70.2%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  330/ 1633/ 2836 ns, seen  230/  431/  641 ns; KS D = 0.671 (best single-timing guess right 83.6%)
+ConstantTime 3µs  Count: unseen p50/p99/p99.9 1754/ 3236/18154 ns, seen 1733/ 3226/17673 ns; KS D = 0.008 (best single-timing guess right 50.4%)
+ConstantTime 3µs  Touch: unseen p50/p99/p99.9 3166/ 4188/20298 ns, seen 3166/ 4178/20047 ns; KS D = 0.004 (best single-timing guess right 50.2%)
+-- go-default p3 round 1
+ConstantTime 0s    Count: unseen p50/p99/p99.9  180/  381/  541 ns, seen  211/  401/  541 ns; KS D = 0.694 (best single-timing guess right 84.7%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  370/ 1643/ 2685 ns, seen  241/  401/  571 ns; KS D = 0.954 (best single-timing guess right 97.7%)
+ConstantTime 3µs   Count: unseen p50/p99/p99.9 2154/ 3286/20217 ns, seen 2134/ 3286/19186 ns; KS D = 0.007 (best single-timing guess right 50.3%)
+ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3216/ 4218/20298 ns, seen 3216/ 4177/20097 ns; KS D = 0.009 (best single-timing guess right 50.5%)
+-- go-lab p3 round 1
+ConstantTime 0s    Count: unseen p50/p99/p99.9  180/  380/  511 ns, seen  210/  401/  551 ns; KS D = 0.681 (best single-timing guess right 84.0%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  361/ 1613/ 2745 ns, seen  250/  421/  621 ns; KS D = 0.940 (best single-timing guess right 97.0%)
+ConstantTime 3µs   Count: unseen p50/p99/p99.9 2054/ 3277/18895 ns, seen 2043/ 3276/18434 ns; KS D = 0.008 (best single-timing guess right 50.4%)
+ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3216/ 4228/23374 ns, seen 3216/ 4188/19827 ns; KS D = 0.005 (best single-timing guess right 50.3%)
+-- cpp p3 round 1
+ConstantTime 0s    Count: unseen p50/p99/p99.9  171/  451/  601 ns, seen  201/  441/  611 ns; KS D = 0.432 (best single-timing guess right 71.6%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  331/ 1322/ 2094 ns, seen  230/  441/  641 ns; KS D = 0.668 (best single-timing guess right 83.4%)
+ConstantTime 3µs  Count: unseen p50/p99/p99.9 1804/ 3236/16962 ns, seen 1784/ 3236/17903 ns; KS D = 0.007 (best single-timing guess right 50.4%)
+ConstantTime 3µs  Touch: unseen p50/p99/p99.9 3166/ 4048/20058 ns, seen 3166/ 3977/21159 ns; KS D = 0.005 (best single-timing guess right 50.3%)
+-- go-default p0 round 2
+ConstantTime 0s    Count: unseen p50/p99/p99.9  180/  380/  551 ns, seen  220/  401/  531 ns; KS D = 0.706 (best single-timing guess right 85.3%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  361/ 1874/ 3236 ns, seen  241/  391/  571 ns; KS D = 0.958 (best single-timing guess right 97.9%)
+ConstantTime 3µs   Count: unseen p50/p99/p99.9 2034/ 3286/19486 ns, seen 2004/ 3276/18935 ns; KS D = 0.008 (best single-timing guess right 50.4%)
+ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3216/ 4378/20157 ns, seen 3216/ 4288/19626 ns; KS D = 0.010 (best single-timing guess right 50.5%)
+-- go-lab p0 round 2
+ConstantTime 0s    Count: unseen p50/p99/p99.9  180/  381/  521 ns, seen  211/  401/  531 ns; KS D = 0.704 (best single-timing guess right 85.2%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  360/ 1854/ 3166 ns, seen  260/  411/  601 ns; KS D = 0.938 (best single-timing guess right 96.9%)
+ConstantTime 3µs   Count: unseen p50/p99/p99.9 1913/ 3266/19126 ns, seen 1893/ 3266/19136 ns; KS D = 0.007 (best single-timing guess right 50.4%)
+ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3216/ 4369/24306 ns, seen 3216/ 4418/23363 ns; KS D = 0.011 (best single-timing guess right 50.5%)
+-- cpp p0 round 2
+ConstantTime 0s    Count: unseen p50/p99/p99.9  171/  461/  641 ns, seen  201/  461/  621 ns; KS D = 0.422 (best single-timing guess right 71.1%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  321/ 1563/ 2605 ns, seen  230/  421/  631 ns; KS D = 0.700 (best single-timing guess right 85.0%)
+ConstantTime 3µs  Count: unseen p50/p99/p99.9 1933/ 3236/18415 ns, seen 1903/ 3236/18284 ns; KS D = 0.008 (best single-timing guess right 50.4%)
+ConstantTime 3µs  Touch: unseen p50/p99/p99.9 3166/ 4158/19546 ns, seen 3166/ 4168/21050 ns; KS D = 0.010 (best single-timing guess right 50.5%)
+-- go-default p3 round 2
+ConstantTime 0s    Count: unseen p50/p99/p99.9  180/  381/  521 ns, seen  211/  411/  541 ns; KS D = 0.668 (best single-timing guess right 83.4%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  370/ 1623/ 2766 ns, seen  241/  400/  572 ns; KS D = 0.954 (best single-timing guess right 97.7%)
+ConstantTime 3µs   Count: unseen p50/p99/p99.9 1824/ 3256/18274 ns, seen 1794/ 3266/17462 ns; KS D = 0.008 (best single-timing guess right 50.4%)
+ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3216/ 4208/23344 ns, seen 3216/ 4178/30456 ns; KS D = 0.012 (best single-timing guess right 50.6%)
+-- go-lab p3 round 2
+ConstantTime 0s    Count: unseen p50/p99/p99.9  180/  371/  501 ns, seen  210/  401/  521 ns; KS D = 0.667 (best single-timing guess right 83.3%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  361/ 1603/ 2485 ns, seen  251/  411/  631 ns; KS D = 0.943 (best single-timing guess right 97.2%)
+ConstantTime 3µs   Count: unseen p50/p99/p99.9 2024/ 3276/18435 ns, seen 1994/ 3276/18565 ns; KS D = 0.008 (best single-timing guess right 50.4%)
+ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3216/ 4218/22412 ns, seen 3216/ 4188/23083 ns; KS D = 0.005 (best single-timing guess right 50.3%)
+-- cpp p3 round 2
+ConstantTime 0s    Count: unseen p50/p99/p99.9  171/  441/  582 ns, seen  201/  431/  621 ns; KS D = 0.466 (best single-timing guess right 73.3%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  321/ 1292/ 2104 ns, seen  230/  431/  631 ns; KS D = 0.677 (best single-timing guess right 83.9%)
+ConstantTime 3µs  Count: unseen p50/p99/p99.9 1923/ 3236/19547 ns, seen 1913/ 3236/18194 ns; KS D = 0.008 (best single-timing guess right 50.4%)
+ConstantTime 3µs  Touch: unseen p50/p99/p99.9 3166/ 4008/30517 ns, seen 3166/ 3997/21020 ns; KS D = 0.013 (best single-timing guess right 50.7%)
+-- go-default p0 round 3
+ConstantTime 0s    Count: unseen p50/p99/p99.9  180/  380/  511 ns, seen  211/  401/  531 ns; KS D = 0.702 (best single-timing guess right 85.1%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  451/ 2394/20238 ns, seen  240/  561/ 1072 ns; KS D = 0.856 (best single-timing guess right 92.8%)
+ConstantTime 3µs   Count: unseen p50/p99/p99.9 2104/ 3276/17813 ns, seen 2084/ 3276/18043 ns; KS D = 0.007 (best single-timing guess right 50.4%)
+ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3216/ 4338/21360 ns, seen 3216/ 4248/23765 ns; KS D = 0.003 (best single-timing guess right 50.2%)
+-- go-lab p0 round 3
+ConstantTime 0s    Count: unseen p50/p99/p99.9  180/  380/  551 ns, seen  211/  410/  551 ns; KS D = 0.711 (best single-timing guess right 85.6%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  361/ 1934/ 3076 ns, seen  260/  420/  631 ns; KS D = 0.934 (best single-timing guess right 96.7%)
+ConstantTime 3µs   Count: unseen p50/p99/p99.9 1823/ 3266/18224 ns, seen 1784/ 3266/18184 ns; KS D = 0.008 (best single-timing guess right 50.4%)
+ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3216/ 4428/19797 ns, seen 3216/ 4368/20598 ns; KS D = 0.010 (best single-timing guess right 50.5%)
+-- cpp p0 round 3
+ConstantTime 0s    Count: unseen p50/p99/p99.9  171/  441/  601 ns, seen  201/  441/  611 ns; KS D = 0.477 (best single-timing guess right 73.9%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  331/ 1582/ 2514 ns, seen  230/  431/  641 ns; KS D = 0.676 (best single-timing guess right 83.8%)
+ConstantTime 3µs  Count: unseen p50/p99/p99.9 2144/ 3236/17783 ns, seen 2124/ 3236/18254 ns; KS D = 0.007 (best single-timing guess right 50.4%)
+ConstantTime 3µs  Touch: unseen p50/p99/p99.9 3166/ 4178/19877 ns, seen 3166/ 4188/19686 ns; KS D = 0.008 (best single-timing guess right 50.4%)
+-- go-default p3 round 3
+ConstantTime 0s    Count: unseen p50/p99/p99.9  180/  381/  521 ns, seen  211/  401/  531 ns; KS D = 0.691 (best single-timing guess right 84.5%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  371/ 1633/ 2605 ns, seen  240/  481/  591 ns; KS D = 0.948 (best single-timing guess right 97.4%)
+ConstantTime 3µs   Count: unseen p50/p99/p99.9 2014/ 3266/19657 ns, seen 2003/ 3266/19666 ns; KS D = 0.009 (best single-timing guess right 50.4%)
+ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3216/ 4137/20107 ns, seen 3216/ 4178/19627 ns; KS D = 0.008 (best single-timing guess right 50.4%)
+-- go-lab p3 round 3
+ConstantTime 0s    Count: unseen p50/p99/p99.9  171/  381/  501 ns, seen  210/  421/  541 ns; KS D = 0.676 (best single-timing guess right 83.8%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  370/ 1663/ 2505 ns, seen  251/  411/  631 ns; KS D = 0.945 (best single-timing guess right 97.2%)
+ConstantTime 3µs   Count: unseen p50/p99/p99.9 2054/ 3276/18895 ns, seen 2033/ 3276/18404 ns; KS D = 0.009 (best single-timing guess right 50.4%)
+ConstantTime 3µs   Touch: unseen p50/p99/p99.9 3216/ 4168/20478 ns, seen 3216/ 4147/20578 ns; KS D = 0.009 (best single-timing guess right 50.4%)
+-- cpp p3 round 3
+ConstantTime 0s    Count: unseen p50/p99/p99.9  170/  421/  591 ns, seen  201/  431/  611 ns; KS D = 0.484 (best single-timing guess right 74.2%)
+ConstantTime 0s    Touch: unseen p50/p99/p99.9  341/ 1402/ 2154 ns, seen  230/  461/  641 ns; KS D = 0.627 (best single-timing guess right 81.4%)
+ConstantTime 3µs  Count: unseen p50/p99/p99.9 2084/ 3236/18545 ns, seen 2054/ 3236/17162 ns; KS D = 0.007 (best single-timing guess right 50.4%)
+ConstantTime 3µs  Touch: unseen p50/p99/p99.9 3166/ 4028/19968 ns, seen 3166/ 4058/20418 ns; KS D = 0.011 (best single-timing guess right 50.6%)

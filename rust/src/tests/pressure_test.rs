@@ -1,4 +1,4 @@
-//! The search pressure's store (`set_pressure`); the port's own.
+//! pressure_test.go: the search pressure's store (`set_pressure`).
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;

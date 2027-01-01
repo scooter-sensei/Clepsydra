@@ -604,6 +604,7 @@ struct Core {
             u64 victimW1);
   bool putNew(const PutFunc* put, i64 i, u64 w0, u64 w1, u64 mine0, u64 mine1);
   bool putOver(const PutFunc* put, i64 i, u64 w0, u64 w1, u64 mine0, u64 mine1);
+  void setPressure(std::uint32_t p, std::uint32_t q);
   void warmAlts(std::array<u64, 2> lns);
   void warmLine(u64 line);
   bool install(i64 i, u64 w0, u64 w1, u64 mine0, u64 mine1);

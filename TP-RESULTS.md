@@ -823,18 +823,18 @@ pairs read far below the rest (0.5657 and 0.7049, Clepsydra's rate down and the 
 reading (R2's build) had heavy16x at 1.0579. The two readings are of different builds in different sets, so the differences
 between them say nothing of the changes. Raw lines: `lab/tp/readings/merged-map.txt`.
 
-## A cheaper search in a full table (Rust only)
+## A cheaper search in a full table
 
 Under a flood larger than the table most new keys' cuckoo searches fail, so whatever a failing search does besides
-searching is paid at nearly every first touch. Three changes in `rust/src/cuckoo.rs` and `rust/src/linebits.rs`:
+searching is paid at nearly every first touch. Three changes, made and measured in Rust first (`rust/src/cuckoo.rs`,
+`rust/src/linebits.rs`) and then ported; down to *In Go and C++* this is about the Rust build:
 
 - `claim_at` stops calling `relocate` once the search budget is spent. The call only returned false.
 - The search pressure is stored only when it moves. It rests at 65,536 in an overfull table and at 7 or less in one with
   room, and there every search stored the value it had read, which passed the line between cores at every first touch.
 - The entries' alternate lines are prefetched before the search instead of loaded into a discarded sum.
 
-The Go reference and the C++ port have none of the three. **The bar has not been read again**, and the speed below is
-not a reading of it.
+**The bar has not been read again**, and the speed below is not a reading of it.
 
 ### Answers
 
@@ -937,6 +937,81 @@ What taking a part out altogether gives, which changes the answers: the most tha
 These nest and don't add up: without the add or the stash the overflow table stays empty, and the read on hits goes too.
 Ratios of medians of 7 runs.
 
+### In Go and C++
+
+The same three changes in `go/cuckoo.go`, `go/linebits.go` and `cpp/src/cuckoo.cpp`. The rule was written before the runs:
+`lab/tp/search-cost/ports-rule.txt`. In short: one thread, 8 rounds, every build once a round in a shuffled order, a figure
+the median of the per-round ratios; the port holds in a language if none of the four first-touch benchmarks reads above
+1.03 and their geometric mean is under 1.00, none of the other eight reads above 1.05, and in Go no flood at 12 threads
+reads under 0.97.
+
+| against the same build without the change (under 1 is faster) | Go, default | Go, `tfdrip,tfregrow` | C++, default |
+|---|---|---|---|
+| InsertNearFull | 0.859 | 0.885 | 0.852 |
+| CheckAndTouchMissInsert | 0.885 | 0.890 | 0.803 |
+| InsertSaturated | 0.960 | 0.944 | 0.756 |
+| InsertSteady | 0.904 | 0.909 | 0.853 |
+| their geometric mean | 0.901 | 0.907 | 0.815 |
+| CheckAndTouchHitHot | **1.166** | 0.980 | 0.993 |
+| the other seven | 0.986 to 1.015 | 0.988 to 1.023 | 0.997 to 1.006 |
+| a second copy of the build without the change, all twelve | 0.987 to 1.004 | 0.994 to 1.004 | 0.995 to 1.006 |
+| **the rule** | **does not hold** | holds | holds |
+
+Go at 12 threads on the floods, `tfdrip,tfregrow`, no map runs, median of 9 rounds (over 1 is faster):
+
+| | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x |
+|---|---|---|---|---|---|---|
+| a second copy of the build without the change | 1.001 | 1.007 | 1.010 | 1.001 | 1.003 | 1.010 |
+| the change | 1.048 | 1.048 | 1.052 | 1.064 | 1.041 | 1.072 |
+
+By part, each against the step before it, the geometric mean of the four first-touch benchmarks:
+
+| part | Go, default | Go, `tfdrip,tfregrow` | C++ |
+|---|---|---|---|
+| no call on a spent budget | 0.974 | 0.971 | 0.958 |
+| the pressure stored when it moves | 1.004 | 1.014 | 0.980 |
+| prefetches for loads | 0.915 | 0.917 | 0.863 |
+
+No part is a loss by the rule (slower than 1.02 in 7 of 8 rounds of a benchmark). The nearest is the pressure's store in
+Go on InsertSaturated: 1.023 (5 of 8) and 1.027 (6 of 8). What it is for, a line not passed between cores, can't show at
+one thread, and it was not measured apart at 12 in Go.
+
+**In Go's default build a hit on a small hot table reads 17% slower**, 66.2 ns to 77.2, in all 8 rounds. Only `claimAt`,
+`warmLine` and `warmAltsUnlessFull` differ between the two binaries, and a hit calls none of them; its own functions have
+the same instructions, moved by 32 or 160 bytes. So both trees were linked again with the linker's function order shuffled, by
+a rule written before the run (`layout-rule.txt`, in the folder below):
+
+- CheckAndTouchHitHot, 12 orders of each tree: with the change over without it, the median is 0.997 (0.846 to 1.175). The
+  tree without the change reads 62.1 to 83.0 ns by the order alone. By that rule the 17% is where the code lies.
+- The first-touch benchmarks, 6 orders, one round: medians 0.862 (InsertNearFull), 0.883 (CheckAndTouchMissInsert), 0.950
+  (InsertSaturated) and 0.904 (InsertSteady), geometric mean 0.899, so the gain is not. One order of InsertSaturated read
+  1.226; with one round each, whether that is the order or the run can't be told.
+
+The verdict above stays: the binary that Go's default link makes of this tree, on this host, has the slower hit. Any other
+change to the package moves the code again, for better or worse.
+
+Gates, with the change (the lab build is `tfdrip,tfregrow`; `tfdrip` alone had the first row only):
+
+| gate | Go, default | Go, lab build | C++, default |
+|---|---|---|---|
+| the suite in its modes, the deterministic outputs, the digest (`gates.sh`; `cpp/test.sh` sanity and regression) | pass | only the listed failures | pass |
+| racy regressions 300 times, three 60 s soaks, 1e9 fuzzer operations, two 5 min concurrent fuzzers | pass | pass | pass |
+| the race detector or ThreadSanitizer: the suite (C++ in four modes), a 20 s soak | pass, no report | only the four listed failures, no report | pass, no report |
+| arm64 code (qemu-user, `-cpu max`, short), with and without the 16-byte swap | only the emulator's two huge-page tests | the four listed failures and the emulator's two | pass |
+| 32-bit x86, short; `go vet` for arm, arm64, macOS and Windows | pass | `go vet` only, passes | not run |
+| UndefinedBehaviorSanitizer, short, four modes | | | pass |
+
+`go/test.sh regression --full` passes 16 of its 17 checks, the harness replay and its 166 blocks among them. The 17th, the
+replay of the bug fixes, failed on six cases that did not build (*The gates' scripts*), none of them by this change. With their
+files pinned the whole replay, run again in three parts, reproduces all 30 of its cases.
+
+ConstantTime's timing (`TestTimingLeak`, 3 µs pad, 3 runs of each build): the largest KS distance is 0.013 with the change and
+0.013 without it, over Go's two builds and C++.
+
+Raw lines, in `lab/tp/search-cost/`: `ports-go-default.txt`, `ports-go-lab.txt`, `ports-cpp-default.txt` and
+`ports-flood.txt`; `p0` is the tree without the change, `p0c` its copy, `p1` to `p3` the steps. `layout-hit.txt` and
+`layout-first.txt`: tree, benchmark, order, round, ns/op. `ports-timing.txt`.
+
 ### A restore checks the search pressure
 
 The C++ and Rust ports check what a snapshot's words index or hold before they use it, but took any search pressure. One
@@ -1004,5 +1079,5 @@ Without `lto=fat` two floods are under 1.00, so nothing here suggests that the b
 - The bar's next reading. Its pairs are to be warmed: an uncounted run of the same arm right before each timed one
   (`TP_WARM=1`, `pair.sh`), so that each arm is read in the state its own runs leave. Its rule is `lab/tp/warm-rule.txt`; no
   run of this kind has been made.
-- The Go reference and the C++ port keep the old search.
+- The port does not hold by its rule in Go's default build (CheckAndTouchHitHot, *In Go and C++*), for where the code lies.
 - No arm64 hardware and no Windows has run the change: there it compiles and passes clippy.

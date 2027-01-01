@@ -1,0 +1,13 @@
+Go's default build, CheckAndTouchHitHot 1.166: is it where the code lies? Written before the run (2027-01-01 08:43:28).
+
+- Seen before this was written: the reading by ports-rule.txt (66.2 ns/op for p0, 77.2 for p3, all 8 rounds), and the two
+  binaries' machine code. Three functions of the package differ (claimAt, warmLine, warmAltsUnlessFull), none of them on a
+  hit's path; the rest have the same instructions, moved by 0, 32 or 160 bytes.
+- Binaries: p0 and p3, Go's default build, each linked 12 times with the linker's function order shuffled
+  (-ldflags=-randlayout=1 to 12).
+- A: CheckAndTouchHitHot, 3 rounds of the 24 binaries, order shuffled per round, 0.5 s each; a binary's figure is the median
+  of its 3. Placement explains the loss if the median over the 12 seeds of p3/p0 is within 0.97 to 1.03 and p0's own figures
+  differ by 10% or more between seeds. Otherwise it is not explained, and counts as the change's.
+- B: the four first-touch benchmarks, seeds 1 to 6, p0 and p3, one round. The gain is not placement's if the geometric
+  mean of the four medians over the seeds is under 1.00 and none is above 1.03.
+- Run once. Neither outcome changes the verdict by ports-rule.txt: the port does not hold in Go's default build.

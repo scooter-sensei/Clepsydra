@@ -119,14 +119,15 @@ i64 Core::claimAt(std::array<u64, 2> lns, std::array<u64, 2> mine, u64 w1, u64 n
       for (int li = 0; li < 2; li++) {
         const i64 base = static_cast<i64>(lns[li] * wordsPerLine);
         for (int s = 0; s < wordsPerLine; s += 2) {
-          if (relocate(base + s, lns[li], mine[li], w1, now, depth, budget, nullptr, put)) {
-            pressure.store(p - (p >> 3));  // EWMA toward "searches succeed"
+          // with the budget spent, relocate can only say no: not called
+          if (budget > 0 && relocate(base + s, lns[li], mine[li], w1, now, depth, budget, nullptr, put)) {
+            setPressure(p, p - (p >> 3));  // EWMA toward "searches succeed"
             return base + s;
           }
         }
       }
     }
-    pressure.store(p - (p >> 3) + static_cast<std::uint32_t>(pressureOne >> 3));  // toward "searches fail"
+    setPressure(p, p - (p >> 3) + static_cast<std::uint32_t>(pressureOne >> 3));  // toward "searches fail"
     i64 victim = -1;
     int vli = 0;
     u64 victimScore = ~u64{0}, victimW0 = 0, victimW1 = 0;
@@ -201,23 +202,30 @@ bool Core::putOver(const PutFunc* put, i64 i, u64 w0, u64 w1, u64 mine0, u64 min
   return ok;
 }
 
-// warmAlts loads one word of the alternate line of every entry in lns, so the
-// misses are in flight together.
+// setPressure stores the search pressure q over p, the value this search read.
+// An overfull table's pressure rests at one value: written only when it moves,
+// its line isn't passed between cores at every first touch.
+void Core::setPressure(std::uint32_t p, std::uint32_t q) {
+  if (q != p) pressure.store(q);
+}
+
+// warmAlts prefetches the alternate line of every entry in lns, so the misses
+// are in flight together.
 void Core::warmAlts(std::array<u64, 2> lns) {
   warmLine(lns[0]);
   warmLine(lns[1]);
 }
 
-// warmLine loads one word of the alternate line of each entry in line.
+// warmLine prefetches the alternate line of each entry in line. A prefetch,
+// not a load: nothing waits for the line before the search reads it.
 void Core::warmLine(u64 line) {
-  u64 sink = 0;
   const std::size_t base = static_cast<std::size_t>(line * wordsPerLine);
   for (int s = 0; s < wordsPerLine; s += 2) {
-    if (u64 w0 = words[base + s].load(); w0 != 0)
-      sink += words[static_cast<std::size_t>(alt(line, w0 >> 48) * wordsPerLine)].load();
+    if (u64 w0 = words[base + s].load(); w0 != 0) {
+      const u64 a = alt(line, w0 >> 48);
+      cpu::PrefetchLines(words.data(), &a, 1);
+    }
   }
-  // runtime.KeepAlive(sink): the loads must happen.
-  [[maybe_unused]] volatile u64 keep = sink;
 }
 
 // install hands slot i (word index), if it still holds w0/w1, to the entry

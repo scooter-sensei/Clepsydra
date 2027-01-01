@@ -346,12 +346,14 @@ i64 Core::readFrom(std::istream& r) {
 // nothing): a slot's or a stash entry's word1 pointing past the hot entries,
 // a free hot entry or the next one out of range, a hot entry held (an odd
 // version: readers would wait it out forever), a wait bit past the stash's
-// last set. A quiescent filter writes none of these. Check words catch
-// damage, not a crafted stream (a snapshot is trusted input,
-// docs/paper/06-security.md); where the reference panics at the first use of
-// such an index, C++ would index past the table, so the port refuses the
-// stream (cpp/README.md, Deviations).
+// last set, a search pressure above 1 (claimAt would subtract it from 1). A
+// quiescent filter writes none of these. Check words catch damage, not a
+// crafted stream (a snapshot is trusted input, docs/paper/06-security.md);
+// where the reference panics at the first use of such an index, C++ would
+// index past the table, so the port refuses the stream (cpp/README.md,
+// Deviations).
 std::string Core::snapSane() const {
+  if (pressure.load() > pressureOne) return "the search pressure out of range";
   const HotTable* t = hot.load();
   const u64 hn = t ? t->e.size() : 0;
   auto points = [hn](u64 w1) { return isHot(w1) && (hotIdx(w1) == 0 || hotIdx(w1) >= hn); };
@@ -379,9 +381,11 @@ std::string Core::snapSane() const {
 }
 
 // snapScrub empties what a refused restore stored: the table's words, the
-// stash and the hot entries, so a filter whose ReadFrom threw, unspecified,
-// holds nothing that points past a table.
+// search pressure, the stash and the hot entries, so a filter whose ReadFrom
+// threw, unspecified, holds nothing that points past a table or that a search
+// can't use.
 void Core::snapScrub() {
+  pressure.store(0);
   for (std::size_t i = 0; i < nwords; i++) words[i].store(0);
   if (StashTable* st = stash.load()) {
     for (std::size_t i = 0; i < st->e.size(); i++) st->e[i].id = st->e[i].w0 = st->e[i].w1 = 0;

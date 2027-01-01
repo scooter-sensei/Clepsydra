@@ -292,6 +292,7 @@ TEST(TestSnapshotRefusesWildIndices) {
       {"a stash entry's word1 pointing past the hot entries", edit(3, ends[2] + 8 + 16, wild)},
       {"a hot entry held (odd version)", edit(4, ends[3] + 8, word(snap, ends[3] + 8) | 1)},
       {"the next hot entry out of range", edit(4, ends[4] - 48, u64{1} << 40)},
+      {"a search pressure above its range", edit(2, ends[1] + 24, pressureOne + 1)},
   };
   if (u64 tail = c.stashN % 64; tail != 0)
     cases.push_back(
@@ -315,6 +316,9 @@ TEST(TestSnapshotRefusesWildIndices) {
   }
   Filter ok(snapCfg());
   if (std::string err; !restore(ok, snap, &err)) ERRORF("the intact snapshot was refused: %s", err);
+  Filter full(snapCfg());  // the pressure an overfull table rests at
+  if (std::string err; !restore(full, edit(2, ends[1] + 24, pressureOne), &err))
+    ERRORF("a search pressure at the top of its range was refused: %s", err);
 }
 
 // TestSnapshotCross: SNAP_OUT=<file> writes the first half's snapshot;

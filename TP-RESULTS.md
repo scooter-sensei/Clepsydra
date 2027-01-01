@@ -934,6 +934,15 @@ What taking a part out altogether gives, which changes the answers: the most tha
 These nest and don't add up: without the add or the stash the overflow table stays empty, and the read on hits goes too.
 Ratios of medians of 7 runs.
 
+### A restore checks the search pressure
+
+The C++ and Rust ports check what a snapshot's words index or hold before they use it, but took any search pressure. One
+above 1, which only a crafted stream has, wrapped the search's budget, and a Rust build with overflow checks panicked. Both
+now refuse it, and a refused restore clears the pressure with the rest (`TestSnapshotRefusesWildIndices`). Go still accepts
+it, as it does the others of its kind. `main`'s ports have the same gap. Rust's sanity and regression steps, tallies and regrow
+digest are as before in all three builds. So is its stress tier: the default build passes, both lab builds fail only the listed
+tests, and ThreadSanitizer reports no race in any of them.
+
 ### A map run changes the runs after it
 
 Either arm's rate can depend on what ran just before by more than this change is worth. Medians, Mops/s, of the build

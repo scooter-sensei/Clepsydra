@@ -53,6 +53,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::Error;
 use crate::buzz::{BUZZ_WAYS, BuzzEntry};
 use crate::crc32c;
+use crate::cuckoo::PRESSURE_ONE;
 use crate::filter::{Clock, Core, MAX_TICK};
 use crate::hot::{HOT_ON_MASK, hot_idx, is_hot};
 use crate::register::{REG_MASK, pack, reg_advance, unpack};
@@ -503,10 +504,14 @@ impl Core {
     /// (None if nothing): a slot's or a stash entry's word1 pointing past the
     /// hot entries, a free hot entry or the next one out of range, a hot
     /// entry held (an odd version: readers would wait it out forever), a wait
-    /// bit past the stash's last set. A quiescent filter writes none of
-    /// these. Check words catch damage, not a crafted stream (a snapshot is
-    /// trusted input, docs/paper/06-security.md).
+    /// bit past the stash's last set, a search pressure above 1 (claim_at
+    /// would subtract it from 1). A quiescent filter writes none of these.
+    /// Check words catch damage, not a crafted stream (a snapshot is trusted
+    /// input, docs/paper/06-security.md).
     pub(crate) fn snap_sane(&self) -> Option<&'static str> {
+        if self.pressure.load(SeqCst) > PRESSURE_ONE {
+            return Some("the search pressure out of range");
+        }
         let t = self.hot.get();
         let hn = t.map_or(0, |t| t.e.len() as u64);
         let points = |w1: u64| is_hot(w1) && (hot_idx(w1) == 0 || hot_idx(w1) >= hn);
@@ -548,10 +553,12 @@ impl Core {
     }
 
     /// snapScrub empties what a refused restore stored: the table's words,
-    /// the stash and the hot entries, so a filter whose ReadFrom failed,
-    /// unspecified, holds nothing that points past a table.
+    /// the search pressure, the stash and the hot entries, so a filter whose
+    /// ReadFrom failed, unspecified, holds nothing that points past a table
+    /// or that a search can't use.
     pub(crate) fn snap_scrub(&self) {
         self.line_drop();
+        self.pressure.store(0, SeqCst);
         for w in self.words.iter() {
             st(w, 0);
         }

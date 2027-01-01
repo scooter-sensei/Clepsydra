@@ -12,6 +12,7 @@ use super::check::*;
 use super::gorand::Rand;
 use super::helpers::*;
 use crate::crc32c;
+use crate::cuckoo::PRESSURE_ONE;
 use crate::hooks;
 use crate::hot::{HOT_IDX_MASK, HOT_IDX_SHIFT, hot_idx, is_hot};
 use crate::slots::*;
@@ -310,6 +311,7 @@ fn TestSnapshotRefusesWildIndices() {
         ("a stash entry's word1 pointing past the hot entries", edit(&snap, &ends, 3, ends[2] + 8 + 16, wild), snap_cfg()),
         ("a hot entry held (odd version)", edit(&snap, &ends, 4, ends[3] + 8, word(&snap, ends[3] + 8) | 1), snap_cfg()),
         ("the next hot entry out of range", edit(&snap, &ends, 4, ends[4] - 48, 1 << 40), snap_cfg()),
+        ("a search pressure above its range", edit(&snap, &ends, 2, ends[1] + 24, u64::from(PRESSURE_ONE) + 1), snap_cfg()),
     ];
     if f.stash_n % 64 != 0 {
         cases.push(("a wait bit past the stash's last set", edit(&snap, &ends, 3, ends[3] - 24, word(&snap, ends[3] - 24) | (1 << 63)), snap_cfg()));
@@ -345,6 +347,10 @@ fn TestSnapshotRefusesWildIndices() {
     let ok = must(snap_cfg());
     if let Err(e) = restore(&ok, &snap) {
         errorf!(t, "the intact snapshot was refused: {e}");
+    }
+    let full = must(snap_cfg()); // the pressure an overfull table rests at
+    if let Err(e) = restore(&full, &edit(&snap, &ends, 2, ends[1] + 24, u64::from(PRESSURE_ONE))) {
+        errorf!(t, "a search pressure at the top of its range was refused: {e}");
     }
 }
 

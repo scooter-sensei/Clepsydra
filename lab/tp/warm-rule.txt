@@ -1,0 +1,23 @@
+The bar in Rust, warmed pairs. Drafted 2027-01-01, before any run of this kind; the build's commit and sha256 and the time
+are added below before the first run, and nothing else is changed after it.
+
+- Why another method: in alternating pairs a map run speeds up the map run after it (TP-RESULTS.md, "A map run changes the
+  runs after it"), so the median mixed two states of the map. The user chose this method on 2027-01-01 out of four.
+- Arms: bench/h2h --features lab, built from a commit with nothing uncommitted, without lto=fat (whether the bar may use
+  it is not decided); the exact map, pinned (lab/tp/pinned.txt).
+- Every timed run comes right after an uncounted run of the same arm on the same flood: TP_WARM=1 lab/tp/set.sh. 12
+  threads, 12 pairs a flood, the order of the arms alternating, all six floods.
+- First the control, in the same shape: the Clepsydra build against a copy of itself. If a flood's median is outside 0.95
+  to 1.05, the map is not read. (Cut into 12s, the old A/A reading's medians were 0.951 to 1.019.) Then the map, in the same
+  sitting.
+- The bar: met only if the median ratio of every one of the six floods is at least 1.00, on these 12 pairs alone. Nothing
+  is pooled with an earlier reading, and the earlier readings stand as they are: this is another method, not a correction.
+- Reported, and judging nothing: the geometric mean, the ranges, the medians by order, the uncounted runs' rates, and the
+  timed rates by what ran before the uncounted run, which shows whether one warm-up is enough.
+- Read once. A stop at quiet.sh or pinned.sh before the first pair is no reading; a stop after it is reported as a failure
+  and not run again without the user's word.
+- Known before it: with the map right after one of its own runs and Clepsydra after 12 s of idle, the build without the
+  cheaper search read 0.887 on heavy4x, 0.952 on heavy8x and 0.975 on heavy2x (six pairs each).
+
+Build:
+Written:

@@ -39,7 +39,8 @@ Each stage, before its reading, through `lab/tp/gates.sh` (G0-G8 of the throughp
 ## Reading method
 
 - `lab/tp/set.sh <a> <b> <n>`: `quiet.sh` and `pinned.sh check` once, then `pair.sh`'s n alternating t12 pairs
-  on each flood (a first on odd pairs, b on even ones), then `median.awk`.
+  on each flood (a first on odd pairs, b on even ones), then `median.awk`. Every reading here was made this way. With
+  `TP_WARM=1`, which came later and has made none, an uncounted run of the same arm goes right before each timed one.
 - G: the geometric mean of the six floods' median ratios.
 - The noise floor: the base against itself (two builds of e4cc28f, byte-identical binaries), 48 pairs a
   flood (`lab/tp/readings/aa.txt`). `lab/tp/noise.py aa.txt pick 0.02` picks the pairs a stage reading takes,
@@ -960,7 +961,21 @@ heavy16x (on the other floods Clepsydra's three rates lie within about 5%) and s
 neither order of the arms can be taken as neutral. With the 12 s of idle all six floods read above 1.00 (heavy4x
 1.072), on every flood but heavy16x because the map slows down; with Clepsydra idle before its run and the map right
 after one of its own, heavy4x reads 0.887, heavy2x 0.975 and heavy8x 0.952. Six pairs each, for diagnosis: neither is
-the bar's method. This is a possible cause of the order effect in R3's reading, which was left open there. The
+the bar's method. This is a possible cause of the order effect in R3's reading, which was left open there.
+
+By the run just before, in the alternating readings themselves (medians; a flood's first pair left out, since another
+flood ran before it), the effect is on the map and not on Clepsydra:
+
+| rate after a map run / rate after a Clepsydra run | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x |
+|---|---|---|---|---|---|---|
+| Clepsydra, the merged build's reading | 1.021 | 0.998 | 1.015 | 1.013 | 1.020 | 0.996 |
+| the map, the merged build's reading | 0.989 | 1.027 | 1.054 | 1.045 | 1.024 | 1.017 |
+| Clepsydra, R3 | 1.000 | 1.002 | 0.995 | 1.110 | 0.999 | 1.145 |
+| the map, R3 | 0.990 | 1.065 | 1.054 | 1.302 | 1.212 | 1.366 |
+
+So heavy16x's lower rate in the reading is not the work of the run just before it: either it lasts longer than one run
+or it was that day's. In a pair of these readings both arms follow the same kind of run, so each median mixes the two
+states evenly. The
 mechanism is not known; memory handed back to the host between runs (free page reporting in the WSL guest) would
 fit, and was not tested.
 
@@ -985,6 +1000,9 @@ Without `lto=fat` two floods are under 1.00, so nothing here suggests that the b
 
 ### Left open
 
-- Whether the bar's build may use `lto=fat`, and how its pairs are run given the effect above.
+- Whether the bar's build may use `lto=fat`.
+- The bar's next reading. Its pairs are to be warmed: an uncounted run of the same arm right before each timed one
+  (`TP_WARM=1`, `pair.sh`), so that each arm is read in the state its own runs leave. Its rule is `lab/tp/warm-rule.txt`; no
+  run of this kind has been made.
 - The Go reference and the C++ port keep the old search.
 - No arm64 hardware and no Windows has run the change: there it compiles and passes clippy.

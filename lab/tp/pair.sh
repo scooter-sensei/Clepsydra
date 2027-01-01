@@ -7,9 +7,12 @@
 # The pass is TP_PASS (t12 default, with 12 threads; t1 with 1). Before the set: lab/tp/quiet.sh and
 # lab/tp/pinned.sh check (TP_PAIR_NOCHECK=1 skips both, for pair_test.sh). A run whose output has no "seconds"
 # aborts the set: nothing of it is appended.
+# TP_WARM=1: right before each timed run, one of the same arm and round whose rate doesn't count, since a run can change
+# the speed of the next (TP-RESULTS.md, "A map run changes the runs after it"). The lines go to <a>-<b>-warm.txt, with the
+# uncounted rates as warm-a= and warm-b= before the ratio.
 set -u
 LAB=$(cd "$(dirname "$0")" && pwd)
-[ $# -eq 4 ] || { sed -n '2,8p' "$0"; exit 2; }
+[ $# -eq 4 ] || { sed -n '2,12p' "$0"; exit 2; }
 a=$1 b=$2 fl=$3 n=$4
 pass=${TP_PASS:-t12}
 case $pass in t12) threads=12 ;; t1) threads=1 ;; *) echo "pair: unknown pass $pass"; exit 2 ;; esac
@@ -38,18 +41,30 @@ one() {
 	*) echo "no seconds: $(basename "${1#rs:}") $fl $pass round $2: $line" >&2; return 1 ;;
 	esac
 }
+# timed <bin> <round>: with TP_WARM=1 "<the uncounted run's mops> <the timed one's>", else the timed one's alone.
+warm=${TP_WARM:-0}
+case $warm in 0) tail= ;; 1) tail=-warm ;; *) echo "pair: TP_WARM is 0 or 1, not $warm"; exit 2 ;; esac
+timed() {
+	local w= m
+	if [ "$warm" = 1 ]; then w=$(one "$1" "$2") || return 1; fi
+	m=$(one "$1" "$2") || return 1
+	echo "${w:+$w }$m"
+}
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
 for i in $(seq 1 "$n"); do
 	if [ $((i % 2)) = 1 ]; then
-		ma=$(one "$a" "$i") || exit 1
-		mb=$(one "$b" "$i") || exit 1
+		ma=$(timed "$a" "$i") || exit 1
+		mb=$(timed "$b" "$i") || exit 1
 	else
-		mb=$(one "$b" "$i") || exit 1
-		ma=$(one "$a" "$i") || exit 1
+		mb=$(timed "$b" "$i") || exit 1
+		ma=$(timed "$a" "$i") || exit 1
 	fi
-	awk -v an="$an" -v bn="$bn" -v fl="$fl" -v p="$pass" -v i="$i" -v ma="$ma" -v mb="$mb" \
-		'BEGIN { printf "%s %s %s %s pair%d a=%s b=%s ratio=%.4f\n", an, bn, fl, p, i, ma, mb, ma / mb }' >>"$out"
+	w=
+	[ "$warm" = 1 ] && w="warm-a=${ma% *} warm-b=${mb% *} "
+	ma=${ma#* } mb=${mb#* }
+	awk -v an="$an" -v bn="$bn" -v fl="$fl" -v p="$pass" -v i="$i" -v ma="$ma" -v mb="$mb" -v w="$w" \
+		'BEGIN { printf "%s %s %s %s pair%d a=%s b=%s %sratio=%.4f\n", an, bn, fl, p, i, ma, mb, w, ma / mb }' >>"$out"
 done
-cat "$out" >>"$R/$an-$bn.txt"
+cat "$out" >>"$R/$an-$bn$tail.txt"
 cat "$out"

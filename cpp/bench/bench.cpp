@@ -110,7 +110,7 @@ struct B {
   }
 };
 
-constexpr i64 benchKeys = i64{1} << 20;  // 1M live keys: table is 32 MiB, far beyond L2/L3
+constexpr i64 benchKeys = i64{1} << 20;  // 1M live keys: a table of 18.8 MiB (1.23M slots)
 
 Config cfg(i64 capacity) {
   Config c;
@@ -201,7 +201,7 @@ void CheckAndTouchHitHot(B& b) {
 
 // Worst case: every insert lands in two full lines (no expiry).
 void InsertSaturated(B& b) {
-  Filter f(cfg(benchKeys / 4));  // 512K slots
+  Filter f(cfg(benchKeys / 4));  // 308K slots, 3.4x overfilled
   for (i64 i = 0; i < benchKeys; i++) f.CheckAndTouchAt(mix64(static_cast<u64>(i)), 0, 1000);
   u64 w = f.Ticks(30s);
   b.ResetTimer();

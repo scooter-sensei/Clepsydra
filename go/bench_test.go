@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const benchKeys = 1 << 20 // 1M live keys: table is 32 MiB, far beyond L2/L3
+const benchKeys = 1 << 20 // 1M live keys: a table of 18.8 MiB (1.23M slots)
 
 func benchFilter(b *testing.B) (*Filter, []uint64) {
 	f, err := New(Config{Capacity: benchKeys, Horizon: time.Minute})
@@ -298,7 +298,7 @@ func BenchmarkCheckAndTouchRepeatCached(b *testing.B) {
 
 // Worst case: every insert lands in two full lines (no expiry).
 func BenchmarkInsertSaturated(b *testing.B) {
-	f, _ := New(Config{Capacity: benchKeys / 4, Horizon: time.Minute}) // 512K slots
+	f, _ := New(Config{Capacity: benchKeys / 4, Horizon: time.Minute}) // 308K slots, 3.4x overfilled
 	for i := range benchKeys {
 		f.CheckAndTouchAt(mix64(uint64(i)), 0, 1000)
 	}

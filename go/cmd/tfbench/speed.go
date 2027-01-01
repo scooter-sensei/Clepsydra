@@ -77,8 +77,8 @@ func speed() speeds {
 		}
 	})
 	// Saturated insert: worst case, every insert lands in full lines.
-	sat, _ := tf.New(tf.Config{Capacity: benchKeys / 4, Horizon: horizon}) // 512K slots
-	for i := range benchKeys {                                             // 2x overfilled
+	sat, _ := tf.New(tf.Config{Capacity: benchKeys / 4, Horizon: horizon}) // 308K slots
+	for i := range benchKeys {                                             // 3.4x overfilled
 		sat.CheckAndTouchAt(mix64(uint64(i)), 0, 1000)
 	}
 	s.insertSat = nsop(func(b *testing.B) {

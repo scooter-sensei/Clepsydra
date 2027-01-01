@@ -5,12 +5,12 @@ name: rust
 # 16-byte CAS is CASPAL), and a build at the declared minimum Rust version, on
 # every push and pull request that touches it or what it is
 # checked against (the format's vectors, the Go reference's test data and
-# expected outputs).
+# expected outputs), or bench/h2h, which builds against it.
 on:
   push:
-    paths: ["rust/**", "spec/**", "go/testdata/**", "go/verify/expected/**", "lab/tp/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "bench/h2h/**", "spec/**", "go/testdata/**", "go/verify/expected/**", "lab/tp/**", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "spec/**", "go/testdata/**", "go/verify/expected/**", "lab/tp/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "bench/h2h/**", "spec/**", "go/testdata/**", "go/verify/expected/**", "lab/tp/**", ".github/workflows/rust.yml"]
 
 defaults:
   run:
@@ -41,6 +41,13 @@ jobs:
           for t in x86_64-pc-windows-msvc aarch64-apple-darwin aarch64-unknown-linux-musl; do
             cargo clippy --all-targets --target "$t" -- -D warnings
           done
+      # The head-to-head's Rust runner, which no other job or tier builds: the
+      # default build and the lab's.
+      - name: bench/h2h builds
+        working-directory: bench/h2h
+        run: |
+          cargo build --release --locked
+          cargo build --release --locked --features lab
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

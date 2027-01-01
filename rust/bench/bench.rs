@@ -151,7 +151,7 @@ fn mix64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-const BENCH_KEYS: i64 = 1 << 20; // 1M live keys: table is 32 MiB, far beyond L2/L3
+const BENCH_KEYS: i64 = 1 << 20; // 1M live keys: a table of 18.8 MiB (1.23M slots)
 
 fn cfg(capacity: i64) -> Config {
     Config { capacity, horizon: Duration::from_secs(60), ..Config::default() }
@@ -243,7 +243,7 @@ fn check_and_touch_hit_hot(b: &mut B) {
 
 /// Worst case: every insert lands in two full lines (no expiry).
 fn insert_saturated(b: &mut B) {
-    let f = new_filter(BENCH_KEYS / 4); // 512K slots
+    let f = new_filter(BENCH_KEYS / 4); // 308K slots, 3.4x overfilled
     for i in 0..BENCH_KEYS as u64 {
         f.check_and_touch_at(mix64(i), 0, 1000);
     }

@@ -4,6 +4,19 @@ From 8b3ba44. Host: the WSL2 guest of the Ryzen host (12 threads, Go 1.24.7).
 Every rule below is committed before the reading it judges. Arms are named
 W1, W2, ...; the earlier labs' arms (E, S, N, H, B) are not repeated.
 
+Seven commits named below are on no branch. Six are W5's as they were read,
+before the branch was rebased onto W4d (b7a33a7); the same changes are on
+`lab/parked-experiments`:
+
+| named below | what it is | on `lab/parked-experiments` |
+|---|---|---|
+| 73bc1d1, d59776a | W5a's second commit and W5b, on W4b | 6a42cff, f58011d: the lines around the change are W4c's and W4d's |
+| e7c1328, c98f6da | W5a on W4c (0837f9f) | 8d87a5c, 6a42cff: the same, and 8d87a5c keeps a log W4d says holds the touch |
+| c0cea9e, d4d0187 | W5b and W5c, on that | f58011d, 4e4966e: the same patches |
+
+The seventh, 105bf22, was W13's trial, on a scratch clone. `lab/audit/a2.sh`
+and `a3.sh` skip d4d0187 in a clone that doesn't have it.
+
 ## The weakness
 
 Target 7 asks a velocity error of at most 0.05: tfbench's velocity MAE, the

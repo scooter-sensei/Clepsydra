@@ -28,6 +28,8 @@ go/            Go reference implementation
   verify/        tools that check every claim; isolated.sh re-runs them offline
 cpp/           C++ port (C++20), cpp/README.md
 rust/          Rust port (2024 edition), rust/README.md
+lab/           this branch's labs: the scripts, rules' tools and raw readings; lab/tp/ holds the throughput lab's gates
+TP-RESULTS.md  the throughput lab's notebook; SW-RESULTS.md: the short-window lab's
 ```
 
 Every file is listed by category in [docs/artifact/source-map.md](docs/artifact/source-map.md).

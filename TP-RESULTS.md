@@ -675,7 +675,7 @@ lab's side was kept:
 | 127: the tests on 32-bit x86 | missing; now in | - | - |
 | 128: tests for fixes without one | in the lab already | in the lab already | now in |
 
-The lab changed no C++ file, so its `cpp/` is now `main`'s, file for file. With 125, `cpu.HasCAS2` is true on arm64, so
+The lab had changed no C++ file, so this merge left its `cpp/` `main`'s, file for file. With 125, `cpu.HasCAS2` is true on arm64, so
 the one-step (S4, S6) and the drip log's swaps run there for the first time.
 
 ### Checks changed
@@ -748,6 +748,7 @@ not build the lab's features (`lab-macos` below does).
   bug and the one with the fix, and six of its 30 cases no longer built there: the current files use names that came
   after those commits. Each now takes its file as of its fix, as seven cases did before. Four of the six fail on `main`
   for the same reason.
+- **CI builds `bench/h2h`**, which no job did: the `linux` job in `rust.yml`, the default build and the lab's.
 - **CI runs the lab builds**: a `lab` job in `go.yml` and `rust.yml` runs these gates in `tfdrip` and `tfdrip,tfregrow`. Both
   passed on CI's x86-64 Linux at bd3f053.
 - **CI runs the Rust lab builds on arm64** (macOS): the `lab-macos` job in `rust.yml` runs `rust-gates.sh modes regrowdigest` in both
@@ -792,7 +793,8 @@ Written before the reading and committed after it, word for word:
 >   reported as a failure and not run again without the user's word.
 > - Host: Ryzen host, kernel 6.18.58.1-microsoft-standard-WSL2, Windows power plan Balanced, on AC. Antigravity not running.
 
-The branch's `rust/src` differs from the tree the rule names by one comment in a test.
+The branch's `rust/src` differs from the tree the rule names by one comment in a test. That tree was never committed, so no
+clone has its hash.
 
 ### Against the map, the merged build (12 pairs a flood, t12)
 

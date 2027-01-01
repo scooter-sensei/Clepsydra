@@ -740,6 +740,10 @@ not build the lab's features (`lab-macos` below does).
   behind its expected output, but for the two velocity tests in the lab builds, as in `gates.sh`.
 - `go/verify/run.sh` compares flood sizing and the answer digest with this branch's outputs (`go/verify/expected-lab/`), as
   `go/test.sh` does.
+- **The replay of the bug fixes runs whole again.** `go/verify/replay.sh fixes` copies a test file into the commit with the
+  bug and the one with the fix, and six of its 30 cases no longer built there: the current files use names that came
+  after those commits. Each now takes its file as of its fix, as seven cases did before. Four of the six fail on `main`
+  for the same reason.
 - **CI runs the lab builds**: a `lab` job in `go.yml` and `rust.yml` runs these gates in `tfdrip` and `tfdrip,tfregrow`. Both
   passed on CI's x86-64 Linux at bd3f053.
 - **CI runs the Rust lab builds on arm64** (macOS): the `lab-macos` job in `rust.yml` runs `rust-gates.sh modes regrowdigest` in both

@@ -63,7 +63,8 @@ fixes() {
 	# until 4a037a5 (abandoned moves) and d7fb2b5 (same-tag hand-over), so
 	# that case ends at d7fb2b5. Racy cases get enough runs that the bug is
 	# missed with probability < 1e-4. A test file given as rev:file is taken
-	# as of that commit: HEAD's sets hooks that the commits it runs on lack.
+	# as of that commit: HEAD's sets hooks, or reads names, that the commits it
+	# runs on lack.
 	# The fixes of claims A52 to A55 are proven on hooks of their own.
 	while IFS='|' read -r name old fix files re runs env; do
 		[ -z "$name" ] && continue
@@ -105,17 +106,17 @@ fixes() {
 	ghost-ahead-of-clock|64ebd85|00a9375|verify/testdata/ghost_test.go|^TestGhostAddAheadOfClock$|3
 	restore-behind-clock|a82f5c2|f44e7dd|verify/testdata/restore_test.go|^TestRestoreBehindLastTouch$|3
 	move-visible-copy|aeaca6d|1683f77|movecopy_test.go|^TestReadDuringMoveSeesEveryEvent$|3
-	hot-entry-reclaimed|1ea1686|a519cf1|hot_test.go|^TestRestoreAfterHotEntryReclaimed$|3
-	hot-entry-reclaimed-in-claim|1ea1686|a519cf1|hot_test.go|^TestHotEntryReclaimedDuringRestore$|3
+	hot-entry-reclaimed|1ea1686|a519cf1|a519cf1:hot_test.go|^TestRestoreAfterHotEntryReclaimed$|3
+	hot-entry-reclaimed-in-claim|1ea1686|a519cf1|a519cf1:hot_test.go|^TestHotEntryReclaimedDuringRestore$|3
 	tick-past-range|4f33a45|b866d7f|regress_test.go|^TestRegressTickPastRange$|3
 	restore-while-waiting|30cd90d|d6dbe56|restorewait_test.go|^TestEvictedKeyThatWaitsIsRestored$|3
-	spill-foreign-hot-entry|30cd90d|d6dbe56|hotspill_test.go|^TestSpillOfForeignHotEntryIsNotLost$|3
+	spill-foreign-hot-entry|30cd90d|d6dbe56|d6dbe56:hotspill_test.go|^TestSpillOfForeignHotEntryIsNotLost$|3
 	mirror-key-in-found-slot|30cd90d|d6dbe56|verify/testdata/mirror_test.go|^TestMirrorKeyInFoundSlotNotCounted$|3
 	slot-exit-frees-hot-entry|d6dbe56|fbf63fd|fbf63fd:hotdrop_test.go|^TestSlotExitFreesHotEntry$|3
 	merge-own-stash|2ca617b|1cb3c35|merge_stash_test.go|^TestMergeKeepsOwnStash$|3
-	restore-past-maxtick|2883df8|b0ea20c|snapshot_test.go|^TestSnapshotRefusesClockPastMaxTick$|3
-	snapshot-no-overflow|eefb863|3bcdfd1|snapshot_test.go|^TestSnapshotNoOverflow$|3
-	overflow-floor-read-first|8b3ba44|76211c5|floorrace_test.go|^TestGhostFloorRace$|10
+	restore-past-maxtick|2883df8|b0ea20c|b0ea20c:snapshot_test.go|^TestSnapshotRefusesClockPastMaxTick$|3
+	snapshot-no-overflow|eefb863|3bcdfd1|3bcdfd1:snapshot_test.go|^TestSnapshotNoOverflow$|3
+	overflow-floor-read-first|8b3ba44|76211c5|76211c5:floorrace_test.go|^TestGhostFloorRace$|10
 	floored-count-per-pass|76211c5|fc69873|floored_test.go|^TestGhostFlooredOnce$|3
 	saturated-bit-left-behind|6774985|ef97393|ef97393:tagstripe_test.go|^TestOverflowThen|3
 	saturated-answer-after-move|ef97393|103b7e0|103b7e0:tagstripe_test.go|^TestMoveBeforeClearAnswersSaturated$|3

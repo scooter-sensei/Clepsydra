@@ -104,7 +104,7 @@ func TestCTWaitingKeysKeepCounts(t *testing.T) {
 		if f.Waiting() == 0 {
 			break
 		}
-		f.place(time.Now(), time.Millisecond, 2000)
+		f.place(ctNow(), time.Millisecond, 2000)
 	}
 	t.Logf("%d keys at 97%% of %d slots: %d inserts waited, %d waiting after the inserts and Counts, %d after placing; evictions %d, folded %d",
 		n, f.Slots(), f.Waited(), waiting, f.Waiting(), f.Evictions(), f.Folded())

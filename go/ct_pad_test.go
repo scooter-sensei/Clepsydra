@@ -29,10 +29,10 @@ func TestCTTrackedPadFromOwnWork(t *testing.T) {
 		f.padQ[c.op].q.Store(int64(est) * 1000)
 		got := time.Duration(1<<63 - 1)
 		for range 3 { // the fastest of 3 tries: a stall (a GC pause, a preemption) only lengthens one
-			t0 := time.Now()
+			t0 := ctNow()
 			s := t0.Add(lead) // the own work began lead after the call
 			f.ctEnd(c.op, h, t0, s, est)
-			got = min(got, time.Since(t0))
+			got = min(got, ctSince(t0))
 		}
 		if c.fromS && got < lead+est {
 			t.Errorf("%s: ended %v after the call's start, before its own work's start and the pad (%v)", c.name, got, lead+est)

@@ -86,7 +86,7 @@ A check that can't fail proves nothing, so each was run against bugs it should c
   - `./test.sh sanity`: everything passes but `TestCTPadEndIsDithered` (padded calls must end spread over more than one clock read), which read a spread of 21–60 ns against 80. Under qemu a clock read costs 566 ns (smallest step 340 ns; natively 48.5 ns and 30 ns), so the pad's 128 ns dither is under one read and the end follows the read's phase. The test is right: on such a clock the dither does nothing. In the checks of a88887b–b866d7f (verification log, below), arm64 under qemu-user passed `./test.sh sanity` (unit 99 s, ConstantTime 164 s).
   - 60 s soaks, plain and Background: 0 unflagged in 9.1 M answers each. Only 0.01% of them were Saturated (1,132), against ~70% natively: emulated, the keys' rates stay under their registers' capacity. The concurrent fuzzer, 10 min at seed 10000: 0 of 441 cases. `TestFuzzUpper`, 2e8 operations: passes.
   - With the 16-byte CAS (changes 125): the regression tier's ten outputs match byte for byte in the three implementations. Go's `answer-digest` ran past the 10 minutes `go test` allows, with the ports' tiers running beside it, so the tier reported it failed; run again with `-timeout 60m`, on a busy host too, it took 823 s and matched. The suites: A56.
-- `go vet` passes for linux/amd64, 386, arm64, darwin/arm64 and windows/amd64 (at c0e32d1; the `cycles/op` helper is Linux-only, a stub elsewhere).
+- `go vet` passes for linux/amd64, 386, arm64, darwin/arm64 and windows/amd64 (at c0e32d1; the `cycles/op` helper is Linux-only, a stub elsewhere). CI runs the short suite, plain and in each mode, on Windows (amd64) and on arm64 Linux and macOS (`.github/workflows/go.yml`).
 
 ## Verification log
 

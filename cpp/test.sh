@@ -18,7 +18,8 @@
 #                          tests 300x (STRESS_RUNS); the concurrent soak (TF_STRESS, default 60s) plain, under
 #                          TSan (TF_STRESS_RACE, 20s), in Background mode and with tags shared 8 ways; the Upper
 #                          fuzzer (TF_FUZZ, 1e9 operations); the concurrent fuzzer (TF_CFUZZ, 5m), plain and
-#                          with tags shared 8 ways
+#                          with tags shared 8 ways; the snapshot fuzzer (TF_SNAPFUZZ, 5m), in a build that
+#                          traps on undefined behaviour
 #   ./test.sh all          smoke, sanity, regression, stress (perf is host-dependent: run it on purpose)
 #
 # Environment: CXX (the compiler; default: CMake's choice), CMAKE (default cmake), GENERATOR (default
@@ -28,7 +29,7 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 tier=${1:-}
-[ -n "$tier" ] || { sed -n '2,27p' "$0"; exit 2; }
+[ -n "$tier" ] || { sed -n '2,28p' "$0"; exit 2; }
 shift
 
 OUT=${OUT:-verify-report/$tier}
@@ -218,7 +219,7 @@ stress() {
 	check build build rel -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCLEPSYDRA_WERROR=ON
 	check build-tsan build tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCLEPSYDRA_TSAN=ON
 	# The suite under the race detector, without the soak and the fuzzer (their own checks follow).
-	local quiet=(TF_STRESS= TF_FUZZ= TF_FUZZ_CASE= TF_CFUZZ= TF_CFUZZ_CASE=)
+	local quiet=(TF_STRESS= TF_FUZZ= TF_FUZZ_CASE= TF_CFUZZ= TF_CFUZZ_CASE= TF_SNAPFUZZ= TF_SNAPFUZZ_CASE=)
 	SETARCH=1 check race-full run tsan "${quiet[@]}" -- -v
 	SETARCH=1 check race-constant-time run tsan "${quiet[@]}" TF_CT=1 -- -v
 	SETARCH=1 check race-background run tsan "${quiet[@]}" TF_BG=1 -- -v
@@ -232,6 +233,8 @@ stress() {
 	check fuzz run rel TF_FUZZ="${TF_FUZZ:-1e9}" -- -run '^TestFuzzUpper$' -v
 	check fuzz-concurrent run rel TF_CFUZZ="${TF_CFUZZ:-5m}" -- -run '^TestFuzzConcurrent$' -v
 	check fuzz-concurrent-tags run rel TF_CFUZZ="${TF_CFUZZ:-5m}" TF_CFUZZ_TAGS=8 -- -run '^TestFuzzConcurrent$' -v
+	check build-ubsan build ubsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCLEPSYDRA_SANITIZE=undefined -DCLEPSYDRA_SANITIZE_TRAP=ON
+	check fuzz-snapshot run ubsan TF_SNAPFUZZ="${TF_SNAPFUZZ:-5m}" -- -run '^TestFuzzSnapshot$' -v
 }
 
 case $tier in
@@ -241,7 +244,7 @@ all)
 	regression
 	stress
 	;;
-*) sed -n '2,27p' "$0"; exit 2 ;;
+*) sed -n '2,28p' "$0"; exit 2 ;;
 esac
 if [ $failed = 0 ]; then say "ALL PASS ($tier)"; else say "SOME CHECKS FAILED ($tier; logs in $OUT)"; fi
 exit $failed

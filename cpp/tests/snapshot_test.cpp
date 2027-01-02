@@ -544,3 +544,197 @@ TEST(TestCoarseClockRefreshNeverGoesBack) {
   std::this_thread::sleep_for(100ms);  // many refreshes
   if (u64 now = f.Now(); now < ahead) ERRORF("a refresh moved the clock back, from %d to %d", ahead, now);
 }
+
+namespace {
+u64 wordAt(const std::string& b, std::size_t i) {
+  u64 x = 0;
+  for (std::size_t k = 0; k < 8; k++) x |= static_cast<u64>(static_cast<std::uint8_t>(b[i + k])) << (8 * k);
+  return x;
+}
+
+void putWord(std::string& b, std::size_t i, u64 x) {
+  for (std::size_t k = 0; k < 8; k++) b[i + k] = static_cast<char>(x >> (8 * k));
+}
+
+// A section's check word: its number above the CRC32C of bytes [from, end).
+u64 checkWord(const std::string& b, std::size_t from, std::size_t end, std::size_t section) {
+  return static_cast<u64>(crc32cUpdate(0, reinterpret_cast<const std::uint8_t*>(b.data()) + from, end - from)) |
+         (static_cast<u64>(section) << 32);
+}
+
+// A crafted or damaged snapshot of snapHalf's, from its seed: one in eight
+// damaged (a cut, or bits flipped) with the check words as they were, the
+// others with 1 to 8 words changed and every section resealed.
+std::string fuzzSnapshot(u64 seed, const std::string& snap, const std::vector<std::size_t>& ends, bool& damage) {
+  u64 state = mix64(seed);
+  auto next = [&] { return mix64(state += 0x9e3779b97f4a7c15); };
+  std::string b = snap;
+  damage = seed % 8 == 0;
+  if (damage) {
+    if (next() % 4 == 0) {
+      b.resize(next() % snap.size());
+    } else {
+      const std::size_t at = next() % snap.size();
+      // a burst of under 32 bits: CRC32C catches each
+      b[at] = static_cast<char>(static_cast<std::uint8_t>(b[at]) ^ (1 + next() % 255));
+    }
+    return b;
+  }
+  // Values at the edges of the fields a word can hold.
+  const u64 edges[] = {~u64{0},
+                       u64{1} << 63,
+                       (u64{1} << 63) - 1,
+                       u64{1} << 62,
+                       u64{1} << 46,
+                       (u64{1} << 46) - 1,
+                       u64{1} << 40,
+                       u64{1} << 32,
+                       (u64{1} << 32) - 1,
+                       u64{pressureOne} + 1,
+                       0xffff,
+                       2,
+                       1,
+                       0,
+                       busy,
+                       hotIdxMask << hotIdxShift};
+  for (u64 n = 1 + next() % 8; n > 0; n--) {
+    // A section first, then a word of it: the small ones come as often as the table.
+    const std::size_t s = next() % ends.size(), from = s == 0 ? 0 : ends[s - 1];
+    const std::size_t count = (ends[s] - 8 - from) / 8;
+    if (count == 0) continue;
+    const std::size_t at = from + 8 * (next() % count);
+    u64 x = 0;
+    switch (next() % 4) {
+      case 0:
+        x = edges[next() % std::size(edges)];
+        break;
+      case 1:
+        x = next();
+        break;
+      case 2:
+        x = wordAt(b, at) ^ (u64{1} << (next() % 64));
+        break;
+      default:
+        x = wordAt(snap, 8 * (next() % (snap.size() / 8)));
+        break;  // another word's
+    }
+    putWord(b, at, x);
+  }
+  std::size_t from = 0;
+  for (std::size_t s = 0; s < ends.size(); s++) {
+    putWord(b, ends[s] - 8, checkWord(b, from, ends[s] - 8, s));
+    from = ends[s];
+  }
+  return b;
+}
+
+// Every operation on a filter restored from b, with new keys enough to evict,
+// across a horizon; then merges and a snapshot of its own. False if the
+// restore is refused (the filter must answer then too).
+bool fuzzDrive(const std::string& b, const std::string& intact) {
+  Filter h(snapCfg());
+  if (!restore(h, b)) {
+    for (int i = 0; i < 200; i++) h.TouchAt(snapKey(i), 60'000, 150'000);
+    return false;
+  }
+  u64 hs[64];
+  bool seen[64];
+  std::int64_t counts[64];
+  for (int j = 0; j < 64; j++) hs[j] = snapKey(j);
+  int newcomer = 10'000;
+  for (u64 now : {u64{150'000}, u64{151'000}, u64{190'000}, u64{400'000}}) {
+    for (int i = 0; i < 700; i++) {
+      h.TouchAt(snapKey(i), 60'000, now);
+      (void)h.CountAt(snapKey(i * 3), 60'000, now);
+      h.CheckAndTouchAt(snapKey(i * 5 + 1), 30'000, now);
+      (void)h.VelocityCountAt(snapKey(i * 7), 60'000, now);
+      h.TouchAndCountAt(snapKey(i), 5'000, now);
+      h.TouchIfUnderAt(snapKey(i % 40), 60'000, 3, now);
+      for (int j = 0; j < 4; j++) h.TouchAt(snapKey(newcomer++), 60'000, now);
+    }
+    h.TouchAndCountBatch(hs, 60'000, now, seen, counts);
+    h.CheckAndTouchBatch(hs, 60'000, now, seen);
+    h.VelocityCountBatch(hs, 60'000, now, counts);
+    h.ContinuousDecay();
+  }
+  Filter other(snapCfg());
+  if (!restore(other, intact)) throw std::runtime_error("the intact snapshot was refused");
+  auto merge = [](Filter& into, Filter& from) {
+    try {
+      into.Merge(from);
+    } catch (const Error&) {  // refused with hot entries in use
+    }
+  };
+  merge(other, h);
+  merge(h, other);
+  for (int i = 0; i < 2000; i++) h.TouchAt(snapKey(i), 60'000, 401'000);
+  Filter again(snapCfg());
+  restore(again, snapshotOf(h));
+  return true;
+}
+}  // namespace
+
+// TestFuzzSnapshot: crafted and damaged snapshots (fuzzSnapshot). A damaged
+// one must be refused; a crafted one refused or restored into a filter that
+// runs every operation without a throw, a crash or a hang (fuzzDrive); a build
+// with sanitizers sees undefined behaviour too. A few cases always;
+// TF_SNAPFUZZ=<duration> runs on from TF_SNAPFUZZ_SEED (default 1), naming
+// each case before it runs (a crash says no more), and TF_SNAPFUZZ_CASE=<seed>
+// runs one.
+TEST(TestFuzzSnapshot) {
+  if (snapModes()) SKIP("snapshots refuse ConstantTime and Background filters");
+  const std::string snap = snapshotOf(*snapHalf());
+  std::vector<std::size_t> ends;
+  for (std::size_t i = 8; i + 8 <= snap.size(); i += 8) {
+    if (wordAt(snap, i) == checkWord(snap, ends.empty() ? 0 : ends.back(), i, ends.size())) ends.push_back(i + 8);
+  }
+  if (ends.size() != 7) FATALF("found %d sections, want 7", ends.size());
+  const char *one = std::getenv("TF_SNAPFUZZ_CASE"), *from = std::getenv("TF_SNAPFUZZ_SEED");
+  const Duration d = parseDuration(std::getenv("TF_SNAPFUZZ"));
+  const bool single = one && *one, lasting = !single && d > Duration::zero();
+  const u64 first = single ? std::stoull(one) : from && *from ? std::stoull(from) : 1;
+  const u64 few = single ? 1 : check::short_() ? 16 : 64;
+  // A case that hangs can't be stopped: the watch names it and aborts.
+  std::atomic<u64> at{first};
+  std::thread watch([&at] {
+    u64 last = 0;
+    auto since = std::chrono::steady_clock::now();
+    for (u64 s = at.load(); s != 0; s = at.load()) {
+      if (s != last) {
+        last = s;
+        since = std::chrono::steady_clock::now();
+      } else if (std::chrono::steady_clock::now() - since > 2min) {
+        std::fprintf(stderr, "TestFuzzSnapshot: case %llu hangs\n", static_cast<unsigned long long>(s));
+        std::abort();
+      }
+      std::this_thread::sleep_for(20ms);
+    }
+  });
+  const auto t0 = std::chrono::steady_clock::now();
+  u64 seed = first, damaged = 0, refused = 0, failed = 0;
+  for (; failed < 5 && (lasting ? std::chrono::steady_clock::now() - t0 < d : seed - first < few); seed++) {
+    at.store(seed);
+    if (lasting) {
+      std::printf("case %llu\n", static_cast<unsigned long long>(seed));
+      std::fflush(stdout);
+    }
+    bool damage = false;
+    const std::string b = fuzzSnapshot(seed, snap, ends, damage);
+    try {
+      const bool restored = fuzzDrive(b, snap);
+      if (damage && restored) {
+        failed++;
+        ERRORF("case %d: a damaged snapshot was restored", seed);
+      }
+      damaged += damage;
+      refused += !damage && !restored;
+    } catch (const std::exception& e) {
+      failed++;
+      ERRORF("case %d: %s (TF_SNAPFUZZ_CASE=%d)", seed, e.what(), seed);
+    }
+  }
+  at.store(0);
+  watch.join();
+  LOGF("%d cases from seed %d: %d damaged, %d crafted ones refused, %d failed", seed - first, first, damaged, refused,
+       failed);
+}

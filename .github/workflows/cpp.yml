@@ -69,6 +69,8 @@ jobs:
           TF_CT=1 build/san/clepsydra_test -short
           TF_BG=1 build/san/clepsydra_test -short
           TF_NOCAS2=1 build/san/clepsydra_test -short
+      - name: snapshot fuzzer
+        run: TF_SNAPFUZZ=60s build/san/clepsydra_test -run '^TestFuzzSnapshot$' -v >fuzz.txt || { tail -60 fuzz.txt; exit 1; }
 
   windows:
     runs-on: windows-latest

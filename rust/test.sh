@@ -20,17 +20,20 @@
 #                          (STRESS_RUNS); the concurrent soak (TF_STRESS, default 60s) plain, under TSan
 #                          (TF_STRESS_RACE, 20s), in Background mode and with tags shared 8 ways; the Upper
 #                          fuzzer (TF_FUZZ, 1e9 operations); the concurrent fuzzer (TF_CFUZZ, 5m), plain and
-#                          with tags shared 8 ways
+#                          with tags shared 8 ways; the snapshot fuzzer (TF_SNAPFUZZ, 5m)
+#   ./test.sh miri         Miri, which interprets the port and checks every access against Rust's memory model
+#                          (the unsafe blocks' pointers, the races), on the tests that finish under it and don't
+#                          time anything (MIRI_TESTS; needs a nightly toolchain with miri and rust-src)
 #   ./test.sh all          smoke, sanity, regression, stress (perf is host-dependent: run it on purpose)
 #
 # Environment: CARGO (default cargo; ./cg.sh on a Windows drive under WSL), NIGHTLY (the toolchain for
-# TSan, default nightly), OUT (reports, default ./verify-report/<tier>). The suite's tests share
+# TSan and Miri, default nightly), OUT (reports, default ./verify-report/<tier>). The suite's tests share
 # process-wide hooks, so they run one at a time (RUST_TEST_THREADS=1, set here as .cargo/config.toml sets
 # it for cargo test).
 set -uo pipefail
 cd "$(dirname "$0")"
 tier=${1:-}
-[ -n "$tier" ] || { sed -n '2,28p' "$0"; exit 2; }
+[ -n "$tier" ] || { sed -n '2,32p' "$0"; exit 2; }
 shift
 
 OUT=${OUT:-verify-report/$tier}
@@ -296,7 +299,7 @@ run_tsan() { # run_tsan <env...> -- <libtest args...>: the instrumented suite, A
 stress() {
 	check build build_suite
 	[ -x "$BIN" ] || return
-	local quiet=(TF_STRESS= TF_FUZZ= TF_FUZZ_CASE= TF_CFUZZ= TF_CFUZZ_CASE=)
+	local quiet=(TF_STRESS= TF_FUZZ= TF_FUZZ_CASE= TF_CFUZZ= TF_CFUZZ_CASE= TF_SNAPFUZZ= TF_SNAPFUZZ_CASE=)
 	local soak=(--nocapture --exact "$(names '^TestStressSoak$')")
 	local tsan=0
 	if ! tsan_ready; then
@@ -327,16 +330,75 @@ stress() {
 	check fuzz run TF_FUZZ="${TF_FUZZ:-1e9}" -- -run '^TestFuzzUpper$' -v
 	check fuzz-concurrent run TF_CFUZZ="${TF_CFUZZ:-5m}" -- -run '^TestFuzzConcurrent$' -v
 	check fuzz-concurrent-tags run TF_CFUZZ="${TF_CFUZZ:-5m}" TF_CFUZZ_TAGS=8 -- -run '^TestFuzzConcurrent$' -v
+	check fuzz-snapshot run TF_SNAPFUZZ="${TF_SNAPFUZZ:-5m}" -- -run '^TestFuzzSnapshot$' -v
 }
 
+# The tests Miri runs, as regular expressions of their Go names. Left out: those that don't finish in
+# under a minute there (it is some hundreds of times slower), those that hold a call to a deadline, and
+# TestConfigUnaddressable, whose table Miri can't refuse as an allocator does. Under Miri the port takes
+# its fallbacks (src/cpu.rs): a hold for the 16-byte CAS, whose assembly it can't read.
+MIRI_TESTS=(
+	'TestGhostScanLayout'
+	'TestSipHashVectors'
+	'TestGhost(FloorAcrossEpoch|ReadAcrossEpoch|FloorRace|AddAcrossEpoch|AddAheadOfClock)'
+	'TestFloorLiveAcrossEpoch'
+	'TestCTBeginOwnStart(AfterPlacing)?'
+	'TestBucketsCoverHorizon'
+	'TestPackRoundTripAndSpill'
+	'TestCoarseClockRe(freshNeverGoesBack|storeRefresh)'
+	'TestAlignment'
+	'TestConfigDefaults'
+	'TestExactBoundary(Contains)?'
+	'TestStringAPI'
+	'TestRegress(TickPastRange|EmptyBatch|NegativeTicks)'
+	'TestTouchStaleSlot'
+	'TestLostAtNewestEvent'
+	'TestTouchIfUnderLostHistory'
+	'TestMaxTick'
+	'TestTicksNegative'
+	'TestCheckAndTouchWindows'
+	'TestLoadThreshold'
+	'TestSweepRacing(TouchPutsSlotBack|ReinsertKeepsKey)'
+	'TestFuzzCheckRecountsAfterExcuses'
+	'TestBuzzPlainTouch'
+	'TestMirrorKeyInFoundSlotNotCounted'
+	'TestTornOpenScanHold(Read|HidesKey)'
+	'TestDebug'
+	'TestSpillOfForeignHotEntryIsNotLost'
+	'TestCountsLastTouchWhole'
+	'TestSweep(Torn|SameTag)HoldHidesKey'
+	'TestVelocityBurstAndDecay'
+	'TestResizeRefuses'
+	'TestClearSatChecksRegister'
+	'TestPanicReleasesStripe'
+	'TestInsertOverExpiredHoldLaggingTouch'
+	'TestWarmConstantTime'
+	'TestExpiredStashWayKeepsSharedEntry'
+	'TestReadDuringMoveSeesEveryEvent'
+	'TestMoveOverExpiredHoldLaggingTouch'
+	'TestHotOnsetLowered(OnRestore)?'
+	'TestRestoreAfterHotEntryReclaimed'
+)
+miri_suite() {
+	local re list sel
+	re="^($(IFS='|'; echo "${MIRI_TESTS[*]}"))\$"
+	# Isolation off: the suite reads the clock and its TF_ variables.
+	export MIRIFLAGS="-Zmiri-disable-isolation ${MIRIFLAGS:-}" TF_SHORT=1
+	list=$("$CARGO" "+$NIGHTLY" miri test --lib -- --list --format=terse) || return
+	mapfile -t sel < <(sed -n 's/: test$//p' <<<"$list" | awk -F'::' -v re="$re" '$NF ~ re')
+	[ ${#sel[@]} -ge ${#MIRI_TESTS[@]} ] || { echo "miri: ${#sel[@]} tests match ${#MIRI_TESTS[@]} names: one is gone" >&2; return 1; }
+	"$CARGO" "+$NIGHTLY" miri test --lib -- --test-threads=1 --exact "${sel[@]}"
+}
+miri() { check miri miri_suite; }
+
 case $tier in
-smoke | sanity | regression | perf | stress) "$tier" "$@" ;;
+smoke | sanity | regression | perf | stress | miri) "$tier" "$@" ;;
 all)
 	sanity
 	regression
 	stress
 	;;
-*) sed -n '2,28p' "$0"; exit 2 ;;
+*) sed -n '2,32p' "$0"; exit 2 ;;
 esac
 if [ $failed != 0 ]; then
 	say "SOME CHECKS FAILED ($tier; logs in $OUT)"

@@ -47,6 +47,20 @@ jobs:
           name: verify-report-linux
           path: rust/verify-report/
 
+  # Miri on the tests that finish under it (test.sh's MIRI_TESTS): undefined
+  # behaviour in the unsafe blocks, and data races by Rust's memory model. The
+  # nightly is pinned: a new one can break Miri for a day.
+  miri:
+    runs-on: ubuntu-24.04
+    env:
+      NIGHTLY: nightly-2026-11-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src
+      - run: ./test.sh miri
+      - if: always()
+        run: cat verify-report/miri/miri.txt
+
   # Cargo.toml's rust-version: the library, the suite and the tools build.
   msrv:
     runs-on: ubuntu-24.04

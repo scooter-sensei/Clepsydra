@@ -674,3 +674,180 @@ fn TestCoarseClockRefreshNeverGoesBack() {
         errorf!(t, "a refresh moved the clock back, from {ahead} to {now}");
     }
 }
+
+/// A crafted or damaged snapshot of snap_half's, from its seed: one in eight
+/// damaged (a cut, or bits flipped) with the check words as they were, the
+/// others with 1 to 8 words changed and every section resealed. The second
+/// value says which.
+fn fuzz_snapshot(seed: u64, snap: &[u8], ends: &[usize]) -> (Vec<u8>, bool) {
+    let mut state = mix64(seed);
+    let mut next = || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        mix64(state)
+    };
+    let mut b = snap.to_vec();
+    if seed % 8 == 0 {
+        if next() % 4 == 0 {
+            b.truncate((next() % snap.len() as u64) as usize);
+        } else {
+            let at = (next() % snap.len() as u64) as usize;
+            b[at] ^= 1 + (next() % 255) as u8; // a burst of under 32 bits: CRC32C catches each
+        }
+        return (b, true);
+    }
+    // Values at the edges of the fields a word can hold.
+    let edges = [
+        u64::MAX,
+        1 << 63,
+        (1 << 63) - 1,
+        1 << 62,
+        1 << 46,
+        (1 << 46) - 1,
+        1 << 40,
+        1 << 32,
+        (1 << 32) - 1,
+        u64::from(PRESSURE_ONE) + 1,
+        0xffff,
+        2,
+        1,
+        0,
+        BUSY,
+        HOT_IDX_MASK << HOT_IDX_SHIFT,
+    ];
+    for _ in 0..1 + next() % 8 {
+        // A section first, then a word of it: the small ones come as often as the table.
+        let s = (next() % ends.len() as u64) as usize;
+        let from = if s == 0 { 0 } else { ends[s - 1] };
+        let words = (ends[s] - 8 - from) / 8;
+        if words == 0 {
+            continue;
+        }
+        let at = from + 8 * (next() % words as u64) as usize;
+        let x = match next() % 4 {
+            0 => edges[(next() % edges.len() as u64) as usize],
+            1 => next(),
+            2 => word(&b, at) ^ (1 << (next() % 64)),
+            _ => word(snap, 8 * (next() % (snap.len() as u64 / 8)) as usize), // another word's
+        };
+        b[at..at + 8].copy_from_slice(&x.to_le_bytes());
+    }
+    let mut from = 0;
+    for (s, &end) in ends.iter().enumerate() {
+        let check = u64::from(crc32c_of(&b[from..end - 8])) | ((s as u64) << 32);
+        b[end - 8..end].copy_from_slice(&check.to_le_bytes());
+        from = end;
+    }
+    (b, false)
+}
+
+/// Every operation on a filter restored from b, with new keys enough to
+/// evict, across a horizon; then merges and a snapshot of its own. False if
+/// the restore is refused (the filter must answer then too).
+fn fuzz_drive(b: &[u8], intact: &[u8]) -> bool {
+    let h = must(snap_cfg());
+    if restore(&h, b).is_err() {
+        for i in 0..200 {
+            h.touch_at(snap_key(i), 60_000, 150_000);
+        }
+        return false;
+    }
+    let (mut seen, mut counts) = ([false; 64], [0i64; 64]);
+    let hs: Vec<u64> = (0..64).map(snap_key).collect();
+    let mut newcomer = 10_000;
+    for now in [150_000u64, 151_000, 190_000, 400_000] {
+        for i in 0..700 {
+            h.touch_at(snap_key(i), 60_000, now);
+            let _ = h.count_at(snap_key(i * 3), 60_000, now);
+            h.check_and_touch_at(snap_key(i * 5 + 1), 30_000, now);
+            let _ = h.velocity_count_at(snap_key(i * 7), 60_000, now);
+            h.touch_and_count_at(snap_key(i), 5_000, now);
+            h.touch_if_under_at(snap_key(i % 40), 60_000, 3, now);
+            for _ in 0..4 {
+                h.touch_at(snap_key(newcomer), 60_000, now);
+                newcomer += 1;
+            }
+        }
+        h.touch_and_count_batch(&hs, 60_000, now, &mut seen, &mut counts);
+        h.check_and_touch_batch(&hs, 60_000, now, &mut seen);
+        h.velocity_count_batch(&hs, 60_000, now, &mut counts);
+        h.continuous_decay();
+    }
+    let other = must(snap_cfg());
+    restore(&other, intact).unwrap();
+    let _ = other.merge(&h); // refused with hot entries in use
+    let _ = h.merge(&other);
+    for i in 0..2000 {
+        h.touch_at(snap_key(i), 60_000, 401_000);
+    }
+    let _ = restore(&must(snap_cfg()), &snapshot_of(&h));
+    true
+}
+
+/// TestFuzzSnapshot: crafted and damaged snapshots (fuzz_snapshot). A damaged
+/// one must be refused; a crafted one refused or restored into a filter that
+/// runs every operation without a panic or a hang (fuzz_drive). A few cases
+/// always; TF_SNAPFUZZ=<duration> runs on from TF_SNAPFUZZ_SEED (default 1),
+/// and TF_SNAPFUZZ_CASE=<seed> runs one.
+#[test]
+fn TestFuzzSnapshot() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicU64;
+    let t = T::new("TestFuzzSnapshot");
+    if snap_modes() {
+        skip!(t, "{SKIP_MODES}");
+    }
+    let snap = snapshot_of(&snap_half());
+    let ends = section_ends(&snap);
+    if ends.len() != 7 {
+        fatalf!(t, "found {} sections, want 7", ends.len());
+    }
+    let num = |k: &str| getenv(k).parse::<u64>().ok();
+    let long = parse_duration(&getenv("TF_SNAPFUZZ")).filter(|d| !d.is_zero());
+    let (first, few) = match num("TF_SNAPFUZZ_CASE") {
+        Some(seed) => (seed, 1),
+        None => (num("TF_SNAPFUZZ_SEED").unwrap_or(1), if short() { 16 } else { 64 }),
+    };
+    // A case that hangs can't be stopped: the watch names it and aborts.
+    let at = Arc::new(AtomicU64::new(first));
+    let watched = Arc::clone(&at);
+    std::thread::spawn(move || {
+        let (mut last, mut since) = (0, std::time::Instant::now());
+        loop {
+            std::thread::sleep(ms(200));
+            match watched.load(SeqCst) {
+                0 => return,
+                s if s != last => (last, since) = (s, std::time::Instant::now()),
+                s if since.elapsed() > 2 * MINUTE => {
+                    eprintln!("TestFuzzSnapshot: case {s} hangs (TF_SNAPFUZZ_CASE={s})");
+                    std::process::abort();
+                }
+                _ => {}
+            }
+        }
+    });
+    let t0 = std::time::Instant::now();
+    let (mut seed, mut damaged, mut refused, mut failed) = (first, 0, 0, 0);
+    let more = |seed: u64| long.map_or(seed - first < few, |d| t0.elapsed() < d);
+    while failed < 5 && more(seed) {
+        at.store(seed, SeqCst);
+        let (b, damage) = fuzz_snapshot(seed, &snap, &ends);
+        match catch_unwind(AssertUnwindSafe(|| fuzz_drive(&b, &snap))) {
+            Ok(true) if damage => {
+                failed += 1;
+                errorf!(t, "case {seed}: a damaged snapshot was restored");
+            }
+            Ok(restored) => {
+                damaged += u64::from(damage);
+                refused += u64::from(!damage && !restored);
+            }
+            Err(_) => {
+                failed += 1;
+                errorf!(t, "case {seed}: panicked (TF_SNAPFUZZ_CASE={seed})");
+            }
+        }
+        seed += 1;
+    }
+    at.store(0, SeqCst);
+    logf!(t, "{} cases from seed {first}: {damaged} damaged, {refused} crafted ones refused, {failed} failed", seed - first);
+}

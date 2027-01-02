@@ -27,15 +27,15 @@ jobs:
           name: verify-report
           path: go/verify-report/
 
-  # The suite on the other platforms the reference claims: Windows, and arm64 on
-  # Linux and macOS (the 16-byte swap is CASPAL there), one job per mode.
+  # The suite on the other platforms the reference claims, one job per mode:
+  # Windows, and arm64 on Linux (the 16-byte swap is CASPAL there).
   platforms:
     name: ${{ matrix.os }} ${{ matrix.mode || 'plain' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04-arm, macos-latest]
+        os: [windows-latest, ubuntu-24.04-arm]
         mode: ["", TF_CT, TF_BG, TF_NOCAS2]
     defaults:
       run:
@@ -56,6 +56,26 @@ jobs:
       - name: conformance
         if: matrix.mode == ''
         run: go test -count=1 -run '^TestConformance$' -v .
+
+  # And arm64 on macOS, every mode in one job: GitHub has few of these runners,
+  # and a job that gets none is cancelled, which fails the run.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.3"
+          cache-dependency-path: go/go.mod
+      - name: suite
+        run: |
+          go test -short -count=1 ./...
+          go test -count=1 -run '^TestConformance$' -v .
+      - name: modes
+        run: |
+          TF_CT=1 go test -short -count=1 ./...
+          TF_BG=1 go test -short -count=1 ./...
+          TF_NOCAS2=1 go test -short -count=1 ./...
 
   # The race detector on the short suite; the full one is the weekly stress tier's.
   race:

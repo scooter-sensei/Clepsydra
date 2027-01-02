@@ -280,6 +280,8 @@ TEST(TestSnapshotRefusesWildIndices) {
             (static_cast<u64>(sec) << 32));
     return b;
   };
+  // The last unit a hot entry can hold.
+  const u64 lastUnit = static_cast<u64>(c.unitOf(MaxTick));
   const u64 wild = hotIdxMask << hotIdxShift;  // a hot pointer to the last index the field holds
   if (!isHot(wild) || hotIdx(wild) < c.hot.load()->e.size()) FATALF("%#x is no out-of-range hot pointer", wild);
   // Sections: 0 header, 1 table, 2 counters, 3 stash, 4 hot entries, 5 overflow, 6 buzz.
@@ -290,7 +292,11 @@ TEST(TestSnapshotRefusesWildIndices) {
   std::vector<Case> cases = {
       {"a slot's word1 pointing past the hot entries", edit(1, ends[0] + 8, wild)},
       {"a stash entry's word1 pointing past the hot entries", edit(3, ends[2] + 8 + 16, wild)},
+      {"a slot held by a move (word1's tag busy)", edit(1, ends[0] + 8, busy)},
+      {"a stash entry held by a move", edit(3, ends[2] + 8 + 16, busy)},
       {"a hot entry held (odd version)", edit(4, ends[3] + 8, word(snap, ends[3] + 8) | 1)},
+      {"a hot entry's unit past MaxTick", edit(4, ends[3] + 8 + 16, lastUnit + 1)},
+      {"a hot entry's saturated unit past MaxTick", edit(4, ends[3] + 8 + 24, lastUnit + 1)},
       {"the next hot entry out of range", edit(4, ends[4] - 48, u64{1} << 40)},
       {"a search pressure above its range", edit(2, ends[1] + 24, pressureOne + 1)},
   };
@@ -312,6 +318,8 @@ TEST(TestSnapshotRefusesWildIndices) {
         break;
       }
     }
+    if (std::uint32_t p = hc.pressure.load(); p != 0)
+      ERRORF("%s: the refused filter kept the search pressure %d", k.what, p);
     for (int i = 0; i < 1000; i++) h.TouchAt(snapKey(i), 60'000, 150'000);  // answers, without reading past a table
   }
   Filter ok(snapCfg());
@@ -319,6 +327,16 @@ TEST(TestSnapshotRefusesWildIndices) {
   Filter full(snapCfg());  // the pressure an overfull table rests at
   if (std::string err; !restore(full, edit(2, ends[1] + 24, pressureOne), &err))
     ERRORF("a search pressure at the top of its range was refused: %s", err);
+  for (std::size_t off : {16, 24}) {  // a hot entry's units at the top of their range
+    Filter top(snapCfg());
+    if (std::string err; !restore(top, edit(4, ends[3] + 8 + off, lastUnit), &err))
+      ERRORF("a hot entry's unit at MaxTick's was refused: %s", err);
+  }
+  // The wall time is the word before the first section's check word. At the
+  // bottom of int64 the wall time since wraps, as in the reference.
+  Filter past(snapCfg());
+  if (std::string err; !restore(past, edit(0, ends[0] - 16, u64{1} << 63), &err))
+    ERRORF("a wall time at the bottom of int64 was refused: %s", err);
 }
 
 // TestSnapshotCross: SNAP_OUT=<file> writes the first half's snapshot;

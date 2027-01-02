@@ -191,8 +191,10 @@ i64 Core::writeTo(std::ostream& w) {
 
 // continued is the built-in clock's tick for a snapshot written at tick oldNow
 // and wall-clock wall (Unix ns): the old tick plus the wall time since.
+// The subtraction wraps, as the reference's: a crafted wall can be any int64.
 u64 Core::continued(u64 oldNow, i64 wall) const {
-  return oldNow + static_cast<u64>(std::max<i64>(0, unixNano() - wall)) / static_cast<u64>(res.count());
+  const i64 since = static_cast<i64>(static_cast<u64>(unixNano()) - static_cast<u64>(wall));
+  return oldNow + static_cast<u64>(std::max<i64>(0, since)) / static_cast<u64>(res.count());
 }
 
 // readFrom restores a snapshot writeTo wrote into this filter, which was
@@ -342,27 +344,32 @@ i64 Core::readFrom(std::istream& r) {
 }
 
 // snapSane checks, once every section is read, the restored values that a
-// later call uses as an index or waits on, and says what is wrong ("" if
-// nothing): a slot's or a stash entry's word1 pointing past the hot entries,
-// a free hot entry or the next one out of range, a hot entry held (an odd
-// version: readers would wait it out forever), a wait bit past the stash's
-// last set, a search pressure above 1 (claimAt would subtract it from 1). A
-// quiescent filter writes none of these. Check words catch damage, not a
-// crafted stream (a snapshot is trusted input, docs/paper/06-security.md);
-// where the reference panics at the first use of such an index, C++ would
-// index past the table, so the port refuses the stream (cpp/README.md,
-// Deviations).
+// later call uses as an index, waits on or computes with, and says what is
+// wrong ("" if nothing): a slot's or a stash entry's word1 pointing past the
+// hot entries or with the busy tag (its readers would wait for a move that
+// never ends), a free hot entry or the next one out of range, a hot entry
+// held (an odd version: readers would wait it out forever) or with a unit past
+// MaxTick's (a view's sums with it would overflow), a wait bit past the stash's last set, a
+// search pressure above 1 (claimAt would subtract it from 1). A quiescent
+// filter writes none of these. Check words catch damage, not a crafted stream
+// (a snapshot is trusted input, docs/paper/06-security.md); where the
+// reference panics at the first use of such an index, C++ would index past the
+// table, so the port refuses the stream (cpp/README.md, Deviations).
 std::string Core::snapSane() const {
   if (pressure.load() > pressureOne) return "the search pressure out of range";
   const HotTable* t = hot.load();
   const u64 hn = t ? t->e.size() : 0;
   auto points = [hn](u64 w1) { return isHot(w1) && (hotIdx(w1) == 0 || hotIdx(w1) >= hn); };
+  auto held = [](u64 w1) { return (w1 >> tagShift) == tagBusy; };
   for (std::size_t i = 1; i < nwords; i += 2) {
-    if (points(words[i].load())) return "a slot points past the hot entries";
+    const u64 w1 = words[i].load();
+    if (points(w1)) return "a slot points past the hot entries";
+    if (held(w1)) return "a slot held by a move";
   }
   if (const StashTable* st = stash.load()) {
     for (std::size_t i = 0; i < st->e.size(); i++) {
       if (points(st->e[i].w1)) return "a stash entry points past the hot entries";
+      if (held(st->e[i].w1)) return "a stash entry held by a move";
     }
     if (const u64 tail = st->n % 64;
         tail != 0 && st->wait.size() != 0 && (st->wait[st->wait.size() - 1].load() >> tail) != 0)
@@ -375,6 +382,8 @@ std::string Core::snapSane() const {
     if (t->next == 0 || t->next > hn) return "the next hot entry out of range";
     for (std::size_t i = 0; i < t->e.size(); i++) {
       if ((t->e[i].ver.load() & 1) != 0) return "a hot entry held";
+      if (t->e[i].epoch.load() > unitOf(MaxTick) || t->e[i].sat.load() > unitOf(MaxTick))
+        return "a hot entry's unit past MaxTick";
     }
   }
   return "";

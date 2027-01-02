@@ -301,6 +301,7 @@ fn TestSnapshotRefusesWildIndices() {
         b[end..end + 8].copy_from_slice(&check.to_le_bytes());
         b
     };
+    let last_unit = f.unit_of(MAX_TICK) as u64; // the last unit a hot entry can hold
     let wild = HOT_IDX_MASK << HOT_IDX_SHIFT; // a hot pointer to the last index the field holds
     if !is_hot(wild) || hot_idx(wild) < hot.e.len() as u64 {
         fatalf!(t, "{wild:#x} is no out-of-range hot pointer");
@@ -309,7 +310,11 @@ fn TestSnapshotRefusesWildIndices() {
     let mut cases: Vec<(&str, Vec<u8>, Config)> = vec![
         ("a slot's word1 pointing past the hot entries", edit(&snap, &ends, 1, ends[0] + 8, wild), snap_cfg()),
         ("a stash entry's word1 pointing past the hot entries", edit(&snap, &ends, 3, ends[2] + 8 + 16, wild), snap_cfg()),
+        ("a slot held by a move (word1's tag busy)", edit(&snap, &ends, 1, ends[0] + 8, BUSY), snap_cfg()),
+        ("a stash entry held by a move", edit(&snap, &ends, 3, ends[2] + 8 + 16, BUSY), snap_cfg()),
         ("a hot entry held (odd version)", edit(&snap, &ends, 4, ends[3] + 8, word(&snap, ends[3] + 8) | 1), snap_cfg()),
+        ("a hot entry's unit past MaxTick", edit(&snap, &ends, 4, ends[3] + 8 + 16, last_unit + 1), snap_cfg()),
+        ("a hot entry's saturated unit past MaxTick", edit(&snap, &ends, 4, ends[3] + 8 + 24, last_unit + 1), snap_cfg()),
         ("the next hot entry out of range", edit(&snap, &ends, 4, ends[4] - 48, 1 << 40), snap_cfg()),
         ("a search pressure above its range", edit(&snap, &ends, 2, ends[1] + 24, u64::from(PRESSURE_ONE) + 1), snap_cfg()),
     ];
@@ -340,6 +345,10 @@ fn TestSnapshotRefusesWildIndices() {
         if let Some(i) = h.words.iter().position(|w| ld(w) != 0) {
             errorf!(t, "{what}: the refused filter kept word {i}");
         }
+        let p = h.pressure.load(SeqCst);
+        if p != 0 {
+            errorf!(t, "{what}: the refused filter kept the search pressure {p}");
+        }
         for i in 0..1000 {
             h.touch_at(snap_key(i), 60_000, 150_000); // answers, without reading past a table
         }
@@ -351,6 +360,13 @@ fn TestSnapshotRefusesWildIndices() {
     let full = must(snap_cfg()); // the pressure an overfull table rests at
     if let Err(e) = restore(&full, &edit(&snap, &ends, 2, ends[1] + 24, u64::from(PRESSURE_ONE))) {
         errorf!(t, "a search pressure at the top of its range was refused: {e}");
+    }
+    for off in [16, 24] {
+        // a hot entry's units at the top of their range
+        let top = must(snap_cfg());
+        if let Err(e) = restore(&top, &edit(&snap, &ends, 4, ends[3] + 8 + off, last_unit)) {
+            errorf!(t, "a hot entry's unit at MaxTick's was refused: {e}");
+        }
     }
 }
 

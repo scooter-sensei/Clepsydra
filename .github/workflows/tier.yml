@@ -1,6 +1,7 @@
 name: tier
 
-# The stress tier weekly, or any test.sh tier on request. Its own workflow,
+# The stress tier weekly for the reference and both ports (ThreadSanitizer, soaks,
+# fuzzers), or any test.sh tier on request. Its own workflow,
 # so push and pull-request runs (go.yml) don't list it as skipped.
 on:
   schedule:
@@ -11,12 +12,11 @@ on:
         description: "test.sh tier"
         default: stress
 
-defaults:
-  run:
-    working-directory: go
-
 jobs:
   tier:
+    defaults:
+      run:
+        working-directory: go
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,3 +34,44 @@ jobs:
         with:
           name: verify-report
           path: go/verify-report/
+
+  cpp:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: cpp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sudo apt-get install -y ninja-build
+      - env:
+          CXX: clang++
+          TIER: ${{ inputs.tier || 'stress' }}
+        run: ./test.sh "$TIER"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-report-cpp
+          path: cpp/verify-report/
+
+  rust:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt && rustup default 1.99.1
+          rustup toolchain install nightly --profile minimal --component rust-src # -Zsanitizer=thread, -Zbuild-std
+      - env:
+          TIER: ${{ inputs.tier || 'stress' }}
+        run: ./test.sh "$TIER"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-report-rust
+          path: rust/verify-report/

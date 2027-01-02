@@ -1,9 +1,9 @@
 diff --git a/TP-RESULTS.md b/TP-RESULTS.md
 new file mode 100644
-index 0000000..267dbd2
+index 0000000..8735a61
 --- /dev/null
 +++ b/TP-RESULTS.md
-@@ -0,0 +1,1083 @@
+@@ -0,0 +1,1160 @@
 +# Throughput lab 2026-12
 +
 +Branch `lab/tp-2026-12` from `lab/sw-2026-11` (e6646c1); instruments at e4cc28f. Goal: Clepsydra
@@ -1087,3 +1087,80 @@ index 0000000..267dbd2
 +  run of this kind has been made.
 +- The port does not hold by its rule in Go's default build (CheckAndTouchHitHot, *In Go and C++*), for where the code lies.
 +- No arm64 hardware and no Windows has run the change: there it compiles and passes clippy.
++
++## A review of the cheaper search and the merge (2027-01-01)
++
++Made after the sections above, which are left as they were written.
++
++### Corrections
++
++- **"No arm64 hardware and no Windows has run the change"** (*Left open*) no longer holds. At 7e4c9d0 the checks on
++  GitHub ran the Rust port's default build in four modes on x86-64 Windows and on arm64 macOS, its lab builds on arm64
++  macOS (`lab-macos`: the modes and the regrow digest), and the C++ suite on x86-64 Windows (MSVC). Go's change has run
++  on neither Windows nor arm64 hardware, and C++'s not on arm64 hardware.
++- **"In ConstantTime whether the store happens depends on the pressure alone"** (*Answers*) is wrong. It depends on whether
++  the search succeeded too: at the resting 65,536 a failed search stores nothing and a successful one stores. The value
++  stored before the change already differed by the outcome, so the store carries no new input, and the timing test above
++  read no difference.
++- **Not measured**: Go's default build and C++ at 12 threads. Only Go's `tfdrip,tfregrow` build ran the floods.
++- **"`main`'s ports have the same gap"** (*A restore checks the search pressure*): `main` refuses the pressure too, since
++  27aaeb0.
++
++- **"`go/test.sh regression --full` passes 16 of its 17 checks"** is superseded: at 7e4c9d0 it passed 17 of 17 in one run
++  (the Ryzen host under WSL), and so did `main` at dcd3074.
++
++### Checks run again
++
++- Each commit from ae71891 to 7e4c9d0, and `main`'s 27aaeb0 and dcd3074, alone: the short suite of every language it
++  touches (Go and Rust in the default and `tfdrip,tfregrow` builds, C++ by `ctest`). The default builds and C++ pass; the
++  `tfdrip,tfregrow` builds fail only the tests the expected-failure lists name.
++- After the fixes below, on the Ryzen host under WSL: the whole suite under ThreadSanitizer in all four modes, the soaks, the
++  fuzzers and the racy regressions (300 runs each), for the Rust port (`main`'s, the lab's default and `tfdrip,tfregrow`) and
++  C++ (`main`'s and the lab's). No race report; the `tfdrip,tfregrow` build fails only what its list names. The lab's default
++  ran through `rust-gates.sh stress`; the others ran one test per process, several at once. The counter sums were changed
++  after the lab's race runs; its sanity and regression tiers ran on the final code.
++- The C++ suite built for x86-64 Windows (Clang, libc++, mingw) passes on Windows in all four modes, and its snapshot tests
++  pass on arm64 under emulation. GCC and MSVC have not built the new test lines.
++- `gates.sh` (`tfdrip,tfregrow`: `equal digest suites`, with a stray `TF_FUZZ_CASE` set) and `rust-gates.sh`'s `sanity`,
++  `regression`, `stress` and `perf` steps ran for real with the changes below, and pass. The perf step (against 8b3ba44, limit
++  1.20) is a gate, not a speed reading.
++
++### Found and fixed
++
++- A restore in the C++ and Rust ports accepted a slot or stash word with the busy tag, and a hot entry whose newest or
++  saturated unit was past `MaxTick`'s. Restored, the first hangs a later touch, which waits for a move that never ends; the
++  others overflow the sums made with them (a Rust build with overflow checks panics). Both ports refuse all three, and
++  `TestSnapshotRefusesWildIndices` has the cases. Go accepts such a stream as before: a snapshot is trusted input.
++- C++ subtracted a snapshot's wall time from the present one as signed integers, which a crafted time near the bottom of
++  `int64` overflows (undefined in C++). It wraps now, as Go and Rust do.
++- The lab's Rust port summed a count's places (`evictions_sum` and the rest) with checked additions: a restored count near
++  the top of `u64` panicked a build with overflow checks at the next sum. It wraps now, as Go and C++ do. `main` keeps each
++  count in one place and has no such sum.
++- A sweep found these: values written into a snapshot's words with the check words recomputed, each restored filter then
++  driven by touches, counts, conditional touches, batches, evictions by new keys, decay, merges and a second snapshot.
++  Every word took 15 fixed values and 12 single-bit changes, then two to eight random words changed at once. On the fixed
++  code it finds nothing in `main`'s and the lab's C++ (built to trap undefined behaviour) or in the Rust port (`main`'s, and
++  the lab's default and `tfdrip,tfregrow`): about 98,000 cases each. A `Resizable` cannot be restored, so no resize is reached.
++- `rust-gates.sh` could judge an earlier run's output files: a `rust/test.sh` that died before its runs left them in
++  place. Each of its `test.sh` steps now starts from an empty folder.
++- `gates.sh` dropped a fixed list of inherited `TF_` variables, not all of them: an inherited `TF_FUZZ_CASE` made the
++  fuzzer run one case and pass. The saved commands of the runs above set none.
++- `rust-gates.sh`'s perf step passed when `rust/test.sh perf` died before giving a verdict. It fails now.
++- `gates_empty_test.sh` has all three cases, and they fail on the scripts as they were.
++- Nothing asserted that a refused restore clears the search pressure: with that line gone C++'s test still passed, and
++  Rust's failed only by overflow in a debug build. `TestSnapshotRefusesWildIndices` asserts it in both.
++- Both ports' READMEs said a refused restore leaves the filter empty. It empties the table, the stash and the hot entries;
++  the overflow table and the repeat log may keep what the stream had.
++
++### Where the evidence is
++
++The folders under `~` that this notebook names (`~/lab-tp-out`, `~/lab-sp-out` and the rest) were deleted on 2027-01-01
++in a cleanup of test folders. Their contents, without cargo and CMake build folders, are kept outside the repository
++(`wsl-test-folders-2027-01-01.tar.xz`). The pinned map runner and the six floods were restored, and `lab/tp/pinned.sh`
++accepts them. Every build this notebook names by sha256 is in that copy, and its hash matches. Of the other paths under
++`~` that the two branches cite, two cargo target folders are only in the system backup of 2026-12-26 (a build makes them
++again), and those in neither were gone before that date, removed by the runs that made them (`lab/w16.sh`'s query
++folders, `go/verify/tla.sh`'s temporary folders) or were never files (a CI path, wildcards). No cited file is known to be
++lost. Other programs built in the skipped build folders may exist nowhere. The logs of the check
++tables above are there too. The `tfdrip,tfregrow` race run of the cheaper search's first table has no line judging its
++failures against the list; judged from its saved outputs, they are the listed ones, with no ThreadSanitizer report.

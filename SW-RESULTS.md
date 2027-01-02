@@ -6817,3 +6817,15 @@ Three notes on reading the map:
 The remedies the map calls for: a workload that drives `unpoint`'s cut (a hot entry gone while a late event arrives);
 and, since `placed`, `forget` and `kill` are each held by a single sampling check, a fixed interleaving for each would
 hold them without chance. Target 7's status is the user's.
+
+## Where the unreachable commits are (added 2027-01-01)
+
+The seven commits the top of this notebook lists are on no branch and in no clone of the repository. Their objects are in
+the system backup of 2026-12-26, outside the repository (`lab-sw/.git`; 105bf22 in `lab-sw-out/trial13/.git`). The six
+W5 commits were compared with their stated twins on `lab/parked-experiments`: each pair adds and removes the same lines.
+The `~/lab-sw-out` folders named here were deleted on 2027-01-01 with other test folders; a copy without build folders
+is kept outside the repository.
+
+The W16 logs in `lab/w16/*/a.txt` name leg A's per-query files under `~/lab-sw-out/w16-q`. `lab/w16.sh` removed each
+launch's folder when the launch ended, so they are in no backup; a rerun of a launch would make them again, and the
+reading's rule bars one.

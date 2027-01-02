@@ -633,22 +633,23 @@ impl Core {
 
 impl Core {
     /// Evictions, relocations, restored, lost and folded, each summed over its
-    /// places (PaddedMutex, MoveCount).
+    /// places (PaddedMutex, MoveCount). The sums wrap, as the reference's: a
+    /// crafted snapshot can restore any count.
     pub(crate) fn evictions_sum(&self) -> u64 {
-        self.moves.iter().map(|m| m.evictions.load(SeqCst)).sum()
+        self.moves.iter().map(|m| m.evictions.load(SeqCst)).fold(0, u64::wrapping_add)
     }
 
     pub(crate) fn relocations_sum(&self) -> u64 {
-        self.moves.iter().map(|m| m.relocations.load(SeqCst)).sum()
+        self.moves.iter().map(|m| m.relocations.load(SeqCst)).fold(0, u64::wrapping_add)
     }
 
     pub(crate) fn restored_sum(&self) -> u64 {
-        self.claim_mu.iter().map(|m| m.restored.load(SeqCst)).sum()
+        self.claim_mu.iter().map(|m| m.restored.load(SeqCst)).fold(0, u64::wrapping_add)
     }
 
     fn spill_sum(&self, get: impl Fn(&SpillCounts) -> u64) -> u64 {
-        let stripes: u64 = self.stash_mu.iter().zip(self.room_mu.iter()).map(|(a, b)| get(&a.spill) + get(&b.spill)).sum();
-        stripes + self.moves.iter().map(|m| get(&m.spill)).sum::<u64>()
+        let stripes = self.stash_mu.iter().zip(self.room_mu.iter()).flat_map(|(a, b)| [get(&a.spill), get(&b.spill)]);
+        stripes.chain(self.moves.iter().map(|m| get(&m.spill))).fold(0, u64::wrapping_add)
     }
 
     pub(crate) fn lost_sum(&self) -> u64 {

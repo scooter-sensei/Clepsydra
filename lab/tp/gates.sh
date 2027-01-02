@@ -24,8 +24,7 @@
 # GATES_PATH=<dir> puts another Go first (CI's). GATES_TAGS=<tags> adds tags to the build's own (and to its tfpush build's): S5's tpnolinebytes.
 set -u
 export PATH=${GATES_PATH:+$GATES_PATH:}$HOME/sdk/go1.24.7/bin:$HOME/go/bin:$HOME/bin:/usr/local/bin:/usr/bin:/bin GOTOOLCHAIN=local CGO_ENABLED=0
-unset TF_CT TF_BG TF_NOCAS2 TF_EXP TF_TP_SNAP TF_STRESS TF_STRESS_TAGS TF_FUZZ TF_CFUZZ TF_CFUZZ_TAGS TF_CFUZZ_STRAGGLE \
-	TF_DRIP_RACE_ROUNDS TF_DRIP_FRESH_ROUNDS TF_DRIP_ROUNDS TF_DRIP_MODES TF_DRIP_SHAPES TF_TABLES TF_CTEXP TF_TIMING
+unset ${!TF_*} # an inherited one changes what a check runs
 LAB=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 4 ] || { sed -n '2,28p' "$0"; exit 2; }
 tree=$1 name=$2 build=$3

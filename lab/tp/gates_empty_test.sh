@@ -115,6 +115,39 @@ want "run_bad passes over an earlier run's lines and the tiers' own" '^good$' "$
 before=0
 want "run_bad sees this run's difference" '^bad$' "$(run_bad && echo bad || echo good)"
 
+# neither gate script keeps an inherited TF_ variable: one changes what a check runs (TF_FUZZ_CASE: one case of the fuzzer)
+for s in gates.sh rust-gates.sh; do
+	left=$(
+		export TF_FUZZ_CASE=1 TF_CFUZZ_CASE=1 TF_SHORT=1 TF_STRESS_RACE=1 TF_NEW_ONE=1
+		eval "$(awk '/^unset / { on = 1 } on { print } on && !/\\$/ { exit }' "$LAB/$s")"
+		compgen -v TF_ | tr '\n' ' '
+	)
+	want "$s drops every inherited TF_ variable" '^$' "$left"
+done
+
+# rust-gates.sh judges this run's outputs only: a rust/test.sh that dies before its suite runs must not be judged by
+# an earlier run's files
+mkdir -p "$T/tree/rust" "$T/home2"
+cat >"$T/tree/rust/test.sh" <<'EOF'
+#!/bin/bash
+mkdir -p "$OUT" # the verdicts of the checks before the runs, as if it died after them
+printf 'PASS  %s (1s)\n' build clippy rustfmt rustdoc doctest smoke >"$OUT/summary.txt"
+exit 1
+EOF
+chmod +x "$T/tree/rust/test.sh"
+d=$T/home2/lab-tp-gates/n/default/sanity
+mkdir -p "$d"
+for m in unit constant-time background no-cas2 conformance; do echo 'test result: ok. 1 passed' >"$d/$m.txt"; done
+HOME=$T/home2 bash "$LAB/rust-gates.sh" "$T/tree" n default sanity >"$T/stale.txt" 2>&1
+r=$?
+want "rust-gates.sh does not judge an earlier run's outputs" '^1$' "$r"
+
+# nor does its perf step pass when rust/test.sh dies with no verdict at all
+printf '#!/bin/bash\nexit 1\n' >"$T/tree/rust/test.sh"
+HOME=$T/home2 bash "$LAB/rust-gates.sh" "$T/tree" p default perf >"$T/perf.txt" 2>&1
+r=$?
+want "rust-gates.sh fails a perf step that gave no verdict" '^1$' "$r"
+
 # gates-diff.sh
 mkdir -p "$T/lab/expected-default" "$T/home/lab-tp-gates/n/default"
 cp "$LAB/gates-diff.sh" "$T/lab/"

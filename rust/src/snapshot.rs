@@ -502,10 +502,12 @@ impl Core {
     /// snapSane checks, once every section is read, the restored values that
     /// a later call uses as an index or waits on, and says what is wrong
     /// (None if nothing): a slot's or a stash entry's word1 pointing past the
-    /// hot entries, a free hot entry or the next one out of range, a hot
-    /// entry held (an odd version: readers would wait it out forever), a wait
-    /// bit past the stash's last set, a search pressure above 1 (claim_at
-    /// would subtract it from 1). A quiescent filter writes none of these.
+    /// hot entries or with the busy tag (its readers would wait for a move that
+    /// never ends), a free hot entry or the next one out of range, a hot entry
+    /// held (an odd version: readers would wait it out forever) or with a unit
+    /// past MaxTick's (sums with it would overflow), a wait bit past the stash's last
+    /// set, a search pressure above 1 (claim_at would subtract it from 1). A
+    /// quiescent filter writes none of these.
     /// Check words catch damage, not a crafted stream (a snapshot is trusted
     /// input, docs/paper/06-security.md).
     pub(crate) fn snap_sane(&self) -> Option<&'static str> {
@@ -515,10 +517,15 @@ impl Core {
         let t = self.hot.get();
         let hn = t.map_or(0, |t| t.e.len() as u64);
         let points = |w1: u64| is_hot(w1) && (hot_idx(w1) == 0 || hot_idx(w1) >= hn);
+        let held = |w1: u64| (w1 >> TAG_SHIFT) == TAG_BUSY;
         let mut i = 1;
         while i < self.words.len() {
-            if points(ld(&self.words[i])) {
+            let w1 = ld(&self.words[i]);
+            if points(w1) {
                 return Some("a slot points past the hot entries");
+            }
+            if held(w1) {
+                return Some("a slot held by a move");
             }
             i += 2;
         }
@@ -526,6 +533,9 @@ impl Core {
             for i in 0..st.e.len() {
                 if points(st.get(i).w1) {
                     return Some("a stash entry points past the hot entries");
+                }
+                if held(st.get(i).w1) {
+                    return Some("a stash entry held by a move");
                 }
             }
             let tail = st.n % 64;
@@ -546,6 +556,10 @@ impl Core {
             for e in t.e.iter() {
                 if (e.ver.load(SeqCst) & 1) != 0 {
                     return Some("a hot entry held");
+                }
+                let last = self.unit_of(MAX_TICK);
+                if e.epoch.load(SeqCst) > last || e.sat.load(SeqCst) > last {
+                    return Some("a hot entry's unit past MaxTick");
                 }
             }
         }

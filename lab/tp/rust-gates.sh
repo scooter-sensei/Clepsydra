@@ -118,6 +118,7 @@ for step in "$@"; do
 	say "== $name $build $step ($(date +%T))"
 	case $step in
 	regression)
+		rm -rf "$OUT/regression" # a run that dies must not leave an earlier run's files to judge
 		(cd "$R" && CARGO=./cg.sh FEATURES=$feats EXPECTED=$LAB/expected-ported/$build OUT=$OUT/regression \
 			./test.sh regression >/dev/null 2>&1)
 		# Judged as Go's gates judge them: the output against the stored one, byte for byte (go/verify/lib/checks.sh's
@@ -149,6 +150,7 @@ for step in "$@"; do
 		cmp_out regrowdigest "$LAB/expected-ported/$build/regrowdigest.txt" "$OUT/regrowdigest.txt"
 		;;
 	sanity)
+		rm -rf "$OUT/sanity" # a run that dies must not leave an earlier run's files to judge
 		(cd "$R" && CARGO=./cg.sh FEATURES=$feats OUT=$OUT/sanity ./test.sh sanity >/dev/null 2>&1)
 		grep -E '^(PASS|FAIL|SKIP) ' "$OUT/sanity/summary.txt" | sed 's/^/    /' | tee -a "$SUM"
 		passed "$OUT/sanity/summary.txt" build clippy rustfmt rustdoc doctest smoke
@@ -169,6 +171,7 @@ for step in "$@"; do
 		swapped "$d/unit.txt"
 		;;
 	stress)
+		rm -rf "$OUT/stress" # a run that dies must not leave an earlier run's files to judge
 		(cd "$R" && CARGO=./cg.sh FEATURES=$feats OUT=$OUT/stress ./test.sh stress >/dev/null 2>&1)
 		grep -E '^(PASS|FAIL|SKIP|ALL|SOME) ' "$OUT/stress/summary.txt" | sed 's/^/    /' | tee -a "$SUM"
 		passed "$OUT/stress/summary.txt" build build-tsan racy-regressions soak soak-race soak-background \
@@ -178,8 +181,10 @@ for step in "$@"; do
 		;;
 	perf)
 		[ "$build" = default ] || { say "SKIP  perf (bench/ab.sh builds without features)"; continue; }
+		rm -rf "$OUT/perf"
 		(cd "$R" && CARGO=./cg.sh OUT=$OUT/perf ./test.sh perf "${GATES_BASE:-8b3ba44}" >"$OUT/perf.txt" 2>&1)
-		grep -E '^(PASS|FAIL) ' "$OUT/perf/summary.txt" | tee -a "$SUM"
+		grep -E '^(PASS|FAIL) ' "$OUT/perf/summary.txt" | sed 's/^/    /' | tee -a "$SUM"
+		passed "$OUT/perf/summary.txt" perf
 		;;
 	*) say "rust-gates: unknown step $step" ;;
 	esac

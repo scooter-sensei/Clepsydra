@@ -48,3 +48,44 @@ jobs:
         with:
           name: lab-gates-${{ matrix.build }}
           path: ~/lab-tp-gates/ci/
+
+  # The suite on the other platforms the reference claims: Windows, and arm64 on
+  # Linux and macOS (the 16-byte swap is CASPAL there), one job per mode.
+  platforms:
+    name: ${{ matrix.os }} ${{ matrix.mode || 'plain' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04-arm, macos-latest]
+        mode: ["", TF_CT, TF_BG, TF_NOCAS2]
+    defaults:
+      run:
+        shell: bash
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.3"
+          cache-dependency-path: go/go.mod
+      - name: suite
+        run: |
+          if [ -n "$MODE" ]; then export "$MODE=1"; fi
+          go test -short -count=1 ./...
+        env:
+          MODE: ${{ matrix.mode }}
+      - name: conformance
+        if: matrix.mode == ''
+        run: go test -count=1 -run '^TestConformance$' -v .
+
+  # The race detector on the short suite; the full one is the weekly stress tier's.
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.3"
+          cache-dependency-path: go/go.mod
+      - run: go test -race -short -count=1 -timeout 30m ./...

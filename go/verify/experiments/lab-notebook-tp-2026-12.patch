@@ -1,9 +1,9 @@
 diff --git a/TP-RESULTS.md b/TP-RESULTS.md
 new file mode 100644
-index 0000000..0410772
+index 0000000..8735a61
 --- /dev/null
 +++ b/TP-RESULTS.md
-@@ -0,0 +1,732 @@
+@@ -0,0 +1,1160 @@
 +# Throughput lab 2026-12
 +
 +Branch `lab/tp-2026-12` from `lab/sw-2026-11` (e6646c1); instruments at e4cc28f. Goal: Clepsydra
@@ -45,7 +45,8 @@ index 0000000..0410772
 +## Reading method
 +
 +- `lab/tp/set.sh <a> <b> <n>`: `quiet.sh` and `pinned.sh check` once, then `pair.sh`'s n alternating t12 pairs
-+  on each flood (a first on odd pairs, b on even ones), then `median.awk`.
++  on each flood (a first on odd pairs, b on even ones), then `median.awk`. Every reading here was made this way. With
++  `TP_WARM=1`, which came later and has made none, an uncounted run of the same arm goes right before each timed one.
 +- G: the geometric mean of the six floods' median ratios.
 +- The noise floor: the base against itself (two builds of e4cc28f, byte-identical binaries), 48 pairs a
 +  flood (`lab/tp/readings/aa.txt`). `lab/tp/noise.py aa.txt pick 0.02` picks the pairs a stage reading takes,
@@ -681,7 +682,7 @@ index 0000000..0410772
 +| 127: the tests on 32-bit x86 | missing; now in | - | - |
 +| 128: tests for fixes without one | in the lab already | in the lab already | now in |
 +
-+The lab changed no C++ file, so its `cpp/` is now `main`'s, file for file. With 125, `cpu.HasCAS2` is true on arm64, so
++The lab had changed no C++ file, so this merge left its `cpp/` `main`'s, file for file. With 125, `cpu.HasCAS2` is true on arm64, so
 +the one-step (S4, S6) and the drip log's swaps run there for the first time.
 +
 +### Checks changed
@@ -693,7 +694,10 @@ index 0000000..0410772
 +  Go's fuzzer finds a count one high (Upper 49 for 48 events, case 220) in 75 s; without the split, 75 s find none. Rust's
 +  (`tfdrip,tfregrow`) finds three in 60 s under `TF_NOCAS2` (the first in case 52), and **none in a 60 s run with the 16-byte
 +  swap**: there it takes one case run again (150 rounds each of cases 52 and 220 allowed; both fail). The right build passes
-+  all 150 rounds of both. So a clean minute of the fuzzer is weak evidence for this fault. The soak's check has not been tried against it.
++  all 150 rounds of both. So a clean minute of the fuzzer is weak evidence for this fault. The soak's check never
++  finds it: two minutes each in Go and in both of Rust's modes, 72, 54 and 57 million answers, none high. It does find a plain double
++  count (one touch in 100,000 counted twice) within 20 s in both languages, with and without shared tags. The test for this
++  fault is `TestCountMovesWithLastTouch`, which fails on it in every run, in under a second (Go 5 of 5, Rust 3 of 3).
 +- `TestCTBeginOwnStartAfterPlacing` (Go) calls until the clock is seen to move, as the Rust port's does: placing nothing
 +  can end within one tick of a coarse clock (Windows).
 +
@@ -708,15 +712,56 @@ index 0000000..0410772
 +| Rust, `tfdrip` and `tfdrip,tfregrow`: the suite in four modes | only the listed drip-log failures |
 +| Rust clippy, three builds: x86-64 Linux and Windows, arm64 Linux and macOS | pass |
 +| Go and Rust as arm64 code (qemu-user, `-cpu max`), default and lab build, four modes | only the listed failures and the emulator's: the two huge-page tests (Go's start the test binary again, which fails there with an exec format error; Rust's read 0 kB of huge pages in `/proc/self/smaps`, where the host's view of the same process shows them), and Go's `TestCTPadEndIsDithered`, whose clock read is too slow there |
-+| C++: sanity, regression | pass (zig's clang; GCC and MSVC have not built the four new tests, and clang-tidy, which reads only `cpp/src`, was not run) |
-+| the port's own outputs, `rust-gates.sh` regression and regrowdigest, three builds | the same byte for byte |
++| C++: sanity, regression | pass (zig's clang; GCC and MSVC have not built the four new tests) |
++| C++: clang-tidy 18 on `cpp/src` | clean |
++| Go, `gates.sh` equal, digest, snap, tallies and suites, three builds | equal to the stored outputs, but for the snapshot check's reference, which was older than the lab's M4 (below) |
++| Rust, `rust-gates.sh` sanity, regression, regrowdigest and tallies, three builds | equal to the stored outputs and the list of failures |
++| Go race detector on the whole suite, default and `tfdrip,tfregrow` | no race; default passes, the lab build fails the four listed drip-log tests |
++| Rust ThreadSanitizer on the whole suite in four modes and a 20 s soak, default and `tfdrip,tfregrow` (vector scan off) | no race; default passes, the lab build fails only the listed tests |
++| C++ ThreadSanitizer on the whole suite in four modes and a 20 s soak | pass, no race |
++| the stress tier's other legs, Go and Rust in both builds, C++: the racy regressions 300 times, three 60 s soaks, 1e9 fuzzer operations, two 5 min concurrent fuzzers | pass |
 +
-+On x86-64 the library's code is the lab's before the merge, comments and one renamed function aside (Go and Rust; what the merge adds is arm64's). The
-+race-detector and soak results above are of that code; that they hold for this tree is an inference. Not run on this tree: the race detectors, the long stress tier, arm64
-+hardware. **Its speed is not read**: it is a new build, and no reading above is of it.
++Go's race runs first stopped at the tier's 30 min limit, with other suites on the host; the runs above are the same
++command with a longer limit.
 +
-+`rust-gates.sh` compared with outputs kept outside the repository. They are now in `lab/tp/expected-ported/<build>/`: the Go
-+reference's at 26f6d86, unchanged.
++On x86-64 the library's code is the lab's before the merge, comments and one renamed function aside (Go and Rust; what the
++merge adds is arm64's): `bench/h2h` built from fad1436 and from this tree in one place has the same machine code (`.text`),
++byte for byte. On arm64 hardware, CI's `macos` job passed the Rust default build in four modes at bd3f053, with `CASPAL`; it does
++not build the lab's features (`lab-macos` below does).
++
++### The gates' scripts
++
++- **The references are in the repository.** `rust-gates.sh` compared with outputs kept outside it, and `gates.sh` with
++  `lab/tp/expected-<build>/`, from before `main`'s fixes were ported. Both now compare with `lab/tp/expected-ported/<build>/`: the Go
++  reference's outputs at 26f6d86, unchanged, but for the snapshot check's, which are fad1436's. M4 (345b912) moved the
++  snapshot's stash gate, as its commit says; the answers are the same, and 03ccb41 on top of it leaves the bytes alone.
++  `GATES_REF=base` still compares with the old ones.
++- **A failing test no longer passes behind its expected output** in `gates.sh`: its pipelines end in `sed` or `grep`, whose
++  exit status hid the test's. The two velocity tests, which fail in the lab builds as Rust's do, are named and
++  judged by their output.
++- `gates.sh` has a regrow-digest step (`digest`), and `rust-gates.sh` exits 1 when a check fails or differs; it exited 0.
++- **`rust-gates.sh` judges what `rust/test.sh` reports.** Its `sanity` and `stress` steps printed that script's verdicts and
++  passed whatever they said, so a clippy failure in a lab build, or a stress run that skipped every race run for want of
++  a ThreadSanitizer build, exited 0. Now the checks no listed failure touches must pass, a race run's failing tests must
++  equal the list's for its mode, and a ThreadSanitizer report or a skipped run fails. In `regression` a failing test fails
++  behind its expected output, but for the two velocity tests in the lab builds, as in `gates.sh`.
++- `go/verify/run.sh` compares flood sizing and the answer digest with this branch's outputs (`go/verify/expected-lab/`), as
++  `go/test.sh` does.
++- **The harness replay has this branch's versions.** It replays every version of the library in the history, and 44 of the
++  lab's had no stored output, so `run.sh` and `test.sh regression --full` could not pass here. Both now compare with
++  `go/verify/expected-lab/harness.txt`: `main`'s 122 blocks, which came out byte for byte the same, and the 44. A block names
++  its commit, so a commit that changes the Go library gets its block in the next one.
++- **The replay of the bug fixes runs whole again.** `go/verify/replay.sh fixes` copies a test file into the commit with the
++  bug and the one with the fix, and six of its 30 cases no longer built there: the current files use names that came
++  after those commits. Each now takes its file as of its fix, as seven cases did before. Four of the six fail on `main`
++  for the same reason.
++- **CI builds `bench/h2h`**, which no job did: the `linux` job in `rust.yml`, the default build and the lab's.
++- **CI runs the lab builds**: a `lab` job in `go.yml` and `rust.yml` runs these gates in `tfdrip` and `tfdrip,tfregrow`. Both
++  passed on CI's x86-64 Linux at bd3f053.
++- **CI runs the Rust lab builds on arm64** (macOS): the `lab-macos` job in `rust.yml` runs `rust-gates.sh modes regrowdigest` in both
++  builds. `modes` is `sanity`'s suite runs without `rust/test.sh`, which needs bash 4 where macOS has 3.2; it judges the
++  failures by the same list and fails if the plain run skipped `TestCAS2`, so a pass means `CASPAL` was used. The job's
++  results are CI's, from the commit that adds it on. Go's lab builds have run as arm64 code under the emulator only.
 +
 +### Left as they are
 +
@@ -730,9 +775,392 @@ index 0000000..0410772
 +- No model covers S3 to S5 (the vector scan, the one-step, the full-line bits).
 +- The fuzzer's tallies that the fixes moved beyond the saturated ones (one case: folded, low and evictions) were not traced
 +  to a fix each.
-+- `gates.sh` has no regrow-digest step; only `rust-gates.sh` compares it. Its pipelines end in `sed`, so a test that fails
-+  with the expected output passes there.
-+- `lab/tp/expected-<build>/` holds the outputs from before `main`'s fixes were ported. The reference's later ones differ in
-+  the answer digest, the flood sizing, the tallies and the snapshot check, and in the lab builds' unit lists.
 +- `TestCheckAndTouchMatchesTouchSeen` depends on its fixed key (above).
-+- No CI job runs the lab builds: `lab/tp/`'s gates are run by hand.
++
++## The bar in Rust, the merged build
++
++The early fetch and the shorter hash were read on two floods only, so no reading of the bar held them. This one does.
++
++### The rule
++
++Written before the reading and committed after it, word for word:
++
++> **The bar in Rust again, on the merged build. Written before the run (2026-12-30 16:10:43)**
++>
++> - Arms: rs-merged, sha256 1a8828156de742ef05c6683651350225a65e7227a8582164de262be0240fd5a7: bench/h2h of this branch with
++>   main merged, --features lab, rustc 1.99.1 (rust/src is tree 1b22a37e6f51a81eb833f4c41ab07fa6b9df880e); the exact map, pinned (lab/tp/pinned.txt).
++> - The build has not been read. Its machine code (.text) equals, byte for byte, that of fad1436 built the same way and
++>   in the same place, the lab before the merge. The early fetch's reading was of another binary with the same change, on
++>   heavy2x and heavy4x alone, and neither reached 1.00.
++> - Run once, from ~/lab-tp, 12 threads, 12 alternating pairs a flood, all six floods, by lab/tp/set.sh.
++> - The bar: met only if the median ratio of every one of the six floods is at least 1.00, on these 12 pairs alone.
++>   Nothing is pooled with an earlier reading. The geometric mean, the ranges and the pairs at or above 1.00 are
++>   reported and judge nothing.
++> - Read once, no rereading. A stop at quiet.sh or pinned.sh before the first pair is no reading; a stop after it is
++>   reported as a failure and not run again without the user's word.
++> - Host: Ryzen host, kernel 6.18.58.1-microsoft-standard-WSL2, Windows power plan Balanced, on AC. Antigravity not running.
++
++The branch's `rust/src` differs from the tree the rule names by one comment in a test. That tree was never committed, so no
++clone has its hash.
++
++### Against the map, the merged build (12 pairs a flood, t12)
++
++Read once.
++
++| flood | median | range | pairs at or above 1.00 | bar |
++|---|---|---|---|---|
++| heavy1x | 1.0392 | 0.9838-1.2410 | 11 | met |
++| heavy2x | 0.9466 | 0.8789-1.0342 | 1 | short |
++| heavy4x | 0.8857 | 0.8515-0.9682 | 0 | short |
++| heavy8x | 0.9943 | 0.9231-1.1035 | 5 | short |
++| heavy16x | 0.9845 | 0.5657-1.2542 | 3 | short |
++| light16x | 1.2384 | 1.1186-1.3670 | 12 | met |
++
++G 1.0092, reported only. **The bar is not met**: heavy2x, heavy4x, heavy8x and heavy16x are short, heavy4x by 11%.
++heavy8x and heavy16x are within 2% of 1.00. Medians by order:
++
++| flood | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x | G |
++|---|---|---|---|---|---|---|---|
++| Clepsydra first, 6 pairs | 1.0276 | 0.9476 | 0.9093 | 1.0248 | 0.9674 | 1.2513 | 1.0158 |
++| map first, 6 pairs | 1.0410 | 0.9267 | 0.8749 | 0.9652 | 0.9926 | 1.2333 | 0.9995 |
++
++heavy2x, heavy4x and heavy16x are short in both orders; heavy8x falls on either side of 1.00 by order. Two of heavy16x's
++pairs read far below the rest (0.5657 and 0.7049, Clepsydra's rate down and the map's not); they are kept, and the cause is not known. R3's
++reading (R2's build) had heavy16x at 1.0579. The two readings are of different builds in different sets, so the differences
++between them say nothing of the changes. Raw lines: `lab/tp/readings/merged-map.txt`.
++
++## A cheaper search in a full table
++
++Under a flood larger than the table most new keys' cuckoo searches fail, so whatever a failing search does besides
++searching is paid at nearly every first touch. Three changes, made and measured in Rust first (`rust/src/cuckoo.rs`,
++`rust/src/linebits.rs`) and then ported; down to *In Go and C++* this is about the Rust build:
++
++- `claim_at` stops calling `relocate` once the search budget is spent. The call only returned false.
++- The search pressure is stored only when it moves. It rests at 65,536 in an overfull table and at 7 or less in one with
++  room, and there every search stored the value it had read, which passed the line between cores at every first touch.
++- The entries' alternate lines are prefetched before the search instead of loaded into a discarded sum.
++
++**The bar has not been read again**, and the speed below is not a reading of it.
++
++### Answers
++
++- One thread: the same, byte for byte, on all six floods, with `lto=fat` too. The builds compared had one fixed hash key
++  written in, since a filter without `Config::key` draws its own.
++- The first change is the same in every build and mode: `relocate` returns false on a spent budget before it counts,
++  writes or runs a hook.
++- Under threads the second differs on purpose. A search that ends at the value it read used to write that value over a
++  newer one from another core; now the newer one stays (`TestPressureStoredWhenItMoves`). The pressure is a moving
++  average that was always updated without a swap, and it only sets how long a search tries.
++- The third drops a read of shared words whose value went nowhere; the search reads the lines itself.
++- Nothing in the models, the specification or `docs/paper/05-concurrency.md` rests on the pressure's store or on these loads
++  (`docs/paper/03-design.md` describes the loads, which are the reference's). In ConstantTime whether the store happens
++  depends on the pressure alone, on which the search's length depended already, not on the key.
++- ThreadSanitizer can't judge the last two: the store is atomic and a prefetch is no access. Its runs below are a
++  regression check.
++
++### Gates
++
++| gate | default | `tfdrip` | `tfdrip,tfregrow` |
++|---|---|---|---|
++| `rust-gates.sh` sanity: clippy, rustfmt, rustdoc, doctests, smoke, the suite in four modes | pass | only the listed failures | only the listed failures |
++| the ten deterministic outputs, the tallies; the regrow digest in the lab builds | equal | equal | equal |
++| the stress tier: racy regressions 300 times, three 60 s soaks, 1e9 fuzzer operations, two 5 min concurrent fuzzers | pass | pass | pass |
++| ThreadSanitizer: the suite in four modes, a 20 s soak | pass, no report | only the listed failures, no report | only the listed failures, no report |
++| the suite as arm64 code (qemu-user, `-cpu max`, `TF_SHORT=1`), four modes | only the emulator's two huge-page tests | not run | the listed failures and the emulator's two |
++| ConstantTime's timing (`TestTimingLeak`, 3 µs pad, 3 runs of each build): the largest KS distance, without the change and with it | 0.021, 0.020 | not run | 0.015, 0.016 |
++
++The stress and race runs of the default and `tfregrow` builds were before `TestPressureStoredWhenItMoves` was added, the
++`tfdrip` build's after; the library is the same. With the pressure stored after every search again that test fails.
++
++The two huge-page tests fail under the emulator as they did in the merged build's gates. `TestCTPadEndIsDithered`, whose
++clock reads can be too slow there, failed in two of the arm64 runs, both with other runs on the machine; those two modes,
++run again alone, passed it.
++
++### Speed
++
++Ryzen host, 12 threads, no map runs in between (see below). Each round runs every build once over the floods, in an order
++shuffled per round; a cell is the median of the nine per-round ratios.
++
++| against the build without the change | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x |
++|---|---|---|---|---|---|---|
++| a second copy of that build | 1.0025 | 0.9995 | 0.9903 | 1.0053 | 0.9981 | 1.0002 |
++| the change | 1.0743 | 1.0689 | 1.0501 | 1.0625 | 1.0596 | 1.2092 |
++| the change and `lto=fat` | 1.1699 | 1.1292 | 1.1352 | 1.1357 | 1.1282 | 1.2208 |
++
++The change is ahead in 8 or 9 of the 9 rounds on every flood. By part, each against the step before it:
++
++| part | heavy2x | heavy4x | heavy8x |
++|---|---|---|---|
++| no call on a spent budget | 1.0326 (7 of 9) | 1.0375 (9) | 1.0547 (9) |
++| the pressure stored when it moves | 1.0165 (8) | 1.0293 (9) | 1.0128 (9) |
++| prefetches for loads | 1.0253 (9) | 1.0207 (8) | 1.0086 (6) |
++
++The prefetches were measured on a build that also held two changes since dropped (a short path for a repeat in the same
++tick, and leaving the search's loops early), neither separable from noise; on heavy8x their own gain is not either.
++Reading the overflow table before the 16-byte swap and prefetching the victim's stash set gave nothing either (0.98 to
++1.01 in `parts.txt`: `v-prescan`, `v-stashpf`) and are not in.
++
++`bench/ab.sh` against ebdb4ad, 8 alternating rounds, ratio of the medians (under 1 is faster); one thread, but for
++CheckAndTouchParallel:
++
++| benchmark | default build | `tfdrip,tfregrow` |
++|---|---|---|
++| InsertNearFull | 0.78 | 0.74 |
++| CheckAndTouchMissInsert | 0.80 | 0.80 |
++| InsertSaturated | 0.82 | 0.81 |
++| InsertSteady | 0.88 | 0.85 |
++| CheckAndTouchParallel | 0.91 | 1.00 |
++| CheckAndTouchHit, CheckAndTouchHitHot, CheckAndTouchBatch, TouchAndCount, VelocityCount | 0.98 to 1.01 | 0.99 to 1.02 |
++| ContainsAbsent, VelocityCountHot | 1.00, 1.01 | not run |
++
++CheckAndTouchParallel's first arm scattered in the default build (its fastest runs are equal), so 0.91 is not a gain.
++
++The prefetches by themselves, against the same change with the loads put back (default build, 10 alternating rounds,
++median of the per-round ratios, under 1 is faster):
++
++| benchmark | table | ratio |
++|---|---|---|
++| InsertNearFull | about 5 MB | 0.78, faster in 10 of 10 |
++| InsertSteady | about 20 MB | 0.87, faster in 10 |
++| InsertSaturated | about 5 MB | 1.00, faster in 5 |
++| InsertNearFull | about 0.6 MB, which fits the last-level cache | 0.95, faster in 10 |
++| InsertSaturated | about 0.6 MB | 1.01, faster in 2 |
++
++So at one thread the prefetches make the gain where searches still find room and the other two parts where they fail. On a
++table that fits the cache the prefetches cost these two benchmarks 1% at most.
++
++What taking a part out altogether gives, which changes the answers: the most that work on it could gain.
++
++| taken out | heavy4x | heavy2x |
++|---|---|---|
++| the overflow read on repeat hits, and its prefetch | 1.24 | 1.15 |
++| the overflow add | 1.30 | 1.18 |
++| the stash put | 1.49 | 1.34 |
++| the relocation search | 1.08 | 1.09 |
++| SipHash, for a multiply hash | 1.09 | 1.06 |
++| the decay step | 1.01 | 1.00 |
++
++These nest and don't add up: without the add or the stash the overflow table stays empty, and the read on hits goes too.
++Ratios of medians of 7 runs.
++
++### In Go and C++
++
++The same three changes in `go/cuckoo.go`, `go/linebits.go` and `cpp/src/cuckoo.cpp`. The rule was written before the runs:
++`lab/tp/search-cost/ports-rule.txt`. In short: one thread, 8 rounds, every build once a round in a shuffled order, a figure
++the median of the per-round ratios; the port holds in a language if none of the four first-touch benchmarks reads above
++1.03 and their geometric mean is under 1.00, none of the other eight reads above 1.05, and in Go no flood at 12 threads
++reads under 0.97.
++
++| against the same build without the change (under 1 is faster) | Go, default | Go, `tfdrip,tfregrow` | C++, default |
++|---|---|---|---|
++| InsertNearFull | 0.859 | 0.885 | 0.852 |
++| CheckAndTouchMissInsert | 0.885 | 0.890 | 0.803 |
++| InsertSaturated | 0.960 | 0.944 | 0.756 |
++| InsertSteady | 0.904 | 0.909 | 0.853 |
++| their geometric mean | 0.901 | 0.907 | 0.815 |
++| CheckAndTouchHitHot | **1.166** | 0.980 | 0.993 |
++| the other seven | 0.986 to 1.015 | 0.988 to 1.023 | 0.997 to 1.006 |
++| a second copy of the build without the change, all twelve | 0.987 to 1.004 | 0.994 to 1.004 | 0.995 to 1.006 |
++| **the rule** | **does not hold** | holds | holds |
++
++Go at 12 threads on the floods, `tfdrip,tfregrow`, no map runs, median of 9 rounds (over 1 is faster):
++
++| | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x |
++|---|---|---|---|---|---|---|
++| a second copy of the build without the change | 1.001 | 1.007 | 1.010 | 1.001 | 1.003 | 1.010 |
++| the change | 1.048 | 1.048 | 1.052 | 1.064 | 1.041 | 1.072 |
++
++By part, each against the step before it, the geometric mean of the four first-touch benchmarks:
++
++| part | Go, default | Go, `tfdrip,tfregrow` | C++ |
++|---|---|---|---|
++| no call on a spent budget | 0.974 | 0.971 | 0.958 |
++| the pressure stored when it moves | 1.004 | 1.014 | 0.980 |
++| prefetches for loads | 0.915 | 0.917 | 0.863 |
++
++No part is a loss by the rule (slower than 1.02 in 7 of 8 rounds of a benchmark). The nearest is the pressure's store in
++Go on InsertSaturated: 1.023 (5 of 8) and 1.027 (6 of 8). What it is for, a line not passed between cores, can't show at
++one thread, and it was not measured apart at 12 in Go.
++
++**In Go's default build a hit on a small hot table reads 17% slower**, 66.2 ns to 77.2, in all 8 rounds. Only `claimAt`,
++`warmLine` and `warmAltsUnlessFull` differ between the two binaries, and a hit calls none of them; its own functions have
++the same instructions, moved by 32 or 160 bytes. So both trees were linked again with the linker's function order shuffled, by
++a rule written before the run (`layout-rule.txt`, in the folder below):
++
++- CheckAndTouchHitHot, 12 orders of each tree: with the change over without it, the median is 0.997 (0.846 to 1.175). The
++  tree without the change reads 62.1 to 83.0 ns by the order alone. By that rule the 17% is where the code lies.
++- The first-touch benchmarks, 6 orders, one round: medians 0.862 (InsertNearFull), 0.883 (CheckAndTouchMissInsert), 0.950
++  (InsertSaturated) and 0.904 (InsertSteady), geometric mean 0.899, so the gain is not. One order of InsertSaturated read
++  1.226; with one round each, whether that is the order or the run can't be told.
++
++The verdict above stays: the binary that Go's default link makes of this tree, on this host, has the slower hit. Any other
++change to the package moves the code again, for better or worse.
++
++Gates, with the change (the lab build is `tfdrip,tfregrow`; `tfdrip` alone had the first row only):
++
++| gate | Go, default | Go, lab build | C++, default |
++|---|---|---|---|
++| the suite in its modes, the deterministic outputs, the digest (`gates.sh`; `cpp/test.sh` sanity and regression) | pass | only the listed failures | pass |
++| racy regressions 300 times, three 60 s soaks, 1e9 fuzzer operations, two 5 min concurrent fuzzers | pass | pass | pass |
++| the race detector or ThreadSanitizer: the suite (C++ in four modes), a 20 s soak | pass, no report | only the four listed failures, no report | pass, no report |
++| arm64 code (qemu-user, `-cpu max`, short), with and without the 16-byte swap | only the emulator's two huge-page tests | the four listed failures and the emulator's two | pass |
++| 32-bit x86, short; `go vet` for arm, arm64, macOS and Windows | pass | `go vet` only, passes | not run |
++| UndefinedBehaviorSanitizer, short, four modes | | | pass |
++
++`go/test.sh regression --full` passes 16 of its 17 checks, the harness replay and its 166 blocks among them. The 17th, the
++replay of the bug fixes, failed on six cases that did not build (*The gates' scripts*), none of them by this change. With their
++files pinned the whole replay, run again in three parts, reproduces all 30 of its cases.
++
++ConstantTime's timing (`TestTimingLeak`, 3 µs pad, 3 runs of each build): the largest KS distance is 0.013 with the change and
++0.013 without it, over Go's two builds and C++.
++
++Raw lines, in `lab/tp/search-cost/`: `ports-go-default.txt`, `ports-go-lab.txt`, `ports-cpp-default.txt` and
++`ports-flood.txt`; `p0` is the tree without the change, `p0c` its copy, `p1` to `p3` the steps. `layout-hit.txt` and
++`layout-first.txt`: tree, benchmark, order, round, ns/op. `ports-timing.txt`.
++
++### A restore checks the search pressure
++
++The C++ and Rust ports check what a snapshot's words index or hold before they use it, but took any search pressure. One
++above 1, which only a crafted stream has, wrapped the search's budget, and a Rust build with overflow checks panicked. Both
++now refuse it, and a refused restore clears the pressure with the rest (`TestSnapshotRefusesWildIndices`). Go still accepts
++it, as it does the others of its kind. `main`'s ports have the same gap. Rust's sanity and regression steps, tallies and regrow
++digest are as before in all three builds. So is its stress tier: the default build passes, both lab builds fail only the listed
++tests, and ThreadSanitizer reports no race in any of them.
++
++### A map run changes the runs after it
++
++Either arm's rate can depend on what ran just before by more than this change is worth. Medians, Mops/s, of the build
++without the change and of the pinned map:
++
++| | in the merged build's reading (alternating pairs) | no map runs | 12 s of idle before every run | right after a map run of the same flood |
++|---|---|---|---|---|
++| Clepsydra, heavy16x | 40.7 | 48.8 | 48.2 | |
++| the map, heavy4x | 56.6 | | 46.3 | 58.8 |
++
++The first column is the reading's, a day before the others. It fits a map run that slows a Clepsydra run after it on
++heavy16x (on the other floods Clepsydra's three rates lie within about 5%) and speeds up a map run after it, so
++neither order of the arms can be taken as neutral. With the 12 s of idle all six floods read above 1.00 (heavy4x
++1.072), on every flood but heavy16x because the map slows down; with Clepsydra idle before its run and the map right
++after one of its own, heavy4x reads 0.887, heavy2x 0.975 and heavy8x 0.952. Six pairs each, for diagnosis: neither is
++the bar's method. This is a possible cause of the order effect in R3's reading, which was left open there.
++
++By the run just before, in the alternating readings themselves (medians; a flood's first pair left out, since another
++flood ran before it), the effect is on the map and not on Clepsydra:
++
++| rate after a map run / rate after a Clepsydra run | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x |
++|---|---|---|---|---|---|---|
++| Clepsydra, the merged build's reading | 1.021 | 0.998 | 1.015 | 1.013 | 1.020 | 0.996 |
++| the map, the merged build's reading | 0.989 | 1.027 | 1.054 | 1.045 | 1.024 | 1.017 |
++| Clepsydra, R3 | 1.000 | 1.002 | 0.995 | 1.110 | 0.999 | 1.145 |
++| the map, R3 | 0.990 | 1.065 | 1.054 | 1.302 | 1.212 | 1.366 |
++
++So heavy16x's lower rate in the reading is not the work of the run just before it: either it lasts longer than one run
++or it was that day's. In a pair of these readings both arms follow the same kind of run, so each median mixes the two
++states evenly. The
++mechanism is not known; memory handed back to the host between runs (free page reporting in the WSL guest) would
++fit, and was not tested.
++
++Raw lines, in `lab/tp/search-cost/`: `candidate.txt`, `parts.txt`, `prefetch.txt`, `ceilings.txt`, `pause-12s.txt`,
++`after-map.txt`; `bench-ab.txt`, `prefetch-1t.txt` (`C` the change, `L` with the loads; `small`: InsertSteady's table is the
++same in both) and `timing.txt`. Builds of `bench/h2h --features lab`: `rs-base` is ebdb4ad's (sha256
++9bcb0630dcf252d4a325e1004ddad68434811cd0fe8d0c36828642c6a8b11918), `v-final` the change's
++(c274b48edb5549d181b4b7d20081779e41d5f8c1f7b997b908484d19b51d518e), `v-stack+b2` the one the prefetches were measured on.
++
++### Looks at the map
++
++The change was run against the map before any rule for a reading was written: six alternating pairs a flood, in the
++reading's shape. These are not a reading and can't stand for one; they are here because they were seen.
++
++| median of 6 pairs, against the map | heavy1x | heavy2x | heavy4x | heavy8x | heavy16x | light16x |
++|---|---|---|---|---|---|---|
++| the change | 1.178 | 0.867 | 0.960 | 1.133 | 1.100 | 1.480 |
++| the change and `lto=fat` | 1.283 | 1.080 | 1.013 | 1.114 | 1.158 | 1.420 |
++
++Without `lto=fat` two floods are under 1.00, so nothing here suggests that the bar is met. Raw lines: `look-map.txt`,
++`look-map-lto.txt`, in the same folder.
++
++### Left open
++
++- Whether the bar's build may use `lto=fat`.
++- The bar's next reading. Its pairs are to be warmed: an uncounted run of the same arm right before each timed one
++  (`TP_WARM=1`, `pair.sh`), so that each arm is read in the state its own runs leave. Its rule is `lab/tp/warm-rule.txt`; no
++  run of this kind has been made.
++- The port does not hold by its rule in Go's default build (CheckAndTouchHitHot, *In Go and C++*), for where the code lies.
++- No arm64 hardware and no Windows has run the change: there it compiles and passes clippy.
++
++## A review of the cheaper search and the merge (2027-01-01)
++
++Made after the sections above, which are left as they were written.
++
++### Corrections
++
++- **"No arm64 hardware and no Windows has run the change"** (*Left open*) no longer holds. At 7e4c9d0 the checks on
++  GitHub ran the Rust port's default build in four modes on x86-64 Windows and on arm64 macOS, its lab builds on arm64
++  macOS (`lab-macos`: the modes and the regrow digest), and the C++ suite on x86-64 Windows (MSVC). Go's change has run
++  on neither Windows nor arm64 hardware, and C++'s not on arm64 hardware.
++- **"In ConstantTime whether the store happens depends on the pressure alone"** (*Answers*) is wrong. It depends on whether
++  the search succeeded too: at the resting 65,536 a failed search stores nothing and a successful one stores. The value
++  stored before the change already differed by the outcome, so the store carries no new input, and the timing test above
++  read no difference.
++- **Not measured**: Go's default build and C++ at 12 threads. Only Go's `tfdrip,tfregrow` build ran the floods.
++- **"`main`'s ports have the same gap"** (*A restore checks the search pressure*): `main` refuses the pressure too, since
++  27aaeb0.
++
++- **"`go/test.sh regression --full` passes 16 of its 17 checks"** is superseded: at 7e4c9d0 it passed 17 of 17 in one run
++  (the Ryzen host under WSL), and so did `main` at dcd3074.
++
++### Checks run again
++
++- Each commit from ae71891 to 7e4c9d0, and `main`'s 27aaeb0 and dcd3074, alone: the short suite of every language it
++  touches (Go and Rust in the default and `tfdrip,tfregrow` builds, C++ by `ctest`). The default builds and C++ pass; the
++  `tfdrip,tfregrow` builds fail only the tests the expected-failure lists name.
++- After the fixes below, on the Ryzen host under WSL: the whole suite under ThreadSanitizer in all four modes, the soaks, the
++  fuzzers and the racy regressions (300 runs each), for the Rust port (`main`'s, the lab's default and `tfdrip,tfregrow`) and
++  C++ (`main`'s and the lab's). No race report; the `tfdrip,tfregrow` build fails only what its list names. The lab's default
++  ran through `rust-gates.sh stress`; the others ran one test per process, several at once. The counter sums were changed
++  after the lab's race runs; its sanity and regression tiers ran on the final code.
++- The C++ suite built for x86-64 Windows (Clang, libc++, mingw) passes on Windows in all four modes, and its snapshot tests
++  pass on arm64 under emulation. GCC and MSVC have not built the new test lines.
++- `gates.sh` (`tfdrip,tfregrow`: `equal digest suites`, with a stray `TF_FUZZ_CASE` set) and `rust-gates.sh`'s `sanity`,
++  `regression`, `stress` and `perf` steps ran for real with the changes below, and pass. The perf step (against 8b3ba44, limit
++  1.20) is a gate, not a speed reading.
++
++### Found and fixed
++
++- A restore in the C++ and Rust ports accepted a slot or stash word with the busy tag, and a hot entry whose newest or
++  saturated unit was past `MaxTick`'s. Restored, the first hangs a later touch, which waits for a move that never ends; the
++  others overflow the sums made with them (a Rust build with overflow checks panics). Both ports refuse all three, and
++  `TestSnapshotRefusesWildIndices` has the cases. Go accepts such a stream as before: a snapshot is trusted input.
++- C++ subtracted a snapshot's wall time from the present one as signed integers, which a crafted time near the bottom of
++  `int64` overflows (undefined in C++). It wraps now, as Go and Rust do.
++- The lab's Rust port summed a count's places (`evictions_sum` and the rest) with checked additions: a restored count near
++  the top of `u64` panicked a build with overflow checks at the next sum. It wraps now, as Go and C++ do. `main` keeps each
++  count in one place and has no such sum.
++- A sweep found these: values written into a snapshot's words with the check words recomputed, each restored filter then
++  driven by touches, counts, conditional touches, batches, evictions by new keys, decay, merges and a second snapshot.
++  Every word took 15 fixed values and 12 single-bit changes, then two to eight random words changed at once. On the fixed
++  code it finds nothing in `main`'s and the lab's C++ (built to trap undefined behaviour) or in the Rust port (`main`'s, and
++  the lab's default and `tfdrip,tfregrow`): about 98,000 cases each. A `Resizable` cannot be restored, so no resize is reached.
++- `rust-gates.sh` could judge an earlier run's output files: a `rust/test.sh` that died before its runs left them in
++  place. Each of its `test.sh` steps now starts from an empty folder.
++- `gates.sh` dropped a fixed list of inherited `TF_` variables, not all of them: an inherited `TF_FUZZ_CASE` made the
++  fuzzer run one case and pass. The saved commands of the runs above set none.
++- `rust-gates.sh`'s perf step passed when `rust/test.sh perf` died before giving a verdict. It fails now.
++- `gates_empty_test.sh` has all three cases, and they fail on the scripts as they were.
++- Nothing asserted that a refused restore clears the search pressure: with that line gone C++'s test still passed, and
++  Rust's failed only by overflow in a debug build. `TestSnapshotRefusesWildIndices` asserts it in both.
++- Both ports' READMEs said a refused restore leaves the filter empty. It empties the table, the stash and the hot entries;
++  the overflow table and the repeat log may keep what the stream had.
++
++### Where the evidence is
++
++The folders under `~` that this notebook names (`~/lab-tp-out`, `~/lab-sp-out` and the rest) were deleted on 2027-01-01
++in a cleanup of test folders. Their contents, without cargo and CMake build folders, are kept outside the repository
++(`wsl-test-folders-2027-01-01.tar.xz`). The pinned map runner and the six floods were restored, and `lab/tp/pinned.sh`
++accepts them. Every build this notebook names by sha256 is in that copy, and its hash matches. Of the other paths under
++`~` that the two branches cite, two cargo target folders are only in the system backup of 2026-12-26 (a build makes them
++again), and those in neither were gone before that date, removed by the runs that made them (`lab/w16.sh`'s query
++folders, `go/verify/tla.sh`'s temporary folders) or were never files (a CI path, wildcards). No cited file is known to be
++lost. Other programs built in the skipped build folders may exist nowhere. The logs of the check
++tables above are there too. The `tfdrip,tfregrow` race run of the cheaper search's first table has no line judging its
++failures against the list; judged from its saved outputs, they are the listed ones, with no ThreadSanitizer report.

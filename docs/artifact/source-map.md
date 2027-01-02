@@ -11,6 +11,7 @@ Every file of `go/`, by category. Go builds a package from one directory and req
 | `touch.go` | the touch and count paths: `touch`, `count`, the stable lookup, the overflow read (`addSketch`), realign and its 16-byte CAS | [§4.1](../paper/04-operations.md#41-operations), [§5.5](../paper/05-concurrency.md#55-sixteen-byte-cas) |
 | `cuckoo.go` | a first touch's placement: `miss`, the cuckoo search and the eviction policy (`claimAt`), install, relocation, abandon | [§3.3](../paper/03-design.md#33-placement) |
 | `stash.go` | the eviction stash and the wait room: put, wait, recall, the Background placer goroutine | [§3.3](../paper/03-design.md#33-placement), [§3.4](../paper/03-design.md#34-background-placement) |
+| `ctclock_windows.go`, `ctclock_other.go` | the clock ConstantTime's pads are spun out on: the performance counter on Windows, Go's own elsewhere (changes 132) | [§3.8](../paper/03-design.md#38-constant-time-mode) |
 | `ct.go` | ConstantTime's pads, and the placement steps the pads and the Background placer both run | [§3.8](../paper/03-design.md#38-constant-time-mode), [§3.4](../paper/03-design.md#34-background-placement) |
 | `batch.go` | the batches: prefetched chunks of keys, each touched from the slot found | [§4.1](../paper/04-operations.md#41-operations) |
 | `decay.go` | the decay sweep: `ContinuousDecay` and its inline steps | [§3.9](../paper/03-design.md#39-reclaiming-slots) |

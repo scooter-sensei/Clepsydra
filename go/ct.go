@@ -38,7 +38,7 @@ type quantilePad struct {
 // keys that wait in the stash. With none waiting there is nothing to place,
 // and s is t0: no second clock read.
 func (f *Filter) ctBegin(op int, now uint64) (t0, s time.Time, pad time.Duration) {
-	t0 = time.Now()
+	t0 = ctNow()
 	own := time.Duration(f.padQ[op].q.Load() / 1000)
 	switch {
 	case op == opTouch && !f.auto:
@@ -51,7 +51,7 @@ func (f *Filter) ctBegin(op int, now uint64) (t0, s time.Time, pad time.Duration
 	s = t0
 	if f.deferred.Load() > 0 { // place may spend time: the call's own work starts after it
 		f.place(t0, pad-own, now)
-		s = time.Now()
+		s = ctNow()
 	}
 	return t0, s, pad
 }
@@ -71,7 +71,7 @@ func (f *Filter) ctBegin(op int, now uint64) (t0, s time.Time, pad time.Duration
 func (f *Filter) ctEnd(op int, h uint64, t0, s time.Time, pad time.Duration) {
 	if h>>8&3 == 0 {
 		qp := &f.padQ[op].q
-		if est := time.Duration(qp.Load() / 1000); time.Since(s) > est {
+		if est := time.Duration(qp.Load() / 1000); ctSince(s) > est {
 			if est < autoMax {
 				qp.Add(autoUp)
 			}
@@ -83,7 +83,7 @@ func (f *Filter) ctEnd(op int, h uint64, t0, s time.Time, pad time.Duration) {
 		t0 = s
 	}
 	pad += time.Duration(rand.Uint64N(uint64(padDither)))
-	for time.Since(t0) < pad {
+	for ctSince(t0) < pad {
 	}
 }
 
@@ -114,16 +114,16 @@ func (f *Filter) place(t0 time.Time, budget time.Duration, now uint64) {
 		if est == 0 {
 			est = time.Microsecond
 		}
-		if !forced && budget-time.Since(t0) < est {
+		if !forced && budget-ctSince(t0) < est {
 			f.placeNs.Store(int64(est - est/64)) // a step that ran long once mustn't stop placing for good
 			return
 		}
 		forced = false
-		s := time.Now()
+		s := ctNow()
 		if !f.placeNext(p, now) {
 			return
 		}
-		f.placeNs.Store(int64(est + (time.Since(s)-est)/8))
+		f.placeNs.Store(int64(est + (ctSince(s)-est)/8))
 	}
 }
 

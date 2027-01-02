@@ -1,6 +1,6 @@
 name: cpp
 
-# The C++ port (cpp/): sanity and regression with GCC and Clang on Linux, the
+# The C++ port (cpp/): sanity and regression with GCC and Clang on Linux (x86-64 and arm64), the
 # suite under ASan and UBSan, the suite with MSVC on Windows (/W4 /WX for the
 # library), and the layout and lint checks, on every push and pull request that touches
 # it or what it is checked against (the format's vectors, the Go reference's
@@ -17,10 +17,11 @@ defaults:
 
 jobs:
   linux:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
         cxx: [g++, clang++]
     env:
       CXX: ${{ matrix.cxx }}
@@ -32,7 +33,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: verify-report-${{ matrix.cxx }}
+          name: verify-report-${{ matrix.os }}-${{ matrix.cxx }}
           path: cpp/verify-report/
 
   # Layout (cpp/.clang-format) and the library's lint (cpp/.clang-tidy, kept
